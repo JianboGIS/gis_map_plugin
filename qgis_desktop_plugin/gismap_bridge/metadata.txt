@@ -1,0 +1,13 @@
+[general]
+name=GISMap Desktop Bridge
+qgisMinimumVersion=3.28
+version=0.1.0
+description=Connects GISMap MCP to the QGIS Desktop project and map canvas.
+author=GISMap contributors
+email=JianboGIS@users.noreply.github.com
+about=Starts a local, token-authenticated HTTP bridge for live QGIS Desktop actions and GISMap processing.
+category=Plugins
+hasProcessingProvider=no
+experimental=False
+deprecated=False
+repository=https://github.com/JianboGIS/gis_map_plugin
