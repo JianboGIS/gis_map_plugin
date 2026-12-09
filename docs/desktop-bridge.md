@@ -302,13 +302,13 @@ These are already implemented in `DesktopBridgeBackend` as convenience wrappers
 separate MCP tools in v0.1 (17-tool budget); a future `desktop` tool or skill
 can expose them without changing the protocol.
 
-| Action | Params | Suggested result |
+| Action | Params | Result |
 | --- | --- | --- |
-| `desktop_get_state` | — | `{project_path, project_title, layer_count, layers: [{id, name, type, source, visible}], canvas: {extent, crs, scale}, layout_count}` |
-| `desktop_sync_layer` | `layer_path`, `layer_name?`, `add_to_project?` (default true), `zoom_to?` (default false), `style_path?` | `{layer_id, added, zoomed, layer_count}` |
-| `desktop_zoom_to` | `bbox` `[xmin, ymin, xmax, ymax]`, `crs?` (default project CRS), `margin?` (default 0.0) | `{extent, scale}` |
-| `desktop_refresh_canvas` | — | `{refreshed: true, layer_count}` |
-| `desktop_load_project` | `project_path`, `save_current?` (default true) | `{project_path, loaded}` |
+| `desktop_get_state` | — | `{project_path, project_crs, extent, scale, layers: [{id, name, source, type, visible, crs}]}` |
+| `desktop_sync_layer` | `path` (or `layer_path`), `name?` (or `layer_name?`), `style_path?`, `zoom_to?` (default true), `replace_existing?` (default true) | `{id, name, source, type, zoomed}` |
+| `desktop_zoom_to` | one of `bbox` (`[xmin, ymin, xmax, ymax]`, optional `crs`), `layer_id`/`layer_name`, or `full_extent: true` | `{zoomed: true, extent, scale}` |
+| `desktop_refresh_canvas` | `layout_name?` | `{refreshed: true, layout_opened}` |
+| `desktop_load_project` | `path` (or `project_path`) | `{loaded: true, project_path}` |
 
 All write outside the user's source data lives under the paths the caller
 provides. Never overwrite an input dataset, exactly as in headless mode.
@@ -317,14 +317,13 @@ provides. Never overwrite an input dataset, exactly as in headless mode.
 
 ## 6. Plugin implementation checklist
 
-The companion plugin lives in its own repository/worktree. Its server MUST:
+The companion plugin lives under `qgis_desktop_plugin/gismap_bridge/`. Its server MUST:
 
 1. Bind `127.0.0.1` only. Generate a fresh 32-byte urlsafe token per start and
    write the discovery file. Never log the token or put it in a URL.
-2. Require `Authorization: Bearer <token>` on `/health` and `/rpc`
-   (constant-time compare). Return `401` for missing/wrong tokens. Do not enable
-   CORS and reject requests that carry an `Origin` header: no browser client is
-   expected, and this blocks drive-by localhost requests from web pages.
+2. Require `Authorization: Bearer <token>` on `/rpc` (constant-time compare)
+   and return `401` (`BRIDGE_UNAUTHORIZED`) for missing/wrong tokens. Keep
+   `GET /health` unauthenticated and token-free for lightweight liveness checks.
 3. Run the HTTP server on a background thread, but execute every PyQGIS action
    on the **Qt GUI thread**. A safe pattern is a thread-safe job queue drained by
    a GUI-thread `QTimer` (or `QMetaObject.invokeMethod` with

@@ -259,8 +259,10 @@ class DesktopActionRouter:
         }
 
     def _sync_layer(self, params):
-        path = _local_path(params, "path")
-        name = _text(params, "name") or path.stem
+        path_key = "path" if "path" in params else "layer_path" if "layer_path" in params else "path"
+        path = _local_path(params, path_key)
+        name_key = "name" if "name" in params else "layer_name" if "layer_name" in params else "name"
+        name = _text(params, name_key) or path.stem
         style = _local_path(params, "style_path", {".qml"}) if "style_path" in params else None
         zoom = _flag(params, "zoom_to", True)
         replace = _flag(params, "replace_existing", True)
@@ -351,7 +353,8 @@ class DesktopActionRouter:
         return {"refreshed": True, "layout_opened": opened}
 
     def _load_project(self, params):
-        path = _local_path(params, "path", {".qgs", ".qgz"})
+        path_key = "path" if "path" in params else "project_path" if "project_path" in params else "path"
+        path = _local_path(params, path_key, {".qgs", ".qgz"})
         _, project, canvas = self._desktop()
         if not project.read(str(path)):
             raise _failed(f"QGIS could not read project {path}")
