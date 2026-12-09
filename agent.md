@@ -414,9 +414,51 @@
 - **Resolution**: `elsevier_double` is now 190 x 168 mm, `elsevier_compare_2x1` 190 x 126.7 mm and `cn_journal_double` 165 x 161.7 mm, with title/subtitle strips tightened to 7.5-8.5 / 5 mm and compact legend strips (38-46 mm). Map frames now come out at ~1.81:1, matching the 60 x 33 deg data extent to within 0.06. A new `map.extent_padding` preset key (set to `0.0` for these three) removes the interior white halo; the gallery rasterisation now uses the grid bounds 75/20/135/53 instead of 73/18/135/54 so there are no nodata strips.
 - **Prevention**: `test_m4_geographic_extent_fills_the_map_frame` compares each frame aspect with the data aspect and pins `extent_padding == 0`; keep page height, title/subtitle and legend strips derived from the frame aspect whenever the data extent changes.
 
+### [ISSUE-048] Desktop Bridge 客户端被系统 HTTP 代理劫持（2026-12-09）
+- **发生阶段**：Phase 2 / Desktop Bridge 传输层
+- **问题现象**：在设置了 `HTTP_PROXY` / `HTTPS_PROXY` 的机器（公司网络、抓包工具）上，`gismap-mcp` 明明能发现 `127.0.0.1:18765` 的 QGIS 插件，却报 `BRIDGE_UNAVAILABLE` 或长时间挂起；`NO_PROXY` 未生效时更隐蔽。
+- **根因分析**：`urllib.request.urlopen()/build_opener()` 默认读取环境代理，环回地址也会被塞进代理，请求根本没到 QGIS 插件。
+- **解决方案**：`DesktopBridgeBackend._http_request()` 用 `build_opener(ProxyHandler({}))` 构造显式无代理 opener；`tests/test_desktop_bridge.py::test_proxy_environment_is_bypassed_for_loopback` 在设置死代理的情况下断言仍然直连成功。
+- **防复发规则**：任何访问 `127.0.0.1` / `::1` 的 HTTP 客户端必须显式禁用环境代理，禁止依赖 `no_proxy`；新增环回传输必须带“死代理仍可连通”的测试。
+
+### [ISSUE-049] Windows 上被拒绝的环回连接可能表现为超时而非 ECONNREFUSED（2026-12-09）
+- **发生阶段**：Phase 2 / Bridge 错误映射与测试
+- **问题现象**：连接一个刚关闭的环回端口时，测试期望 `BRIDGE_UNAVAILABLE`，实际得到 `BRIDGE_TIMEOUT`（`reason: 'timed out'`），且连接阶段耗尽了整个超时时间。
+- **根因分析**：Windows 防火墙 / 受限沙箱令牌对刚释放的环回端口不一定回 RST，`connect()` 会一直等到超时；Python 只能看到 `TimeoutError`，无法区分“没进程监听”和“对端阻塞”。
+- **解决方案**：`_http_request()` 把 `TimeoutError` 与 `reason` 含 `timed out` 的 `URLError` 映射为 `BRIDGE_TIMEOUT`；失败测试改为接受 `BRIDGE_UNAVAILABLE` 或 `BRIDGE_TIMEOUT`，并使用较短的 test timeout；协议文档说明两者的区分是 best-effort。
+- **防复发规则**：在 Windows 上不要断言“关闭端口 == BRIDGE_UNAVAILABLE”；客户端/技能应把 `BRIDGE_TIMEOUT` 与 `BRIDGE_UNAVAILABLE` 都视为“桌面桥当前不可用”，同时保留后端重连/回退逻辑。
+
+### [ISSUE-050] Desktop Bridge 不能复用 worker 的 `_release_project()`（2026-12-09）
+- **发生阶段**：Phase 2 / QGIS 插件动作分发
+- **问题现象**：若插件为了省事直接照搬 `qgis_worker.runner` 的请求循环，每个动作结束都会执行 `QgsProject.instance().clear()`，用户打开的工程、图层、画布与布局会在第一次工具调用后被清空。
+- **根因分析**：headless worker 是私有的一次性工程（PIT-002 要求每步清理以释放图层引用）；desktop-live 的工程是**用户资产**，清理语义完全相反。
+- **解决方案**：桌面插件在 Qt GUI 线程执行动作，只移除本次动作创建的临时图层，绝不调用 `_release_project()` / `exitQgis()`；`shutdown` 动作在桌面模式返回 no-op；`docs/desktop-bridge.md` 的实现清单第 5 条固化该约束。
+- **防复发规则**：共享 dispatch 时把“产物清理”做成后端策略而不是全局收尾；桌面动作测试必须断言调用前后用户工程图层数不被清空，且卸载插件不会退出 QGIS。
+
 ## 4. M4 verification snapshot (2026-12-07)
 
 - Full suite: 309 tests pass via `.venv/Scripts/pytest.exe -v` (14 new ISSUE-044..047 tests).
 - MCP tool count: 17 (no new tools added).
 - Real QGIS gallery: `output_demo/gallery/` contains `elsevier_double_dem_cities`, `elsevier_compare_2x1` and `cn_journal_double` as PNG + PDF + `.qgz` + `.qpt`; all exports report `ok=True`, `layout_ok=True`, `stray_stdout=[]`.
 - Visual QA (ISSUE-044..047): comparison panels render Batlow vs Vik independently, all 6 + 6 legend classes are visible, badges are centred, scalebar backings are compact, and the three frames fill ~1.81:1 geography without interior white bands.
+
+## 5. Phase 2.1 Desktop Bridge verification snapshot (2026-12-09)
+
+- MCP-server side implemented: `backends/bridge_protocol.py` (wire helpers,
+  discovery, loopback guard), `backends/desktop.py` (`DesktopBridgeBackend`,
+  `HybridQGISBackend`, `create_backend`) and `server._default_backend()`.
+- Full suite: **376 passed** (309 pre-existing + 67 new Desktop Bridge tests),
+  including real QGIS integration (processing, cartography, worker stdout).
+- MCP tool count: **17** (unchanged; the bridge adds no new tools).
+- Modes: `headless` (default), `desktop`/`desktop-live`, `auto` (bridge first,
+  headless fallback only on unavailability). `GISMAP_BRIDGE_*` env vars and the
+  `~/.gismap/bridge.json` discovery file are documented in
+  `docs/desktop-bridge.md`.
+- Companion QGIS plugin is a separate worktree; it must implement the v1.0
+  loopback HTTP contract and the GUI-thread action queue described in that doc.
+- Test-environment note: under a restricted Windows token, Python 3.12 creates
+  `tempfile.mkdtemp()` directories with mode 0700 that the worker/GDAL cannot
+  re-enter. Normal developer shells are unaffected; if integration tests fail
+  with `unable to open database file` in a fresh `gismap_m2_*` temp directory,
+  make the pytest base temp directory accessible (or run outside the restricted
+  sandbox). This is a harness/sandbox artifact, not a GISMap bug.

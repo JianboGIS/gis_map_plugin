@@ -164,6 +164,33 @@ your prompt.
 
 ---
 
+## Desktop-live mode (optional)
+
+To let the AI drive the QGIS window you already have open, install/enable the
+**GISMap Desktop Bridge** plugin, then add `GISMAP_BACKEND=auto` to the env block
+of any snippet above and restart the client:
+
+```json
+"env": {
+  "PYTHONUTF8": "1",
+  "PYTHONIOENCODING": "utf-8",
+  "GISMAP_BACKEND": "auto"
+}
+```
+
+- `auto` uses the live window while QGIS is open and silently falls back to the
+  headless worker when it is closed.
+- `desktop` requires the bridge; every tool returns a structured
+  `BRIDGE_UNAVAILABLE` / `BRIDGE_TIMEOUT` error if QGIS or the plugin is not
+  running.
+- The plugin advertises itself in `~/.gismap/bridge.json` (override with
+  `GISMAP_BRIDGE_STATE_FILE`). `GISMAP_BRIDGE_HOST`/`_PORT`/`_TOKEN` override
+  discovery only for unusual setups.
+- The 17 tools and their results do not change between modes. Full contract:
+  [desktop-bridge.md](desktop-bridge.md).
+
+---
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -174,5 +201,9 @@ your prompt.
 | PDF text not selectable | Keep `pdf_vector_text=True` (default); QGIS 3.44 otherwise flattens text to outlines. |
 | `OUTPUT_OVERLAPS_INPUT` | Choose a new output directory; raw data is never overwritten. |
 | Buffer silently wrong | The CRS guard blocks geographic CRS; pass `auto_reproject=True` or reproject first. |
+| `BRIDGE_UNAVAILABLE` | QGIS is closed or the Desktop Bridge plugin is disabled. Start QGIS, or use `GISMAP_BACKEND=auto`/`headless`. |
+| `BRIDGE_UNAUTHORIZED` | Stale discovery token (QGIS restarted) or `GISMAP_BRIDGE_TOKEN` points at an old value; remove the override or restart QGIS. |
+| `BRIDGE_TIMEOUT` | Long QGIS action or a modal dialog blocking the GUI thread; close the dialog or raise `GISMAP_WORKER_TIMEOUT`. |
+| `INVALID_BACKEND_MODE` | `GISMAP_BACKEND` must be `headless`, `desktop`, `desktop-live` or `auto`. |
 
 See [agent.md](../agent.md) for the full ISSUE-XXX history.
