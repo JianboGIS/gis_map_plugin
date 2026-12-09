@@ -21,10 +21,10 @@ from typing import Any, Callable
 from mcp.server.fastmcp import FastMCP
 
 from gismap_mcp.backends.base import BackendError, QGISBackend
+from gismap_mcp.backends.desktop import create_backend
 from gismap_mcp.backends.headless import (
     DEFAULT_STARTUP_TIMEOUT_SECONDS,
     DEFAULT_TIMEOUT_SECONDS,
-    HeadlessWorkerBackend,
 )
 
 LOGGER = logging.getLogger("gismap_mcp.server")
@@ -196,11 +196,17 @@ class BackendManager:
 
 
 def _default_backend() -> QGISBackend:
+    """Build the configured backend (``GISMAP_BACKEND``; default ``headless``).
+
+    ``GISMAP_WORKER_TIMEOUT`` / ``GISMAP_WORKER_STARTUP_TIMEOUT`` still tune the
+    headless worker, including when ``auto`` mode falls back to it.
+    """
+
     timeout = float(os.environ.get("GISMAP_WORKER_TIMEOUT", DEFAULT_TIMEOUT_SECONDS))
     startup_timeout = float(
         os.environ.get("GISMAP_WORKER_STARTUP_TIMEOUT", DEFAULT_STARTUP_TIMEOUT_SECONDS)
     )
-    return HeadlessWorkerBackend(timeout=timeout, startup_timeout=startup_timeout)
+    return create_backend(timeout=timeout, startup_timeout=startup_timeout)
 
 
 def _validate_layer_path(raw: str) -> str:

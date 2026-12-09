@@ -9,6 +9,9 @@ journal column widths and DPI.
 - **17 MCP tools** (15-25 budget), no per-algorithm tool explosion.
 - **Real QGIS**, not a mock: every analysis and export runs in a separate
   PyQGIS worker process with clean stdout framing.
+- **Dual execution mode**: headless by default; `GISMAP_BACKEND=auto` can drive
+  an open QGIS Desktop window through the loopback Desktop Bridge plugin, with
+  the same 17 tools and result shapes.
 - **Selectable skills**: six domain SOPs that teach the agent the right
   sequence, journal numbers and visual review loop.
 - **Multi-client**: Antigravity, Codex CLI, DSH, Claude Desktop/Code, Cursor.
@@ -43,7 +46,17 @@ algorithm count and CJK font status.
 See [docs/client-setup.md](docs/client-setup.md) for copy-paste snippets for
 Antigravity, Codex CLI, DSH, Claude Desktop / Claude Code and Cursor.
 
-### 4. Render the demo gallery
+### 4. Optional: drive an open QGIS window
+
+Install and enable the companion **GISMap Desktop Bridge** plugin in QGIS, then
+add `GISMAP_BACKEND=auto` to the MCP client environment and restart it. The
+server discovers the plugin through `~/.gismap/bridge.json`, uses the live
+project and canvas while QGIS is open, and falls back to the headless worker
+when it is not. Use `GISMAP_BACKEND=desktop` to require the bridge instead.
+See [docs/desktop-bridge.md](docs/desktop-bridge.md) for the protocol and
+security model.
+
+### 5. Render the demo gallery
 
 ```powershell
 .venv/Scripts/python scripts/render_journal_gallery.py --out-dir output_demo/gallery
@@ -191,10 +204,37 @@ changing it.
 
 ---
 
+## Desktop-live mode (Phase 2)
+
+The optional **Desktop Bridge** plugin turns an open QGIS window into the
+execution backend. Analysis output is added to the live project, the canvas
+zooms and refreshes, and the user can keep editing without reopening a `.qgz`.
+
+| `GISMAP_BACKEND` | Backend | Behaviour |
+| --- | --- | --- |
+| `headless` (default) | Private PyQGIS worker | No QGIS window needed; best for batch/CI. |
+| `desktop` / `desktop-live` | Open QGIS + plugin | Fails with a structured `BRIDGE_*` error when QGIS is closed. |
+| `auto` | Bridge first, worker fallback | Live editing when QGIS is open, never blocked when it is not. |
+
+Key variables: `GISMAP_BRIDGE_HOST` (default `127.0.0.1`),
+`GISMAP_BRIDGE_PORT` (`18765`), `GISMAP_BRIDGE_TOKEN` (normally read from the
+plugin's discovery file) and `GISMAP_BRIDGE_STATE_FILE`
+(`~/.gismap/bridge.json`). `GISMAP_WORKER_TIMEOUT` also bounds bridge requests.
+
+The bridge is loopback-only, bearer-token authenticated, and never closes or
+clears the user's QGIS project. The MCP tool contract is unchanged in both
+modes. Full wire protocol, discovery-file format, plugin checklist and
+troubleshooting: [docs/desktop-bridge.md](docs/desktop-bridge.md).
+
+---
+
 ## Architecture & guarantees
 
 - **Dual-process isolation**: the MCP server runs in a normal Python venv; the
   PyQGIS worker runs inside QGIS' own Python with a complete GDAL/PROJ/Qt env.
+- **Interchangeable backends**: `HeadlessWorkerBackend`, `DesktopBridgeBackend`
+  and the `auto` hybrid all implement `QGISBackend.execute()`, so tools and
+  skills are identical in headless and desktop-live mode.
 - **stdout is protocol-only**: worker frames are prefixed and written to a
   duplicated fd; logs go to stderr.
 - **Backend abstraction**: every tool delegates to `QGISBackend.execute()`.
@@ -214,7 +254,8 @@ Known PyQGIS pitfalls and their fixes are recorded as `ISSUE-XXX` entries in
 .venv/Scripts/pytest.exe -v
 ```
 
-The suite covers unit contracts, plugin-bundle validation, real QGIS
+The suite covers unit contracts, plugin-bundle validation, desktop bridge
+protocol/transport (against a real loopback HTTP fake plugin), real QGIS
 integration (styling, layouts, exports, CJK, PDF fonts) and stdout cleanliness.
 
 ## License
