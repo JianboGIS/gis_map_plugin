@@ -1,0 +1,1004 @@
+"""Vector/raster styling and Chinese labeling for the PyQGIS worker.
+
+The module keeps its pure-Python helpers (palette interpolation, class-break
+algorithms, font fallback selection) free of PyQGIS imports so the MCP
+virtualenv can unit test them.  PyQGIS is imported lazily inside the functions
+that actually touch a QGIS layer.
+
+Supported vector renderers: ``single``, ``categorized``, ``graduated`` (jenks,
+equal_interval, quantile, pretty, custom) and ``heatmap``.  Raster layers use
+``singleband_pseudocolor`` with palette/min-max or quantile stretch.
+
+Chinese labeling is runtime-resolved (PIT-007): a fallback chain of installed
+CJK families is detected, and with PIT-001 the worker must run a GUI-enabled
+QgsApplication under ``QT_QPA_PLATFORM=offscreen`` for fonts to render.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import sys
+from pathlib import Path
+from typing import Any, Iterable, Mapping, Sequence
+
+from gismap_mcp.utils.presets import (
+    Palette,
+    PresetError,
+    PresetLibrary,
+    load_presets,
+)
+
+CJK_FONT_CANDIDATES = {
+    "win32": (
+        "Microsoft YaHei",
+        "SimHei",
+        "SimSun",
+        "Noto Sans CJK SC",
+        "Source Han Sans SC",
+        "Microsoft JhengHei",
+        "WenQuanYi Micro Hei",
+    ),
+    "darwin": (
+        "PingFang SC",
+        "Hiragino Sans GB",
+        "Heiti SC",
+        "Noto Sans CJK SC",
+        "Source Han Sans SC",
+        "Arial Unicode MS",
+    ),
+    "linux": (
+        "Noto Sans CJK SC",
+        "Source Han Sans SC",
+        "WenQuanYi Micro Hei",
+        "WenQuanYi Zen Hei",
+        "Droid Sans Fallback",
+        "SimHei",
+        "Microsoft YaHei",
+    ),
+}
+
+CJK_FONT_FILES = {
+    "Microsoft YaHei": ("msyh.ttc", "msyhbd.ttc"),
+    "Microsoft YaHei UI": ("msyh.ttc",),
+    "SimHei": ("simhei.ttf",),
+    "SimSun": ("simsun.ttc",),
+    "NSimSun": ("simsun.ttc",),
+    "Noto Sans CJK SC": (
+        "NotoSansCJK-Regular.ttc",
+        "NotoSansCJKsc-Regular.otf",
+        "NotoSansCJK-Regular.otf",
+    ),
+    "Source Han Sans SC": (
+        "SourceHanSansSC-Regular.otf",
+        "SourceHanSansSC-Regular.ttc",
+    ),
+    "WenQuanYi Micro Hei": ("wqy-microhei.ttc", "wqy-microhei.ttf"),
+    "WenQuanYi Zen Hei": ("wqy-zenhei.ttc",),
+    "PingFang SC": ("PingFang.ttc",),
+    "Hiragino Sans GB": ("HiraginoSansGB.ttc",),
+}
+
+VECTOR_RENDERER_TYPES = ("single", "categorized", "graduated", "heatmap")
+GRADUATED_MODES = ("jenks", "equal_interval", "quantile", "pretty", "custom")
+DEFAULT_PALETTE = "viridis"
+DEFAULT_CLASSES = 5
+
+_LABEL_PLACEMENT = {
+    "around_point": "AroundPoint",
+    "over_point": "OverPoint",
+    "above_point": "AbovePoint",
+    "offset_from_point": "OffsetFromPoint",
+    "line": "Line",
+    "curved": "Curved",
+    "horizontal": "Horizontal",
+    "free": "Free",
+    "perimeter_curved": "PerimeterCurved",
+}
+
+
+class StylingError(RuntimeError):
+    """Structured, worker-side styling failure."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "STYLING_ERROR",
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.details = dict(details or {})
+
+
+# ---------------------------------------------------------------------------
+# Pure helpers (unit-testable without QGIS)
+# ---------------------------------------------------------------------------
+def hex_to_rgb(color: str) -> tuple[int, int, int]:
+    text = str(color).strip().lstrip("#")
+    if len(text) == 3:
+        text = "".join(ch * 2 for ch in text)
+    if len(text) not in (6, 8):
+        raise StylingError(f"Invalid hex color: {color}", code="INVALID_COLOR")
+    try:
+        return int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16)
+    except ValueError as exc:
+        raise StylingError(f"Invalid hex color: {color}", code="INVALID_COLOR") from exc
+
+
+def rgb_to_hex(rgb: Sequence[float]) -> str:
+    values = [max(0, min(255, int(round(v)))) for v in rgb[:3]]
+    return "#{:02X}{:02X}{:02X}".format(*values)
+
+
+def interpolate_palette(colors: Sequence[str], count: int) -> list[str]:
+    """Sample *count* evenly spaced colors from a palette (linear RGB)."""
+
+    if count <= 0:
+        raise StylingError("count must be positive", code="INVALID_PARAMETER")
+    palette = [hex_to_rgb(c) for c in colors]
+    if not palette:
+        raise StylingError("Palette is empty", code="INVALID_PALETTE")
+    if count == 1:
+        return [rgb_to_hex(palette[len(palette) // 2])]
+    if len(palette) == 1:
+        return [rgb_to_hex(palette[0])] * count
+    result: list[str] = []
+    for index in range(count):
+        position = index * (len(palette) - 1) / (count - 1)
+        lower = int(math.floor(position))
+        upper = min(len(palette) - 1, lower + 1)
+        fraction = position - lower
+        mixed = [
+            palette[lower][channel] * (1 - fraction) + palette[upper][channel] * fraction
+            for channel in range(3)
+        ]
+        result.append(rgb_to_hex(mixed))
+    return result
+
+
+def categorical_colors(colors: Sequence[str], count: int) -> list[str]:
+    """Cycle palette colors for categories (never interpolate categorical ramps)."""
+
+    if count <= 0:
+        raise StylingError("count must be positive", code="INVALID_PARAMETER")
+    if not colors:
+        raise StylingError("Palette is empty", code="INVALID_PALETTE")
+    return [str(colors[i % len(colors)]) for i in range(count)]
+
+
+def _finite(values: Iterable[Any]) -> list[float]:
+    result: list[float] = []
+    for value in values:
+        if value is None:
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(number):
+            result.append(number)
+    return result
+
+
+def _dedupe_breaks(breaks: Iterable[float], last: float) -> list[float]:
+    ordered: list[float] = []
+    for value in breaks:
+        number = float(value)
+        if not ordered or number > ordered[-1] + 1e-12:
+            ordered.append(number)
+    if not ordered:
+        ordered = [0.0, float(last)]
+    elif len(ordered) < 2:
+        ordered = [ordered[0], float(last) if float(last) > ordered[0] else ordered[0] + 1.0]
+    return ordered
+
+def quantile_breaks(values: Sequence[float], classes: int) -> list[float]:
+    data = sorted(_finite(values))
+    if not data:
+        raise StylingError("No finite values to classify", code="EMPTY_CLASSIFICATION")
+    classes = max(1, int(classes))
+    breaks = [data[0]]
+    for index in range(1, classes):
+        position = (len(data) - 1) * index / classes
+        lower = int(math.floor(position))
+        upper = min(len(data) - 1, lower + 1)
+        fraction = position - lower
+        breaks.append(data[lower] * (1 - fraction) + data[upper] * fraction)
+    breaks.append(data[-1])
+    return _dedupe_breaks(breaks, data[-1])
+
+
+def equal_interval_breaks(values: Sequence[float], classes: int) -> list[float]:
+    data = _finite(values)
+    if not data:
+        raise StylingError("No finite values to classify", code="EMPTY_CLASSIFICATION")
+    minimum, maximum = min(data), max(data)
+    classes = max(1, int(classes))
+    if minimum == maximum:
+        return [minimum, maximum]
+    step = (maximum - minimum) / classes
+    return [minimum + step * i for i in range(classes)] + [maximum]
+
+
+def pretty_breaks(values: Sequence[float], classes: int) -> list[float]:
+    """Round data-driven breaks to human-friendly 1/2/2.5/5 x 10^k steps."""
+
+    data = _finite(values)
+    if not data:
+        raise StylingError("No finite values to classify", code="EMPTY_CLASSIFICATION")
+    minimum, maximum = min(data), max(data)
+    if minimum == maximum:
+        return [minimum, maximum]
+    classes = max(1, int(classes))
+    raw_step = (maximum - minimum) / classes
+    magnitude = 10 ** math.floor(math.log10(raw_step))
+    step = magnitude
+    for multiplier in (1.0, 2.0, 2.5, 5.0, 10.0):
+        candidate = multiplier * magnitude
+        if candidate >= raw_step:
+            step = candidate
+            break
+    start = math.floor(minimum / step) * step
+    breaks = [start]
+    while breaks[-1] < maximum and len(breaks) <= classes + 2:
+        breaks.append(breaks[-1] + step)
+    breaks[-1] = max(breaks[-1], maximum)
+    if breaks[0] > minimum:
+        breaks.insert(0, minimum)
+    rounded = []
+    for value in breaks:
+        if abs(value) >= 100:
+            rounded.append(round(value, 1))
+        elif abs(value) >= 1:
+            rounded.append(round(value, 2))
+        else:
+            rounded.append(round(value, 4))
+    return _dedupe_breaks(rounded, rounded[-1])
+
+
+def jenks_breaks(values: Sequence[float], classes: int) -> list[float]:
+    """Fisher-Jenks natural breaks using dynamic programming.
+
+    The DP is genuinely quadratic in the number of samples, so large layers are
+    deterministically down-sampled to 1200 observations.  This keeps the worker
+    responsive while preserving the natural-break structure of the data.
+    """
+
+    data = sorted(_finite(values))
+    if not data:
+        raise StylingError("No finite values to classify", code="EMPTY_CLASSIFICATION")
+    classes = max(1, int(classes))
+    if classes < 2 or len(data) < 3:
+        return _dedupe_breaks(data, data[-1])
+    sample = _downsample(data, 1200)
+    n = len(sample)
+    classes = min(classes, max(2, n // 2))
+    # cost[j][k] = minimum within-class variance for first j items in k classes
+    cost = [[math.inf] * (classes + 1) for _ in range(n + 1)]
+    split = [[0] * (classes + 1) for _ in range(n + 1)]
+    prefix = [0.0] * (n + 1)
+    prefix_sq = [0.0] * (n + 1)
+    for i, value in enumerate(sample, start=1):
+        prefix[i] = prefix[i - 1] + value
+        prefix_sq[i] = prefix_sq[i - 1] + value * value
+    for k in range(1, classes + 1):
+        cost[1][k] = 0.0
+        split[1][k] = 1
+    for j in range(2, n + 1):
+        cost[j][1] = _segment_cost(prefix, prefix_sq, 1, j)
+        for k in range(2, classes + 1):
+            best = math.inf
+            best_at = 1
+            for i in range(1, j):
+                candidate = cost[i][k - 1] + _segment_cost(prefix, prefix_sq, i + 1, j)
+                if candidate < best:
+                    best = candidate
+                    best_at = i + 1
+            cost[j][k] = best
+            split[j][k] = best_at
+    boundaries = [sample[-1]]
+    j = n
+    for k in range(classes, 1, -1):
+        start = split[j][k]
+        boundaries.append(sample[max(0, start - 2)])
+        j = start - 1
+    boundaries.append(sample[0])
+    return _dedupe_breaks(sorted(set(boundaries)), sample[-1])
+
+
+def _downsample(sorted_values: Sequence[float], limit: int) -> list[float]:
+    if len(sorted_values) <= limit:
+        return list(sorted_values)
+    step = len(sorted_values) / float(limit)
+    return [sorted_values[min(len(sorted_values) - 1, int(index * step))] for index in range(limit)]
+
+
+def _segment_cost(prefix: Sequence[float], prefix_sq: Sequence[float], start: int, end: int) -> float:
+    count = end - start + 1
+    if count <= 0:
+        return 0.0
+    total = prefix[end] - prefix[start - 1]
+    total_sq = prefix_sq[end] - prefix_sq[start - 1]
+    return max(0.0, total_sq - (total * total) / count)
+
+
+def custom_breaks(values: Sequence[float], breaks: Sequence[float]) -> list[float]:
+    ordered = sorted({float(b) for b in _finite(breaks)})
+    if len(ordered) < 2:
+        raise StylingError(
+            "custom breaks need at least two finite values",
+            code="INVALID_BREAKS",
+            details={"breaks": list(breaks)},
+        )
+    return ordered
+
+
+def compute_breaks(
+    values: Sequence[float],
+    mode: str = "jenks",
+    classes: int = DEFAULT_CLASSES,
+    *,
+    breaks: Sequence[float] | None = None,
+) -> list[float]:
+    normalised = str(mode or "jenks").strip().lower()
+    if normalised in {"jenks", "natural_breaks", "natural"}:
+        return jenks_breaks(values, classes)
+    if normalised in {"equal_interval", "equal", "equalinterval"}:
+        return equal_interval_breaks(values, classes)
+    if normalised in {"quantile", "quantiles"}:
+        return quantile_breaks(values, classes)
+    if normalised in {"pretty", "pretty_breaks"}:
+        return pretty_breaks(values, classes)
+    if normalised in {"custom", "manual"}:
+        if not breaks:
+            raise StylingError("custom classification requires breaks", code="INVALID_BREAKS")
+        return custom_breaks(values, breaks)
+    raise StylingError(
+        f"Unsupported graduated mode: {mode}",
+        code="INVALID_CLASSIFICATION_MODE",
+        details={"supported": list(GRADUATED_MODES)},
+    )
+
+
+def format_number(value: float) -> str:
+    if value is None or not math.isfinite(float(value)):
+        return "-"
+    number = float(value)
+    if abs(number) >= 1000:
+        return f"{number:,.0f}"
+    if abs(number) >= 10:
+        return f"{number:.1f}".rstrip("0").rstrip(".")
+    return f"{number:.2f}".rstrip("0").rstrip(".")
+
+
+def break_labels(breaks: Sequence[float]) -> list[str]:
+    return [
+        f"{format_number(lower)} - {format_number(upper)}"
+        for lower, upper in zip(breaks, breaks[1:])
+    ]
+
+
+def resolve_font_family(available: Iterable[str], platform: str | None = None) -> str:
+    """Pick the first installed CJK family from the runtime fallback chain."""
+
+    names = {str(name) for name in available}
+    key = "win32" if (platform or sys.platform).startswith("win") else (
+        "darwin" if (platform or sys.platform).startswith("darwin") else "linux"
+    )
+    for candidate in CJK_FONT_CANDIDATES[key]:
+        if candidate in names:
+            return candidate
+    return ""
+
+def font_file_candidates(platform: str | None = None) -> list[Path]:
+    key = platform or sys.platform
+    files: list[Path] = []
+    if key.startswith("win"):
+        windir = os.environ.get("WINDIR", r"C:\Windows")
+        directories = [Path(windir) / "Fonts"]
+    elif key.startswith("darwin"):
+        directories = [
+            Path("/System/Library/Fonts"),
+            Path("/Library/Fonts"),
+            Path.home() / "Library/Fonts",
+        ]
+    else:
+        directories = [
+            Path("/usr/share/fonts"),
+            Path("/usr/local/share/fonts"),
+            Path.home() / ".fonts",
+            Path.home() / ".local/share/fonts",
+        ]
+    for directory in directories:
+        if not directory.is_dir():
+            continue
+        for filenames in CJK_FONT_FILES.values():
+            for filename in filenames:
+                candidate = directory / filename
+                if candidate.is_file():
+                    files.append(candidate)
+        if key.startswith("win"):
+            continue
+        try:
+            for candidate in directory.rglob("*.tt[cf]"):
+                lowered = candidate.name.lower()
+                if any(token in lowered for token in ("cjk", "noto", "wqy", "han", "hei")):
+                    files.append(candidate)
+        except OSError:
+            continue
+    deduped: list[Path] = []
+    seen: set[str] = set()
+    for path in files:
+        text = str(path).lower()
+        if text not in seen:
+            seen.add(text)
+            deduped.append(path)
+    return deduped
+
+
+def resolve_palette(spec: Any, library: PresetLibrary) -> Palette:
+    """Accept a palette name, ``{"palette": name}`` or an explicit color list."""
+
+    if isinstance(spec, Mapping):
+        if spec.get("colors"):
+            return Palette(
+                name=str(spec.get("name") or "custom"),
+                colors=tuple(str(c) for c in spec["colors"]),
+                label=str(spec.get("label") or "custom"),
+                kind=str(spec.get("kind") or "sequential"),
+            )
+        spec = spec.get("palette") or spec.get("name")
+    if isinstance(spec, (list, tuple)):
+        if len(spec) < 2:
+            raise StylingError(
+                "Custom palette needs at least two colors", code="INVALID_PALETTE"
+            )
+        return Palette(
+            name="custom", colors=tuple(str(c) for c in spec), label="custom"
+        )
+    name = str(spec or DEFAULT_PALETTE)
+    try:
+        return library.palette(name)
+    except PresetError as exc:
+        raise StylingError(str(exc), code=exc.code, details=exc.details) from exc
+
+
+# ---------------------------------------------------------------------------
+# PyQGIS font + symbol helpers
+# ---------------------------------------------------------------------------
+def _qcolor(value: str):
+    from qgis.PyQt.QtGui import QColor
+
+    if value is None:
+        return QColor("#000000")
+    if isinstance(value, QColor):
+        return QColor(value)
+    return QColor(str(value))
+
+
+def ensure_cjk_fonts() -> dict[str, Any]:
+    """Register CJK font files with Qt and report the resolved family.
+
+    PIT-001/ISSUE-006: a headless ``QgsApplication`` exposes an empty
+    ``QFontDatabase`` on this Windows build.  We explicitly add the font files
+    shipped with Windows (or the platform equivalents) so layout labels and map
+    labeling resolve a real CJK family instead of painting tofu boxes.
+    """
+
+    from qgis.PyQt.QtGui import QFontDatabase
+
+    database = QFontDatabase()
+    try:
+        families = list(database.families())
+    except TypeError:  # older bindings expose a static method
+        families = list(QFontDatabase.families())
+    loaded: list[str] = []
+    if resolve_font_family(families) == "":
+        for path in font_file_candidates():
+            identifier = database.addApplicationFont(str(path))
+            if identifier >= 0:
+                loaded.append(str(path))
+        try:
+            families = list(database.families())
+        except TypeError:
+            families = list(QFontDatabase.families())
+    family = resolve_font_family(families)
+    return {
+        "family": family,
+        "available": bool(family),
+        "families": families,
+        "registered_fonts": loaded,
+        "font_count": len(families),
+    }
+
+
+def cjk_font(size_pt: float, *, bold: bool = False, family: str | None = None):
+    from qgis.PyQt.QtGui import QFont
+
+    resolved = family or ensure_cjk_fonts().get("family") or "Microsoft YaHei"
+    font = QFont(resolved)
+    font.setPointSizeF(max(1.0, float(size_pt)))
+    font.setBold(bool(bold))
+    return font
+
+
+def _symbol_for(layer, color: str, *, stroke: str | None = None, size: float | None = None):
+    from qgis.core import QgsSymbol
+
+    symbol = QgsSymbol.defaultSymbol(layer.geometryType())
+    if symbol is None:
+        raise StylingError(
+            "Could not create a default symbol for this geometry type",
+            code="SYMBOL_ERROR",
+        )
+    symbol.setColor(_qcolor(color))
+    if size is not None:
+        try:
+            symbol.setSize(float(size))
+        except Exception:
+            pass
+    if symbol.symbolLayerCount():
+        symbol_layer = symbol.symbolLayer(0)
+        for setter, value in (
+            ("setStrokeColor", stroke or "#333333"),
+            ("setStrokeWidth", 0.2),
+        ):
+            method = getattr(symbol_layer, setter, None)
+            if method is None:
+                continue
+            try:
+                method(_qcolor(value) if setter.endswith("Color") else value)
+            except Exception:
+                pass
+    return symbol
+
+
+def _field_values(layer, field: str) -> list[float]:
+    index = layer.fields().indexOf(field)
+    if index < 0:
+        raise StylingError(
+            f"Field '{field}' does not exist in layer '{layer.name()}'",
+            code="UNKNOWN_FIELD",
+            details={"available": [f.name() for f in layer.fields()]},
+        )
+    values = _finite(feature[index] for feature in layer.getFeatures())
+    if not values:
+        raise StylingError(
+            f"Field '{field}' has no numeric values",
+            code="EMPTY_CLASSIFICATION",
+            details={"field": field},
+        )
+    return values
+
+
+def _gradient_ramp(colors: Sequence[str]):
+    from qgis.core import QgsGradientColorRamp, QgsGradientStop
+
+    sampled = interpolate_palette(colors, max(2, min(len(colors), 32)))
+    ramp = QgsGradientColorRamp(_qcolor(sampled[0]), _qcolor(sampled[-1]))
+    if len(sampled) > 2:
+        stops = [
+            QgsGradientStop(index / (len(sampled) - 1), _qcolor(color))
+            for index, color in enumerate(sampled[1:-1], start=1)
+        ]
+        ramp.setStops(stops)
+    return ramp
+
+# ---------------------------------------------------------------------------
+# Renderers
+# ---------------------------------------------------------------------------
+def _apply_single(layer, style: Mapping[str, Any], library: PresetLibrary) -> dict[str, Any]:
+    from qgis.core import QgsSingleSymbolRenderer
+
+    color = style.get("color")
+    if not color:
+        palette = resolve_palette(style.get("palette") or DEFAULT_PALETTE, library)
+        color = palette.colors[0]
+    symbol = _symbol_for(
+        layer, str(color), stroke=style.get("stroke_color"), size=style.get("size")
+    )
+    layer.setRenderer(QgsSingleSymbolRenderer(symbol))
+    return {"renderer": "single", "color": str(color)}
+
+
+def _apply_categorized(
+    layer, style: Mapping[str, Any], library: PresetLibrary
+) -> dict[str, Any]:
+    from qgis.core import QgsCategorizedSymbolRenderer, QgsRendererCategory
+
+    field = str(style.get("field") or "").strip()
+    if not field:
+        raise StylingError(
+            "categorized styling requires a field", code="INVALID_PARAMETER"
+        )
+    index = layer.fields().indexOf(field)
+    if index < 0:
+        raise StylingError(
+            f"Field '{field}' does not exist in layer '{layer.name()}'",
+            code="UNKNOWN_FIELD",
+            details={"available": [f.name() for f in layer.fields()]},
+        )
+    explicit = style.get("categories")
+    entries: list[tuple[str, str]] = []
+    if isinstance(explicit, Mapping):
+        entries = [(str(key), str(value)) for key, value in explicit.items()]
+    elif isinstance(explicit, list):
+        for item in explicit:
+            if not isinstance(item, Mapping) or item.get("color") is None:
+                continue
+            entries.append((str(item.get("value")), str(item["color"])))
+    else:
+        values = sorted({str(v) for v in layer.uniqueValues(index) if v is not None})
+        if not values:
+            raise StylingError(
+                f"Field '{field}' has no distinct values",
+                code="EMPTY_CLASSIFICATION",
+                details={"field": field},
+            )
+        palette = resolve_palette(style.get("palette") or DEFAULT_PALETTE, library)
+        entries = list(zip(values, categorical_colors(palette.colors, len(values))))
+    categories = []
+    for value, color in entries:
+        symbol = _symbol_for(
+            layer, color, stroke=style.get("stroke_color"), size=style.get("size")
+        )
+        categories.append(QgsRendererCategory(value, symbol, value))
+    layer.setRenderer(QgsCategorizedSymbolRenderer(field, categories))
+    return {
+        "renderer": "categorized",
+        "field": field,
+        "categories": [{"value": value, "color": color} for value, color in entries],
+    }
+
+
+def _apply_graduated(
+    layer, style: Mapping[str, Any], library: PresetLibrary
+) -> dict[str, Any]:
+    from qgis.core import QgsGraduatedSymbolRenderer, QgsRendererRange
+
+    field = str(style.get("field") or "").strip()
+    if not field:
+        raise StylingError(
+            "graduated styling requires a field", code="INVALID_PARAMETER"
+        )
+    values = _field_values(layer, field)
+    mode = str(style.get("mode") or "jenks").strip().lower()
+    classes = max(2, min(int(style.get("classes") or DEFAULT_CLASSES), 32))
+    breaks = compute_breaks(values, mode, classes, breaks=style.get("breaks"))
+    palette = resolve_palette(style.get("palette") or DEFAULT_PALETTE, library)
+    colors = interpolate_palette(palette.colors, max(1, len(breaks) - 1))
+    labels = break_labels(breaks)
+    ranges = []
+    for index in range(len(breaks) - 1):
+        symbol = _symbol_for(
+            layer, colors[index], stroke=style.get("stroke_color"), size=style.get("size")
+        )
+        ranges.append(
+            QgsRendererRange(
+                float(breaks[index]), float(breaks[index + 1]), symbol, labels[index]
+            )
+        )
+    renderer = QgsGraduatedSymbolRenderer(field, ranges)
+    layer.setRenderer(renderer)
+    return {
+        "renderer": "graduated",
+        "field": field,
+        "mode": mode,
+        "classes": len(ranges),
+        "breaks": [float(b) for b in breaks],
+        "labels": labels,
+        "palette": palette.name,
+        "colors": list(colors),
+        "colorblind_friendly": bool(palette.colorblind_friendly),
+    }
+
+
+def _apply_heatmap(
+    layer, style: Mapping[str, Any], library: PresetLibrary
+) -> dict[str, Any]:
+    from qgis.core import QgsHeatmapRenderer
+
+    if int(layer.geometryType()) != 0:
+        raise StylingError(
+            "heatmap renderer requires a point layer",
+            code="WRONG_LAYER_TYPE",
+            details={"geometry_type": int(layer.geometryType())},
+        )
+    renderer = QgsHeatmapRenderer()
+    palette = resolve_palette(style.get("palette") or "inferno", library)
+    renderer.setColorRamp(_gradient_ramp(palette.colors))
+    if style.get("radius") is not None:
+        renderer.setRadius(float(style["radius"]))
+    if style.get("weight_field"):
+        renderer.setWeightExpression(str(style["weight_field"]))
+    try:
+        from qgis.core import QgsUnitTypes
+
+        mapping = {
+            "millimeters": QgsUnitTypes.RenderMillimeters,
+            "mm": QgsUnitTypes.RenderMillimeters,
+            "pixels": QgsUnitTypes.RenderPixels,
+            "map_units": QgsUnitTypes.RenderMapUnits,
+            "points": QgsUnitTypes.RenderPoints,
+        }
+        unit = str(style.get("radius_unit") or "millimeters").lower()
+        renderer.setRadiusUnit(mapping.get(unit, QgsUnitTypes.RenderMillimeters))
+    except Exception:
+        pass
+    if style.get("max_value") is not None:
+        try:
+            renderer.setMaximumValue(float(style["max_value"]))
+        except Exception:
+            pass
+    layer.setRenderer(renderer)
+    return {
+        "renderer": "heatmap",
+        "palette": palette.name,
+        "radius": float(renderer.radius()),
+        "weight_field": style.get("weight_field"),
+    }
+
+
+def _apply_raster_pseudocolor(
+    layer, style: Mapping[str, Any], library: PresetLibrary
+) -> dict[str, Any]:
+    from qgis.core import (
+        QgsColorRampShader,
+        QgsRasterShader,
+        QgsSingleBandPseudoColorRenderer,
+    )
+
+    band = int(style.get("band") or 1)
+    if band < 1 or band > layer.bandCount():
+        raise StylingError(
+            f"Band {band} is out of range (layer has {layer.bandCount()} bands)",
+            code="INVALID_BAND",
+        )
+    provider = layer.dataProvider()
+    stretch = str(style.get("stretch") or "minmax").strip().lower()
+    minimum: float | None = None
+    maximum: float | None = None
+    if style.get("min_value") is not None and style.get("max_value") is not None:
+        minimum = float(style["min_value"])
+        maximum = float(style["max_value"])
+    elif stretch in {"quantile", "cumulative_cut", "percentile"}:
+        try:
+            minimum, maximum = provider.cumulativeCut(
+                band,
+                float(style.get("lower_percentile", 0.02)),
+                float(style.get("upper_percentile", 0.98)),
+            )
+        except Exception:
+            minimum = maximum = None
+    if minimum is None or maximum is None or not (
+        math.isfinite(minimum) and math.isfinite(maximum)
+    ):
+        stats = provider.bandStatistics(band)
+        minimum, maximum = float(stats.minimumValue), float(stats.maximumValue)
+    if not (math.isfinite(minimum) and math.isfinite(maximum)):
+        raise StylingError(
+            "Raster band has no usable min/max statistics",
+            code="RASTER_STATISTICS_ERROR",
+            details={"band": band},
+        )
+    if minimum == maximum:
+        # A constant raster produces a degenerate shader (GDAL error 5); widen
+        # the range slightly so QGIS still renders a valid uniform image.
+        minimum -= 0.5
+        maximum += 0.5
+    palette = resolve_palette(style.get("palette") or "terrain_dem", library)
+    classes = max(2, min(int(style.get("classes") or 10), 32))
+    discrete = bool(style.get("discrete", False))
+    colors = (
+        categorical_colors(palette.colors, classes)
+        if discrete
+        else interpolate_palette(palette.colors, classes)
+    )
+    shader = QgsColorRampShader(float(minimum), float(maximum))
+    shader.setColorRampType(
+        QgsColorRampShader.Discrete if discrete else QgsColorRampShader.Interpolated
+    )
+    step = (maximum - minimum) / classes
+    items = [
+        QgsColorRampShader.ColorRampItem(
+            minimum + step * index,
+            _qcolor(color),
+            format_number(minimum + step * index),
+        )
+        for index, color in enumerate(colors)
+    ]
+    items.append(
+        QgsColorRampShader.ColorRampItem(maximum, _qcolor(colors[-1]), format_number(maximum))
+    )
+    shader.setColorRampItemList(items)
+    raster_shader = QgsRasterShader()
+    raster_shader.setRasterShaderFunction(shader)
+    renderer = QgsSingleBandPseudoColorRenderer(layer.dataProvider(), band, raster_shader)
+    renderer.setClassificationMin(minimum)
+    renderer.setClassificationMax(maximum)
+    layer.setRenderer(renderer)
+    return {
+        "renderer": "singleband_pseudocolor",
+        "band": band,
+        "minimum": minimum,
+        "maximum": maximum,
+        "stretch": stretch,
+        "palette": palette.name,
+        "classes": classes,
+        "discrete": discrete,
+    }
+
+def apply_raster_style(
+    layer, style: Mapping[str, Any], library: PresetLibrary
+) -> dict[str, Any]:
+    renderer_type = str(style.get("renderer") or "singleband_pseudocolor").strip().lower()
+    if renderer_type in {"singleband_pseudocolor", "pseudocolor", "single"}:
+        return _apply_raster_pseudocolor(layer, style, library)
+    raise StylingError(
+        f"Unsupported raster renderer: {renderer_type}",
+        code="UNSUPPORTED_RENDERER",
+        details={"supported": ["singleband_pseudocolor"]},
+    )
+
+
+def apply_vector_style(
+    layer, style: Mapping[str, Any], library: PresetLibrary
+) -> dict[str, Any]:
+    renderer_type = str(style.get("renderer") or style.get("type") or "single").strip().lower()
+    if renderer_type in {"single", "single_symbol"}:
+        result = _apply_single(layer, style, library)
+    elif renderer_type in {"categorized", "category"}:
+        result = _apply_categorized(layer, style, library)
+    elif renderer_type in {"graduated", "graduation"}:
+        result = _apply_graduated(layer, style, library)
+    elif renderer_type in {"heatmap", "heat_map"}:
+        result = _apply_heatmap(layer, style, library)
+    else:
+        raise StylingError(
+            f"Unsupported vector renderer: {renderer_type}",
+            code="UNSUPPORTED_RENDERER",
+            details={"supported": list(VECTOR_RENDERER_TYPES)},
+        )
+    labels = style.get("labels")
+    if isinstance(labels, Mapping) and labels.get("field"):
+        result["labeling"] = apply_labeling(layer, style)
+    layer.triggerRepaint()
+    return result
+
+
+def apply_labeling(layer, style: Mapping[str, Any]) -> dict[str, Any]:
+    """Enable labels with CJK fallback, white halo and collision avoidance."""
+
+    from qgis.core import (
+        QgsPalLayerSettings,
+        QgsTextBufferSettings,
+        QgsTextFormat,
+        QgsUnitTypes,
+        QgsVectorLayerSimpleLabeling,
+    )
+
+    labels = style.get("labels")
+    if not isinstance(labels, Mapping):
+        labels = {}
+    field = str(labels.get("field") or style.get("label_field") or "").strip()
+    expression = labels.get("expression")
+    if not field and not expression:
+        raise StylingError(
+            "labels require a field or expression", code="INVALID_PARAMETER"
+        )
+    settings = QgsPalLayerSettings()
+    if expression:
+        settings.fieldName = str(expression)
+        settings.isExpression = True
+    else:
+        if layer.fields().indexOf(field) < 0:
+            raise StylingError(
+                f"Label field '{field}' does not exist",
+                code="UNKNOWN_FIELD",
+                details={"available": [f.name() for f in layer.fields()]},
+            )
+        settings.fieldName = field
+        settings.isExpression = False
+    size = float(labels.get("font_size") or style.get("font_size") or 8.0)
+    font = cjk_font(
+        size, bold=bool(labels.get("bold", False)), family=labels.get("font_family")
+    )
+    text_format = QgsTextFormat.fromQFont(font)
+    text_format.setSize(size)
+    text_format.setSizeUnit(QgsUnitTypes.RenderPoints)
+    text_format.setColor(_qcolor(labels.get("color") or "#1a1a1a"))
+    buffer = QgsTextBufferSettings()
+    buffer.setEnabled(bool(labels.get("halo", True)))
+    buffer.setSize(float(labels.get("halo_size") or 0.8))
+    buffer.setColor(_qcolor(labels.get("halo_color") or "#ffffff"))
+    text_format.setBuffer(buffer)
+    settings.setFormat(text_format)
+    placement_name = _LABEL_PLACEMENT.get(
+        str(labels.get("placement") or "around_point").lower()
+    )
+    if placement_name and hasattr(QgsPalLayerSettings, placement_name):
+        settings.placement = getattr(QgsPalLayerSettings, placement_name)
+    try:
+        obstacle = settings.obstacleSettings()
+        obstacle.setFactor(float(labels.get("obstacle_factor", 0.2)))
+        obstacle.setIsObstacle(bool(labels.get("is_obstacle", False)))
+    except Exception:
+        pass
+    layer.setLabeling(QgsVectorLayerSimpleLabeling(settings))
+    layer.setLabelsEnabled(True)
+    return {
+        "enabled": True,
+        "field": field or None,
+        "expression": str(expression) if expression else None,
+        "font_family": font.family(),
+        "font_size_pt": size,
+        "halo": bool(labels.get("halo", True)),
+        "placement": str(labels.get("placement") or "around_point"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Worker entry point
+# ---------------------------------------------------------------------------
+def style_layer(params: Mapping[str, Any]) -> dict[str, Any]:
+    """Worker action ``style_layer``: style a layer and optionally save ``.qml``."""
+
+    from gismap_mcp.qgis_worker.loader import load_layer
+
+    input_path = params.get("input_path") or params.get("path")
+    if not input_path:
+        raise StylingError("style_layer requires input_path", code="MISSING_PARAMETER")
+    style_spec = params.get("style") or {}
+    if not isinstance(style_spec, Mapping):
+        raise StylingError("style must be an object", code="INVALID_PARAMETER")
+    library = load_presets()
+    loaded = load_layer(str(input_path), layer_name=params.get("layer_name"))
+    layer = loaded.layer
+    font_report = ensure_cjk_fonts()
+    renderer_type = str(
+        style_spec.get("renderer") or style_spec.get("type") or ""
+    ).strip().lower()
+    labeling_only = (
+        not renderer_type
+        and isinstance(style_spec.get("labels"), Mapping)
+        and bool(style_spec["labels"].get("field"))
+    )
+    if labeling_only:
+        result: dict[str, Any] = {
+            "renderer": "unchanged",
+            "labeling": apply_labeling(layer, style_spec),
+        }
+        layer.triggerRepaint()
+    elif loaded.layer_type == "raster":
+        result = apply_raster_style(layer, style_spec, library)
+    else:
+        result = apply_vector_style(layer, style_spec, library)
+    style_path = params.get("style_path")
+    if not style_path and params.get("output_dir"):
+        style_path = str(Path(str(params["output_dir"])) / f"{loaded.path.stem}.qml")
+    qml_path = None
+    if style_path:
+        target = Path(str(style_path)).expanduser()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        message, ok = layer.saveNamedStyle(str(target))
+        if not ok:
+            raise StylingError(
+                f"Could not save QML style: {message}",
+                code="QML_SAVE_ERROR",
+                details={"path": str(target)},
+            )
+        qml_path = str(target.resolve())
+    return {
+        "input_path": str(loaded.path),
+        "layer_name": layer.name(),
+        "layer_type": loaded.layer_type,
+        "style": result,
+        "qml_path": qml_path,
+        "font": {
+            "family": font_report["family"],
+            "available": font_report["available"],
+            "registered_fonts": font_report["registered_fonts"],
+        },
+    }

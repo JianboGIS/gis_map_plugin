@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Packaging/build artifacts
+*.egg-info/
+build/
+dist/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Local, regenerated demo exports (never commit rendered maps)
+output_demo/

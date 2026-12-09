@@ -1,0 +1,417 @@
+"""Persistent PyQGIS worker backend.
+
+The backend owns a long-lived subprocess running in QGIS' Python runtime and
+speaks newline-delimited JSON-RPC over stdin/stdout.  It is intentionally
+transport-agnostic with respect to the MCP server: both sides only exchange
+``execute(action, params)`` payloads.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from collections import deque
+from pathlib import Path
+from typing import Any, Mapping
+
+from gismap_mcp.backends.base import BackendError, QGISBackend
+from gismap_mcp.paths import WORKER_RUNNER
+from gismap_mcp.qgis_env import QGISEnvironmentError, QGISInstallation, find_qgis
+from gismap_mcp.qgis_worker.protocol import ProtocolError, decode_frame
+
+
+
+
+
+LOGGER = logging.getLogger(__name__)
+
+DEFAULT_TIMEOUT_SECONDS = 300.0
+DEFAULT_STARTUP_TIMEOUT_SECONDS = 180.0
+STDERR_TAIL_LINES = 200
+
+
+class WorkerTimeout(BackendError):
+    def __init__(self, message: str, *, details: Mapping[str, Any] | None = None) -> None:
+        super().__init__(message, code="WORKER_TIMEOUT", details=details)
+
+
+class WorkerCrashed(BackendError):
+    def __init__(self, message: str, *, details: Mapping[str, Any] | None = None) -> None:
+        super().__init__(message, code="WORKER_CRASHED", details=details)
+
+
+class _StderrCollector(threading.Thread):
+    """Drain stderr continuously and keep a bounded tail for diagnostics."""
+
+    def __init__(self, stream, *, tail_lines: int = STDERR_TAIL_LINES) -> None:
+        super().__init__(name="gismap-worker-stderr", daemon=True)
+        self.stream = stream
+        self.lines: deque[str] = deque(maxlen=tail_lines)
+        self._lock = threading.Lock()
+        self._stopped = threading.Event()
+
+    def run(self) -> None:
+        try:
+            assert self.stream is not None
+            for raw in iter(self.stream.readline, b""):
+                if not raw:
+                    break
+                if isinstance(raw, bytes):
+                    line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                else:
+                    line = raw.rstrip("\r\n")
+                with self._lock:
+                    self.lines.append(line)
+                if LOGGER.isEnabledFor(logging.DEBUG):
+                    LOGGER.debug("worker stderr: %s", line)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._stopped.set()
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self._stopped.wait(timeout)
+
+    def tail(self, limit: int = 25) -> str:
+        with self._lock:
+            lines = list(self.lines)[-limit:]
+        return "\n".join(lines)
+
+
+class HeadlessWorkerBackend(QGISBackend):
+    """Persistent, crash-recovering headless PyQGIS backend."""
+
+    def __init__(
+        self,
+        installation: QGISInstallation | None = None,
+        *,
+        runner: str | Path | None = None,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        startup_timeout: float = DEFAULT_STARTUP_TIMEOUT_SECONDS,
+        env: Mapping[str, str] | None = None,
+        popen_factory=None,
+        autostart: bool = True,
+    ) -> None:
+        self.installation = installation
+        self.runner = Path(runner) if runner is not None else WORKER_RUNNER
+        self.timeout = float(timeout)
+        self.startup_timeout = float(startup_timeout)
+        self.base_env = dict(os.environ if env is None else env)
+        self._popen_factory = popen_factory or subprocess.Popen
+
+        self._process = None
+        self._stderr: _StderrCollector | None = None
+        self._responses: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        self._reader: threading.Thread | None = None
+        self._lock = threading.RLock()
+        self._closed = False
+        self._last_stderr = ""
+        self._stray_stdout: deque[str] = deque(maxlen=50)
+        self._started = False
+        self._startup_event: dict[str, Any] | None = None
+        self._last_exit_code: int | None = None
+
+        if autostart:
+            self.start()
+
+    # -- lifecycle ---------------------------------------------------------
+    def start(self) -> None:
+        with self._lock:
+            if self._closed:
+                raise BackendError("Backend is closed", code="BACKEND_CLOSED")
+            if self._process is not None and self._process.poll() is None:
+                return
+            self._spawn_locked()
+
+    def _ensure_installation(self) -> QGISInstallation:
+        if self.installation is None:
+            self.installation = find_qgis()
+        return self.installation
+
+    def _spawn_locked(self) -> None:
+        # A previous process may have died without going through terminate().
+        if self._process is not None:
+            self._terminate_locked()
+        installation = self._ensure_installation()
+        if not self.runner.exists():
+            raise BackendError(
+                f"Worker runner not found: {self.runner}",
+                code="WORKER_RUNNER_MISSING",
+            )
+
+        env = installation.build_env(self.base_env)
+        src_root = Path(__file__).resolve().parents[2]
+        extra_paths = [str(src_root)]
+        existing_pythonpath = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = os.pathsep.join(
+            [p for p in [*extra_paths, existing_pythonpath] if p]
+        )
+
+        command = installation.build_python_command(self.runner)
+        LOGGER.debug("Starting PyQGIS worker: %s", command)
+
+        creationflags = 0
+        if os.name == "nt":
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+        try:
+            process = self._popen_factory(
+                command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+                cwd=str(Path.home()),
+                bufsize=0,
+                creationflags=creationflags,
+            )
+        except OSError as exc:
+            raise BackendError(
+                f"Failed to start PyQGIS worker: {exc}",
+                code="WORKER_SPAWN_ERROR",
+                details={"command": command},
+            ) from exc
+
+        self._process = process
+        self._responses = queue.Queue()
+        self._stray_stdout.clear()
+        self._stderr = _StderrCollector(process.stderr)
+        self._stderr.start()
+        self._reader = threading.Thread(
+            target=self._read_stdout,
+            args=(process, self._responses),
+            name="gismap-worker-stdout",
+            daemon=True,
+        )
+        self._reader.start()
+
+        try:
+            event = self._read_response(self.startup_timeout, during_startup=True)
+        except WorkerCrashed:
+            raise
+        if not event or event.get("id") is not None or event.get("event") != "ready":
+            # A fatal init response also arrives with id=None; surface it.
+            message = (event or {}).get("error", {}).get("message") if event else None
+            stderr = self.stderr_tail()
+            self._terminate_locked()
+            raise WorkerCrashed(
+                f"PyQGIS worker did not become ready: {message or 'no ready event'}",
+                details={"stderr": stderr},
+            )
+        self._startup_event = event
+        self._started = True
+
+    def _read_stdout(self, process, responses: queue.Queue) -> None:
+        stream = process.stdout
+        if stream is None:
+            return
+        try:
+            for raw in iter(stream.readline, b""):
+                if not raw:
+                    break
+                if isinstance(raw, str):
+                    raw_bytes = raw.encode("utf-8", errors="replace")
+                else:
+                    raw_bytes = raw
+                for line in raw_bytes.splitlines():
+                    try:
+                        payload = decode_frame(line)
+                    except ProtocolError as exc:
+                        LOGGER.warning("Discarding malformed worker frame: %s", exc)
+                        continue
+                    if payload is None:
+                        text = line.decode("utf-8", errors="replace").strip()
+                        if text:
+                            self._stray_stdout.append(text)
+                            LOGGER.debug("Ignoring stray worker stdout: %s", text[:300])
+                        continue
+                    responses.put(payload)
+        except (OSError, ValueError):
+            pass
+        finally:
+            responses.put(None)
+
+    def _read_response(
+        self,
+        timeout: float,
+        *,
+        during_startup: bool = False,
+    ) -> dict[str, Any] | None:
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self._raise_timeout(timeout, during_startup=during_startup)
+            try:
+                payload = self._responses.get(timeout=min(remaining, 1.0))
+            except queue.Empty:
+                process = self._process
+                if process is not None and process.poll() is not None:
+                    code = process.returncode
+                    stderr = self.stderr_tail()
+                    self._terminate_locked()
+                    raise WorkerCrashed(
+                        f"PyQGIS worker exited with code {code}",
+                        details={"stderr": stderr},
+                    )
+                continue
+            if payload is None:
+                process = self._process
+                code = process.returncode if process is not None else None
+                stderr = self.stderr_tail()
+                self._terminate_locked()
+                raise WorkerCrashed(
+                    f"PyQGIS worker closed its stdout (exit code {code})",
+                    details={"stderr": stderr},
+                )
+            return payload
+
+    def _raise_timeout(self, timeout: float, *, during_startup: bool) -> None:
+        process = self._process
+        alive = process is not None and process.poll() is None
+        details = {
+            "timeout_seconds": timeout,
+            "process_alive": alive,
+            "stderr": self.stderr_tail(),
+        }
+        self._terminate_locked()
+        phase = "startup" if during_startup else "request"
+        raise WorkerTimeout(
+            f"PyQGIS worker {phase} timed out after {timeout:g}s",
+            details=details,
+        )
+
+    # -- public API --------------------------------------------------------
+    def execute(self, action: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        if not action or not isinstance(action, str):
+            raise BackendError("action must be a non-empty string", code="INVALID_ACTION")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            raise BackendError("params must be a dict", code="INVALID_PARAMS")
+
+        with self._lock:
+            if self._closed:
+                raise BackendError("Backend is closed", code="BACKEND_CLOSED")
+            if self._process is None or self._process.poll() is not None:
+                self._spawn_locked()
+
+            request_id = uuid.uuid4().hex
+            request = {"jsonrpc": "2.0", "id": request_id, "action": action, "params": params}
+            line = json.dumps(request, ensure_ascii=False, separators=(",", ":")) + "\n"
+            try:
+                assert self._process.stdin is not None
+                try:
+                    self._process.stdin.write(line.encode("utf-8"))
+                except TypeError:
+                    # Popen(text=True) style test doubles accept str.
+                    self._process.stdin.write(line)
+                self._process.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError) as exc:
+                self._terminate_locked()
+                raise WorkerCrashed(
+                    f"Failed to write to PyQGIS worker: {exc}",
+                    details={"stderr": self.stderr_tail()},
+                ) from exc
+
+            response = self._read_response(self.timeout)
+            assert response is not None
+            if response.get("id") != request_id:
+                raise BackendError(
+                    "PyQGIS worker returned a mismatched response id",
+                    code="PROTOCOL_ERROR",
+                    details={"expected": request_id, "received": response.get("id")},
+                )
+            if response.get("ok") is False:
+                error = response.get("error") or {}
+                raise BackendError(
+                    str(error.get("message", "Worker request failed")),
+                    code=str(error.get("code", "WORKER_ERROR")),
+                    details=error.get("details") or {},
+                )
+            result = response.get("result")
+            if not isinstance(result, dict):
+                raise BackendError(
+                    "PyQGIS worker returned a non-object result",
+                    code="PROTOCOL_ERROR",
+                    details={"result_type": type(result).__name__},
+                )
+            return result
+
+    def stderr_tail(self, limit: int = 25) -> str:
+        if self._stderr is not None:
+            return self._stderr.tail(limit)
+        return self._last_stderr
+
+    def stray_stdout(self) -> list[str]:
+        return list(self._stray_stdout)
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._shutdown_locked()
+
+    def _shutdown_locked(self) -> None:
+        process = self._process
+        if process is None:
+            return
+        if process.poll() is None:
+            try:
+                request = {
+                    "jsonrpc": "2.0",
+                    "id": uuid.uuid4().hex,
+                    "action": "shutdown",
+                    "params": {},
+                }
+                if process.stdin is not None:
+                    process.stdin.write(
+                        (json.dumps(request, separators=(",", ":")) + "\n").encode("utf-8")
+                    )
+                    process.stdin.flush()
+                process.wait(timeout=10)
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                pass
+        self._terminate_locked()
+
+    def _terminate_locked(self) -> None:
+        process = self._process
+        if process is None:
+            return
+        try:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+            self._last_exit_code = process.returncode
+        finally:
+            if self._stderr is not None:
+                self._stderr.stop()
+                self._last_stderr = self._stderr.tail(50)
+                self._stderr = None
+            for stream_name in ("stdin", "stdout", "stderr"):
+                stream = getattr(process, stream_name, None)
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+            self._process = None
+            self._started = False
+
+    def __del__(self) -> None:  # pragma: no cover - best-effort interpreter cleanup
+        try:
+            self.close()
+        except Exception:
+            pass

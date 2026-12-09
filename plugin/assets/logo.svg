@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">GISMap</title>
+  <desc id="desc">A minimalist folded map with a location pin, drawn as a vector logo.</desc>
+  <defs>
+    <linearGradient id="mapFill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0F766E"/>
+      <stop offset="1" stop-color="#0B4F6C"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="26" fill="#F8FAFC"/>
+  <path d="M22 38 L48 28 L72 38 L104 26 L104 92 L74 102 L48 92 L22 102 Z"
+        fill="url(#mapFill)" stroke="#083344" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M48 28 L48 92 M72 38 L72 102" fill="none" stroke="#E6FFFA" stroke-width="3" opacity="0.65"/>
+  <path d="M76 88 C76 88 58 66 58 54 a18 18 0 1 1 36 0 c0 12 -18 34 -18 34 Z"
+        fill="#F97316" stroke="#7C2D12" stroke-width="3"/>
+  <circle cx="76" cy="53" r="7" fill="#FFF7ED"/>
+</svg>

@@ -1,0 +1,422 @@
+# Agent 开发指南与踩坑记录（`agent.md`）
+
+> 本文件用于指导 AI Agent 与开发者在 `gis_map_plugin` 项目中的协作规范，并**持续记录开发、测试、打包与跨环境运行中遇到的真实问题及防复发规则**。  
+> **核心原则**：任何踩过的坑（环境、PyQGIS、Qt 无头渲染、编码、CRS、MCP 通信等）一旦定位并解决，必须按本文件底部模板补充记录，后续开发与代码审查必须先核对本清单，避免重复犯错。
+
+---
+
+## 1. 项目核心架构约定（不可随意违背）
+
+1. **双进程隔离原则（强制）**
+   - **MCP Server 主进程**运行在标准项目虚拟环境（如 `uv` / `.venv`）中，负责 MCP 协议通信、参数校验、路径安全与任务调度。
+   - **PyQGIS Worker 子进程**必须运行在本地 QGIS 自带的 Python 环境中（Windows 下经由 `OSGeo4W` / `QGIS` 的 `python-qgis*.bat` 或完整注入 `PATH` / `PYTHONPATH` / `GDAL_DATA` / `PROJ_LIB` / `QT_PLUGIN_PATH` 后启动）。
+   - **严禁**在标准 Python 环境中直接 `pip install qgis` 或混用不同版本的 GDAL/PROJ DLL。
+2. **非破坏性数据处理原则（强制）**
+   - 严禁原地修改或覆盖用户的原始 GIS 数据文件（`.shp`、`.gpkg`、`.tif` 等）。所有中间产物与最终成果必须写入独立的输出目录，并在 `.qgz` 工程中优先使用相对路径保存。
+3. **stdout 通道洁净原则（强制）**
+   - MCP（stdio 模式）及主进程与 PyQGIS Worker 之间的 stdio JSON-RPC 通信依赖 `stdout` 传输协议帧。
+   - **严禁**在 MCP Server 或 Worker 中向 `stdout` 打印调试日志、`print()`、Qt 警告或 GDAL 提示；所有日志必须重定向至 `stderr` 或日志文件。
+4. **Backend 抽象与统一命令协议原则（强制）**
+   - `server.py` 只能通过 `QGISBackend.execute(action, params)` 调用底层能力，**严禁**在 MCP 工具定义中直接操作子进程或 PyQGIS API，确保二期接入 `DesktopBridgeBackend` 时对外契约零破坏。
+5. **配置驱动与防工具爆炸原则（强制）**
+   - 期刊尺寸预设、色带、打印模板（`.qpt`）与投影分带表必须放在外部配置/模板文件中，禁止在业务代码里堆砌硬编码 `if/else`。
+   - 对外 MCP 工具总数严格控制在 **15–25 个高频核心工具 + 1 个通用 `run_qgis_algorithm` 兜底**，不要为每个 QGIS Processing 算法单独暴露一个工具。
+
+---
+
+## 2. 预置高风险避坑清单（PyQGIS + Windows + Headless + MCP）
+
+> 以下为同类 GIS/QGIS 自动化项目的已知高频雷区，开发期须提前规避。
+
+### 2.1 Windows PyQGIS 无头模式与 Qt 渲染
+- **[PIT-001] 无头环境未设置 `QT_QPA_PLATFORM=offscreen` 导致渲染崩溃或弹窗阻塞**
+  - **现象**：在无 GUI 会话或后台子进程中调用 `QgsApplication([], False)` 或 `QgsLayoutExporter` 时崩溃、挂起，或导出图片空白。
+  - **规则**：启动 Worker 前设置环境变量 `QT_QPA_PLATFORM=offscreen`；导出打印布局（`QgsLayoutExporter`）需要 GUI 渲染管线时，注意 `QgsApplication([], True)` 与 `offscreen` 平台的配合，并通过集成测试实测 PNG/PDF 输出非空白。
+  - **3.44.15 verification (2026-12-07)**: confirmed on Windows with `QgsApplication([], True)` + `QT_QPA_PLATFORM=offscreen`; PNG/PDF/SVG exports render CJK labels, legends, scale bars and graticule annotations. See ISSUE-017/018/033. `QgsApplication([], False)` produced an empty `QFontDatabase` and blank text items, so it must not be used.
+- **[PIT-002] `QgsApplication.exitQgis()` 在图层/工程引用未释放时触发 Windows 退出段错误（Access Violation）**
+  - **现象**：Worker 脚本逻辑已执行完毕、文件已导出，但进程退出时返回非零退出码（如 `0xC0000005`），导致主进程误判任务失败。
+  - **规则**：调用 `exitQgis()` 前必须显式清空 `QgsProject.instance().clear()` 并删除局部变量对图层/渲染器的引用；Worker 尽量以常驻服务模式运行，仅在优雅关闭时清理。
+- **[PIT-003] Windows DLL 加载顺序冲突（GDAL / PROJ / Qt）**
+  - **现象**：`ImportError: DLL load failed` 或 `PROJ: proj_create_from_database: Cannot find proj.db`。
+  - **规则**：启动 PyQGIS Worker 时，必须完整继承或显式构造 QGIS 官方启动脚本的环境变量（`OSGEO4W_ROOT`、`QGIS_PREFIX_PATH`、`GDAL_DATA`、`PROJ_DATA` / `PROJ_LIB`、`QT_PLUGIN_PATH`、`PATH` 置顶 QGIS `bin` 目录），并使用 Python 3.8+ 的 `os.add_dll_directory()`（必要时）。
+
+### 2.2 坐标系、几何与中文编码
+- **[PIT-004] 在地理坐标系（度，如 EPSG:4326 / EPSG:4490）下直接执行米级缓冲区或面积计算**
+  - **现象**：用户输入 `buffer=500`（本意 500 米），结果算出 500 度缓冲区覆盖全球。
+  - **规则**：所有涉及距离/面积/核密度的工具在执行前必须检查图层 CRS 是否为地理坐标系（`crs.isGeographic()`）；若是，必须先自动投影到合适的投影坐标系（中国区域优先推荐 CGCS2000 高斯-克吕格 3 度带）或明确报错提示，严禁静默按度计算。
+- **[PIT-005] Shapefile（`.shp`）中文属性乱码与字段名截断**
+  - **现象**：缺少 `.cpg` 文件的旧版 SHP 默认按 UTF-8 读取出现乱码（实际为 GBK/GB18030）；导出为 SHP 时字段名超过 10 字符被截断导致后续符号化引用字段失败。
+  - **规则**：读取 SHP 时若无 `.cpg` 需探测 GBK/UTF-8 编码；内部中间产物统一优先使用 **GeoPackage（`.gpkg`）** 格式，仅在用户显式要求导出 SHP 时再转换。
+- **[PIT-006] 无效几何（自相交、未闭合环）导致叠加/裁剪报错中断**
+  - **现象**：`native:clip`、`native:intersection` 报 `Feature could not be written` 或 `GEOS exception`。
+  - **规则**：在叠加分析失败或检测到无效几何时，提供自动/可选 `native:fixgeometries` 预处理步骤，并在返回结果中向用户透明说明已修复的要素数量。
+
+### 2.3 制图排版与视觉验收
+- **[PIT-007] 中文字体缺失导致出图中文变成方框（□□□）**
+  - **现象**：布局标题、图例或地图标注中的中文在导出的 PNG/PDF 中渲染为方框。
+  - **规则**：严禁硬编码单一字体名；通过字体回退链（Windows：`Microsoft YaHei` -> `SimHei` -> `SimSun` -> `Noto Sans CJK SC`；macOS/Linux 对应中文字体）在运行时检测可用字体。
+- **[PIT-008] 图例、标注或比例尺视觉裁切与重叠**
+  - **现象**：仅看“导出 API 返回成功”就交付，但实际图片中图例溢出画布、文字重叠或地图范围偏离。
+  - **规则**：制图工具必须同时返回导出图片路径与布局边界元数据；交付前必须检查导出图片（确保非空白、无明显裁切/乱码），必要时自动调整范围留白或图例字号后重出。
+
+---
+
+## 3. 开发过程中新增的问题记录（按时间倒序）
+
+> 每次开发、调试、测试中遇到新问题并解决后，请按下方模板追加记录，编号递增（`ISSUE-001`, `ISSUE-002`, ...）。
+
+### 记录模板
+
+```markdown
+### [ISSUE-XXX] 简短问题标题（YYYY-MM-DD）
+- **发生阶段**：环境搭建 / MCP 通信 / 空间分析 / 制图排版 / 打包测试
+- **问题现象**：具体的报错信息、异常行为或截图表现
+- **根因分析**：真正导致问题的底层原因
+- **解决方案**：最终采用的修复方式（附关键文件链接或命令）
+- **防复发规则**：写给未来 Agent/开发者的硬性检查项（例如加到单测、参数校验或编码规范中）
+```
+
+---
+
+### [ISSUE-001] 直接运行 qgis_worker/runner.py 时 `inspect.py` 遮蔽标准库（2026-12-06）
+- **发生阶段**：环境搭建 / MCP 通信
+- **问题现象**：Worker 启动后立刻返回 `partially initialized module 'inspect' has no attribute 'get_annotations'`，无法完成 `QgsApplication.initQgis()`。
+- **根因分析**：以脚本方式启动 `runner.py` 时，Python 会把脚本所在目录 `qgis_worker/` 放在 `sys.path[0]`。该目录内业务模块名 `inspect.py` 与标准库 `inspect` 同名，导致 `dataclasses` / `typing` 等标准库导入时加载了错误的模块。
+- **解决方案**：在 `src/gismap_mcp/qgis_worker/runner.py` 的**最顶部、任何第三方/标准库导入之前**移除脚本目录并插入包父目录；业务模块改用 `inspect_dataset` 导出，不再依赖同名模块解析。
+- **防复发规则**：Worker 入口脚本必须先修正 `sys.path` 再导入其他模块；禁止在包内新增与标准库同名的模块（如 `inspect.py` 只能存在于明确包路径并始终以 `gismap_mcp.qgis_worker.inspect` 导入）。
+
+### [ISSUE-002] Windows `.bat` 启动器与 stdout 协议帧污染（2026-12-06）
+- **发生阶段**：环境搭建 / MCP 通信
+- **问题现象**：通过 `python-qgis-ltr.bat` 启动 Worker 时，`cmd.exe` / `o4w_env.bat` 可能输出 banner、环境提示，Qt/GDAL 也可能直接写 stdout；纯 JSON 行协议会被破坏。
+- **根因分析**：`.bat` 只是 shell 包装器，无法保证 stdout 只有子进程数据；QGIS 初始化过程本身也会向文件描述符 1 写警告。
+- **解决方案**：采用双保险：
+  1. 不直接依赖 `.bat` 转发参数，而是解析安装目录并**直接启动 QGIS 自带 Python 可执行文件**（`bin/python3.exe`），由 `qgis_env.py` 自行构造完整环境（`OSGEO4W_ROOT`、`QGIS_PREFIX_PATH`、`PYTHONHOME`、`PYTHONPATH`、`GDAL_DATA`、`PROJ_DATA`、`QT_PLUGIN_PATH`、`PATH`），规避 `cmd.exe` 引号/转义问题；
+  2. Worker 在初始化前 `os.dup(stdout.fileno())` 保存原始 fd，随后把 `sys.stdout` 指向 `sys.stderr`，所有 JSON-RPC 帧仅写入保存的 fd；帧带 `@@GISMAP-RPC@@` 前缀，主进程忽略任何非前缀行并记录为 `stray_stdout()` 诊断。
+- **防复发规则**：禁止把 Worker 的 `stdout` 直接当纯 JSON 解析；新增 Worker 输出必须走 `encode_frame`，禁止 `print()` 到 stdout；集成测试必须断言 `backend.stray_stdout() == []` 且所有工具调用不污染 MCP stdout。
+
+### [ISSUE-003] PyQGIS 3.44 绑定差异导致 raster 元数据失败（2026-12-06）
+- **发生阶段**：空间分析 / 打包测试
+- **问题现象**：`inspect_layer` 读取 GeoTIFF 抛 `inputBand(self): too many arguments`；修正后又因 `QgsRasterBandStats` 无 `count()`、`QgsRaster.DataTypeString` 不存在而拿不到统计/类型。
+- **根因分析**：QGIS 3.44 的 PyQGIS 绑定与旧示例不一致：`QgsRasterRenderer.inputBand()` 无参；`QgsRasterBandStats` 使用 `elementCount`；`QgsRaster.DataTypeString` 未暴露给 Python。
+- **解决方案**：`inspect.py` 移除 `inputBand(index)` 调用；统计可用性改判 `elementCount`（兼容 `count`）；raster 数据类型通过 QGIS 自带 `osgeo.gdal.GetDataTypeName()` 获取并映射为字符串。
+- **防复发规则**：新增 PyQGIS API 调用必须先在本地 QGIS 3.44 实测签名；不要照抄旧版 PyQGIS 示例；raster 元数据读取失败应降级返回 `None` 而不是中断整次检查。
+
+### [ISSUE-004] Windows 子进程退出/崩溃后 backend 仍持有失效句柄（2026-12-06）
+- **发生阶段**：MCP 通信 / 打包测试
+- **问题现象**：模拟 Worker 崩溃后再次调用 `ping`，`stdin.write()` 抛 `OSError: [Errno 22] Invalid argument`，无法自动恢复；同时 stderr 收集线程在 bytes 流上调用 `rstrip("\r\n")` 抛 `TypeError`。
+- **根因分析**：崩溃路径只清空了部分状态，未关闭旧管道、未重置 `_process`；Mock/真实 Popen 返回 bytes 而非 str。
+- **解决方案**：`HeadlessWorkerBackend._read_response` 在检测到 EOF / 非零退出码时先记录退出码与 stderr，再调用 `_terminate_locked()` 清理全部管道；`_spawn_locked()` 发现残留进程先清理再启动；stderr 收集线程显式兼容 bytes/str。
+- **防复发规则**：任何 Worker 异常路径都必须走统一的 `_terminate_locked()`；重启前必须确认旧 `_process` 已关闭；单元测试覆盖 timeout、crash、execute-after-close 三条恢复路径。
+
+### [ISSUE-005] MCP Python SDK 2.x 移除了 `FastMCP` 导入路径（2026-12-06）
+- **发生阶段**：环境搭建 / MCP 通信
+- **问题现象**：`pip install -e ".[dev]"` 默认解析到 `mcp 2.3.0` 后，`from mcp.server.fastmcp import FastMCP` 直接抛出 `ModuleNotFoundError`。
+- **根因分析**：mcp 2.x 将 `FastMCP` 重命名为 `MCPServer` 并调整了 API；项目按 PRD 以 FastMCP 实现。
+- **解决方案**：`pyproject.toml` 将依赖固定为 `mcp>=1.0,<2`，并在 `.venv` 中重新安装为 `mcp 1.30.0`。
+- **防复发规则**：升级 MCP 主版本前先跑 `tests/test_server.py` 与 stdio 握手探测；锁文件/依赖范围必须禁止自动跨大版本。
+
+### [ISSUE-006] 无头 QgsApplication 下 `QFontDatabase.families()` 为空（2026-12-06）
+- **发生阶段**：环境搭建 / 制图排版前置检查
+- **问题现象**：`check_qgis_environment` 返回 `font_count=0`、`chinese_fonts=[]`，但系统实际已安装微软雅黑/黑体/宋体，导致诊断误报。
+- **根因分析**：`QT_QPA_PLATFORM=offscreen` 且 `QgsApplication([], False)` 时字体数据库可能未加载 Windows 字体目录。
+- **解决方案**：`runner.check_environment` 在字体数据库为空或不足时回退检查系统字体目录（Windows `%WINDIR%\\Fonts`，Linux/macOS 常见目录）中的已知 CJK 字体文件，并返回 `font_source` 说明来源。
+- **防复发规则**：字体可用性检查不得只依赖 Qt 字体数据库；后续 `.qpt` 出图仍需在真实导出后用图像/PDF 字体验证兜底。
+
+### [ISSUE-007] `GISMAP_QGIS_ROOT` 指向 bin/apps 子目录时的归一化（2026-12-06）
+- **发生阶段**：环境搭建
+- **问题现象**：用户按文档把变量指向 `...\\apps\\qgis-ltr` 或 `...\\bin` 时，早期实现会找不到安装根目录。
+- **根因分析**：不同来源（环境变量、Registry `DisplayIcon`、App Paths）返回的粒度不同：安装根、`bin`、`apps\\qgis-ltr` 甚至可执行文件。
+- **解决方案**：`installation_from_root()` 统一归一化 `bin` / `apps` / `apps\\qgis-ltr` / `apps\\qgis-ltr\\bin`，并解析 LTR 优先的 wrapper、Python 可执行文件与 prefix。
+- **防复发规则**：新增发现来源时必须先归一化为 `QGISInstallation.root + prefix`，不得把原始注册表字符串直接传给 subprocess。
+
+### [ISSUE-008] QGIS 3.44 下 `<shp>|encoding=GB18030` URI 无效（2026-12-06）
+- **发生阶段**：空间分析 / 数据探查
+- **问题现象**：对无 `.cpg` 的 GB18030 Shapefile，使用 `QgsVectorLayer("<path>|encoding=GB18030")` 返回无效图层；不传 encoding 虽可打开，但属性按 UTF-8 读出 `\ufffd\ufffd\ufffd\ufffd` 乱码。
+- **根因分析**：QGIS 3.44 的 OGR provider 对 shapefile 的 `|encoding=` 打开参数处理与 GDAL 不一致（`|layername=` 可用，`|encoding=` 会导致 invalid），必须通过 provider API 设置。
+- **解决方案**：`loader._load_vector()` 先用纯路径打开图层，再调用 `QgsVectorLayer.setProviderEncoding(encoding)` 触发重新解码；无 `.cpg` 时先用 DBF 记录区字节探测 GB18030/UTF-8（只解码记录区，不碰二进制头）。
+- **防复发规则**：禁止在 SHP 数据源 URI 中拼接 `|encoding=`；Shapefile 编码必须通过 `setProviderEncoding()` 应用，并用真实 GBK/UTF-8 样例做集成测试。
+
+### [ISSUE-009] QGIS 3.44 removed QgsProcessingRegistry.addAlgorithm() (2026-12-07)
+- **发生阶段**: 空间分析 / M2 Processing 初始化
+- **问题现象**: 按旧版示例在 worker 初始化时调用 `QgsApplication.processingRegistry().addAlgorithm(QgsNativeAlgorithms())`，QGIS 3.44.15 抛 `AttributeError: 'QgsProcessingRegistry' object has no attribute 'addAlgorithm'`；若未包住异常会导致 worker 初始化失败。
+- **根因分析**: QGIS 3.44 的 PyQGIS 绑定已移除该写接口，Python 侧只保留 `algorithms()` / `algorithmById()` / `providerById()` 等读取接口；native/GDAL provider 由 `processing.core.Processing.initialize()` 统一注册。
+- **解决方案**: `qgis_worker/runner.py` 的 `_initialize_processing()` 改为先 `Processing.initialize()`，再用 `registry.providerById("native")` 检测；仅当 provider 缺失且 `addAlgorithm` 仍存在时才走旧兼容分支。实测算法数 440，provider 含 native/gdal/qgis/grass/saga。
+- **防复发规则**: 升级 QGIS 前先跑 `check_qgis_environment`；禁止无保护地调用可能被移除的 registry 写接口；所有 PyQGIS API 必须在本机 LTR 实测后再落代码（与 ISSUE-003 同类）。
+
+### [ISSUE-010] native:rastercalc / qgis:rastercalculator parameter semantics diverge (2026-12-07)
+- **发生阶段**: 空间分析 / 栅格计算器
+- **问题现象**: 1) `native:rastercalc` 的 `LAYERS` 传路径字符串列表报 `Incorrect parameter value for LAYERS`，必须传 `QgsRasterLayer` 对象；2) 表达式 `dem@1 * 2` 在 native 报 `Error parsing formula.`，必须写 `"dem@1" * 2`；3) `EXTENT` 传 `[xmin,ymin,xmax,ymax]` 或逗号字符串会得到转置网格（80x60 变 20380x20421）或 `Error creating output file`，必须传 `QgsRectangle`；4) `qgis:rastercalculator` 在图层名不是文件 stem 时静默失败，它按 `layer.source()` 的 basename 解析 `名称@band`。
+- **根因分析**: native:rastercalc 是 C++ 算法，`LAYERS` 为 multilayer 参数按 `QgsMapLayer` 对象解析，`EXTENT` 按 `QgsProcessingParameterExtent` 解析；列表/字符串会被当成 CRS 或坐标序列误读。Python 版 rastercalculator 用 `layersDict = {lyr.source(): lyr}` 建映射，别名不参与引用解析。
+- **解决方案**: `processing.raster_calculator` 以 `QgsRasterLayer(path, alias, "gdal")` 建对象并 `QgsProject.addMapLayer()`，结束后 `removeMapLayer()`；`quote_expression_for_native()` 自动把裸 `alias@N` 补成 `"alias@N"`；`EXTENT` 统一转 `QgsRectangle`；失败回退 `qgis:rastercalculator` 并把别名重写为文件 stem、自动补 `CELLSIZE`。
+- **防复发规则**: 新增栅格 Processing 调用前必须实测 `LAYERS`/`EXTENT`/表达式三种写法；禁止把 `[xmin,ymin,xmax,ymax]` 直接交给 extent 参数；栅格计算器测试必须校验输出行列数与非空统计值，不能只看 `OUTPUT` 路径存在。
+
+### [ISSUE-011] native:joinattributesbylocation PREDICATE only accepts enum indexes (2026-12-07)
+- **发生阶段**: 空间分析 / 空间连接
+- **问题现象**: `PREDICATE: ["intersect"]`、`PREDICATE: "intersect"` 均报 `Incorrect parameter value for PREDICATE`；只有 `PREDICATE: [0]` 成功，且 `JOINED_COUNT` 是字符串。
+- **根因分析**: QGIS 3.44 的 `QgsProcessingParameterEnum` 在 Python 侧按 int 索引解析，不接受 `options()` 中的显示文本（`intersect`/`are within`）。
+- **解决方案**: `processing.PREDICATES` 维护 `intersects→0, contains→1, equals→2, touches→3, overlaps→4, within→5, crosses→6`；`predicate_indices()` 统一转换；`JOINED_COUNT` 显式 `int(str(...))`。
+- **防复发规则**: 所有枚举型 Processing 参数（predicate/statistics/join_type/kernel/end cap…）必须走集中映射表，禁止把用户文本直接透传；新增枚举值必须同步单元测试。
+
+### [ISSUE-012] native:buffer silently computes in degrees on geographic CRS (2026-12-07)
+- **发生阶段**: 空间分析 / PIT-004 复验
+- **问题现象**: 对 EPSG:4326 图层直接 `native:buffer DISTANCE=1000`，QGIS 不报错，返回面积约 3.1e6（平方度）、范围扩大到 `-884..1117` 度的多边形。
+- **根因分析**: `native:buffer` 只按 CRS 地图单位计算，没有内部单位检查；QGIS Processing 默认不会阻止。
+- **解决方案**: `processing._guard_projected()` 在执行前读取 `layer.crs().isGeographic()`；`auto_reproject=False` 时返回结构化错误 `GEOGRAPHIC_CRS_REQUIRES_PROJECTION`（含 recommended authid/EPSG 与建议）；`auto_reproject=True` 时先用 `native:reprojectlayer` 投到 CGCS2000 3 度带（中国）或 UTM，再执行 buffer，返回 `crs_guard.auto_reprojected=true` 与 `distance_unit="meters"`。KDE 走同一守卫。
+- **防复发规则**: 任何距离/面积/密度类工具必须调用 `geographic_guard_plan()` 并断言 `crs.isGeographic() is False` 后才进入算法；集成测试必须验证“拒绝 + 自动重投影”两条路径，并断言返回单位是 meters。
+
+### [ISSUE-013] Overlay/clip abort on invalid geometry; native:fixgeometries is never implicit (2026-12-07)
+- **发生阶段**: 空间分析 / PIT-006 复验
+- **问题现象**: 对自相交（bowtie）多边形执行 `native:intersection` / `native:union` / `native:difference` / `native:clip` 均报 `Feature (0) ... has invalid geometry. Please fix the geometry ...`；即使输入图层能打开也不会自动修复。
+- **根因分析**: QGIS 3.44 的 overlay 算法默认 `Invalid features filtering = Stop`；`native:fixgeometries` 是独立算法，不会被隐式调用。
+- **解决方案**: `processing._fix_if_needed()` 在 overlay/clip 前用 `QgsGeometry.isGeosValid()` 统计无效要素；`auto_fix_geometries=True`（默认）时先 `native:fixgeometries` 修复到临时 GeoPackage 再执行主算法，返回 `geometry_reports` 记录 `invalid_before/invalid_after/repaired`；`auto_fix_geometries=False` 时返回结构化 `INVALID_GEOMETRY` 错误。另加“仍报 invalid/GEOS”时的一次重试修复。
+- **防复发规则**: overlay/clip 必须先做几何有效性预检；结果必须回报是否修复及修复前后数量；集成测试必须同时覆盖“自动修复成功”和“严格模式拒绝”。
+
+### [ISSUE-014] gdal:cliprasterbymasklayer / native:zonalstatisticsfb do not align CRS (2026-12-07)
+- **发生阶段**: 空间分析 / 栅格裁剪与分区统计
+- **问题现象**: 用 EPSG:4326 掩膜裁剪 EPSG:4527 栅格、或用 EPSG:4326 栅格做 EPSG:4527 多边形的分区统计时，算法返回成功但结果全 0 或范围错误（zonal 的 count 为 0），不会报 CRS 不一致。
+- **根因分析**: GDAL warp 与 zonal statistics 按各自图层坐标直接叠加，不检查 CRS 是否一致，属于静默错误。
+- **解决方案**: `clip_layer()` 先把掩膜 `native:reprojectlayer` 对齐到输入 CRS（返回 `mask_alignment.changed`）；`zonal_statistics()` 先把栅格 `gdal:warpreproject` 对齐到多边形 CRS（返回 `raster_alignment.changed`）。所有对齐在临时目录完成，不覆盖用户数据。
+- **防复发规则**: 任何双输入（栅格×矢量、矢量×矢量）工具必须先比较 `crs ==`，不一致就显式重投影；集成测试必须包含“故意 CRS 不一致”用例并断言对齐标志与统计列存在。
+
+### [ISSUE-015] run_qgis_algorithm output binding and source/destination ambiguity (2026-12-07)
+- **发生阶段**: 空间分析 / run_qgis_algorithm 兜底
+- **问题现象**: `native:clip` 同时有 `OUTPUT` 与可选 `NON_MATCHING`；若简单把 `output_path` 绑到第一个空输出，可能绑到可选输出导致主结果写进 `TEMPORARY_OUTPUT`。另外把已存在的输出文件当作输入扫描，会误判“输出覆盖输入”。
+- **根因分析**: `QgsProcessingParameterDefinition.isDestination()` 会包含可选输出；输入/输出参数都可能是文件路径字符串，必须按参数声明区分。
+- **解决方案**: `run_qgis_algorithm()` 只在“空的且非 optional 的输出恰有一个”时自动绑定 `output_path`，否则显式报 `OUTPUT_PATH_AMBIGUOUS`；输入覆盖扫描排除全部 destination 参数；输出路径统一走 `prepare_output_path()`（默认 .gpkg/.tif、自动建父目录、拒绝覆盖输入）。
+- **防复发规则**: 新增通用兜底逻辑必须区分 source/destination 参数；多输出算法必须要求调用方在 `parameters` 中显式给出各输出；集成测试覆盖 `native:clip`（双输出）与重复写入同一输出文件。
+
+### [ISSUE-016] QgsRectangle.isEmpty() returns true for point/line layers (2026-12-07)
+- **发生阶段**: 空间分析 / auto_cgcs2000 与 CRS 推荐
+- **问题现象**: 单点 GeoJSON 图层调用 `reproject_layer(target_crs="auto_cgcs2000")` 返回 `AUTOMATIC_CRS_UNAVAILABLE`，但 `inspect_layer` 明明能读出坐标 `[116.4, 39.9]`。
+- **根因分析**: `QgsRectangle.isEmpty()` 在宽或高为 0 时即为 True，因此点图层（以及东西/南北走向的线图层）的合法范围被判为 empty；早期 `_bbox_list()` / `_extent_in_lonlat()` 用 `isEmpty()` 过滤，直接丢掉 bbox。
+- **解决方案**: Processing 侧改用 `extent.isNull()` 判断真正的空范围，保留 `isEmpty()` 仅作展示；`utils/crs.is_inside_china()` 显式接受 `min == max` 的退化范围（只用中心点）。
+- **防复发规则**: 任何依赖 bbox 的 CRS/范围逻辑禁止用 `isEmpty()` 做有效性判断；必须用“有限数值 + min<=max”校验；集成测试必须包含单点/单线数据。
+
+
+### [ISSUE-017] QgsLayoutExporter needs a GUI-enabled QgsApplication under offscreen (2026-12-07)
+- **Stage**: Cartography / PIT-001 verification on QGIS 3.44.15 LTR (Windows)
+- **Symptom**: With `QgsApplication([], False)` + `QT_QPA_PLATFORM=offscreen`, layout export "succeeded" but legend titles, scale-bar text and grid annotations silently vanished; `QFontDatabase` was empty and labels had no resolvable family.
+- **Root cause**: `QgsLayoutExporter` builds text/label items through the Qt GUI paint pipeline. With `GUIenabled=False` there is no usable font database or style hints, so text-bearing layout items render blank while map symbols still draw.
+- **Resolution**: `qgis_worker/runner.py` now runs `QgsApplication([], True)`; the backend already forces `QT_QPA_PLATFORM=offscreen`, so no window ever appears. Verified: 300 DPI `nature_single` PNG (1051x1417) contains CJK labels, legend, north arrow, scale bar and zebra/line graticule.
+- **Prevention**: Keep `QgsApplication([], True)` + offscreen; `tests/test_worker_dispatch.py::test_worker_initializes_gui_enabled_application_for_layouts` and the real export assertions in `tests/test_cartography_integration.py` guard this.
+
+### [ISSUE-018] QFontDatabase is empty in offscreen mode until fonts are registered explicitly (2026-12-07)
+- **Stage**: Cartography / PIT-007 verification
+- **Symptom**: `QFontDatabase().families()` returned `[]` even though `C:\Windows\Fonts\msyh.ttc` exists; `QFont("Microsoft YaHei")` reported an invalid `QRawFont`, and layout/label text rendered as tofu boxes.
+- **Root cause**: The offscreen Qt platform plugin does not scan the Windows font directory on this build. (Note: `families()` is an *instance* method here - calling it on the class raises `TypeError: first argument of unbound method must have type 'QFontDatabase'`.)
+- **Resolution**: `qgis_worker/styling.ensure_cjk_fonts()` registers known CJK files (`msyh.ttc`, `msyhbd.ttc`, `simhei.ttf`, `simsun.ttc`, Noto/Source Han on other platforms) via `QFontDatabase.addApplicationFont()` and resolves a runtime fallback family (`Microsoft YaHei` -> `SimHei` -> `SimSun` -> `Noto Sans CJK SC`). `runner` calls it during init and `check_environment` reports `layout_font_family`.
+- **Prevention**: Never hard-code a single font family; always resolve through `ensure_cjk_fonts()`; real integration tests assert `font["available"] is True` and that PNGs contain dark text pixels.
+
+### [ISSUE-019] QgsLayoutExporter.exportToLayout() no longer exists; use QgsPrintLayout.saveAsTemplate() (2026-12-07)
+- **Stage**: Cartography / `.qpt` generation
+- **Symptom**: `AttributeError: 'QgsLayoutExporter' object has no attribute 'exportToLayout'` when saving `.qpt` templates.
+- **Root cause**: QGIS 3.44 moved template serialisation onto `QgsLayout`. `saveAsTemplate(path, context)` requires a `QgsReadWriteContext` (passing a `QgsLayoutPageCollection` raises `TypeError`), and `loadFromTemplate()` takes a `QDomDocument`, not a file path.
+- **Resolution**: `layout.save_qpt()` calls `layout.saveAsTemplate(path, QgsReadWriteContext())`; `load_qpt_layout()` parses the `.qpt` into `QDomDocument` and calls `loadFromTemplate(document, QgsReadWriteContext(), True)`, falling back to the 2-argument overload.
+- **Prevention**: `.qpt` output is asserted in integration tests by QGIS 3.44 numeric item codes (`type="65639"` map, `65641` label, `65642` legend, `65646` scale bar, `65640` picture).
+
+### [ISSUE-020] QgsLayoutItemPage has no setPageMargins(); item alignment enums must be ints (2026-12-07)
+- **Stage**: Cartography / layout construction
+- **Symptom**: `AttributeError: 'QgsLayoutItemPage' object has no attribute 'setPageMargins'`; later `QgsLayoutItemLabel.setHAlign(): argument 1 has unexpected type 'Alignment'`.
+- **Root cause**: QGIS 3.44 pages expose only `setPageSize`; margins are per-item. PyQt5 also wraps `Qt.AlignLeft | Qt.AlignVCenter` as a *composite* `Qt.Alignment` object, which the SI binding rejects (a bare `Qt.AlignmentFlag` such as `Qt.AlignHCenter` is accepted).
+- **Resolution**: Preset geometry computes all item rects from `margins_mm`; `_alignment()` returns `int(flag_a) | int(flag_b)` and `setVAlign(int(Qt.AlignTop))`.
+- **Prevention**: Do not assume page-level margins; compose layout geometry from the config and pass integer alignment flags.
+
+### [ISSUE-021] QgsLayoutItemLegend.style(component) returns a copy; mutations are lost (2026-12-07)
+- **Stage**: Cartography / legend styling
+- **Symptom**: Legend title and item labels rendered at ~18 pt instead of the preset's 6-9 pt, overflowing the legend box. (Also: `setStyleFont(font)` raises `TypeError`, and `setFontColor()` is deprecated.)
+- **Root cause**: `legend.style(component)` returns a `QgsLegendStyle` value copy. `setTextFormat()` on that copy is discarded. `QgsLayoutItemLegend.setStyle(component, style)` is the supported write-back (deprecated `setStyleFont` takes `(component, QFont)`).
+- **Resolution**: `_style_legend_text()` reads the style, sets a CJK `QgsTextFormat`, then calls `legend.setStyle(component, style)` for Title/Group/Subgroup/SymbolLabel.
+- **Prevention**: Always write legend styles back through `setStyle()`; integration tests assert rendered item boxes stay within the page.
+
+### [ISSUE-022] Outside-frame graticule annotations get clipped at the page edge (2026-12-07)
+- **Stage**: Cartography / coordinate grid
+- **Symptom**: Top/left graticule labels were cut in half or missing when the map frame touched the preset margin.
+- **Root cause**: `QgsLayoutItemMapGrid.OutsideMapFrame` draws annotations outside the item rect; with only the nominal margin there is no room between frame and page edge.
+- **Resolution**: `map_cell_rects()` insets the usable content area by `grid.annotation_margin_mm` (4.5 mm by default) on all four sides when annotations are enabled; the preset is config-driven.
+- **Prevention**: Any preset that enables outside annotations must keep >= 4 mm of gutter (asserted by geometry unit tests).
+
+### [ISSUE-023] QgsLayoutItemPicture/ScaleBar default opaque backgrounds and black bar fills (2026-12-07)
+- **Stage**: Cartography / north arrow + scale bar
+- **Symptom**: A large dark rectangle covered the map where the north arrow was placed; the `Single Box` scale bar painted solid black segments.
+- **Root cause**: `QgsLayoutItemPicture` has `background=true` by default and renders an opaque background; `QgsLayoutItemScaleBar` defaults to black `fillColor`/`lineColor`.
+- **Resolution**: Set `setBackgroundEnabled(False)` on picture and scale bar, and explicitly set `setFillColor/setFillColor2/setLineColor/setLineWidth` to white/dark-grey publication colours.
+- **Prevention**: Always disable item backgrounds for map decorations and set explicit scale-bar colours.
+
+### [ISSUE-024] QgsRectangle.combinedExtent() was renamed to combineExtentWith() (2026-12-07)
+- **Stage**: Cartography / layer extent union
+- **Symptom**: `AttributeError: 'QgsRectangle' object has no attribute 'combinedExtent'` while building comparison layouts.
+- **Root cause**: QGIS 3.44 exposes `combineExtentWith(rect)` (in-place) instead of `combinedExtent()`.
+- **Resolution**: `_combined_extent()` starts from a copy of the first extent and calls `combineExtentWith()` for the rest (the first combination also must not alias the layer extent object).
+- **Prevention**: Probe rectangle API signatures on the local LTR before use (same class of issue as ISSUE-003/009).
+
+### [ISSUE-025] QgsLayoutItemLegend overflows the page when its preset box is too tall (2026-12-07)
+- **Stage**: Cartography / legend layout
+- **Symptom**: `layout_items` diagnostics reported `QgsLayoutItemLegend extends outside the page` for `compare_2x1`; the legend was cut off at the bottom of the A4 page.
+- **Root cause**: The legend keeps the preset's full-height box, and on export it grows to fit its content; a 2-column comparison preset reserved too little room.
+- **Resolution**: Bottom legends are clamped to the space above the page/footer (`legend_rect()`), reserved height is capped at 50% of the remaining content area, presets use 2 columns for wide pages, and `_fit_legend_height()` shrinks the item to `QgsLayoutExporter.legendSize()` content height after `updateLegend()`.
+- **Prevention**: `export_map` always re-measures all items and returns `layout_problems`; integration tests assert `layout_ok` and `all_items_within_page`.
+
+### [ISSUE-026] Comparison layouts printed duplicate longitude labels in the gutter (2026-12-07)
+- **Stage**: Cartography / multi-map grid
+- **Symptom**: `compare_2x1` rendered `50°60` / `30°90` where the right edge of map 1 and the left edge of map 2 met in a 4 mm gutter.
+- **Root cause**: Every map item enabled annotations on all four sides by default.
+- **Resolution**: `_grid_annotation_sides()` returns `["top", "bottom"]` for multi-map presets (configurable with `grid.annotation_sides`) and disables the other sides with `HideAll`.
+- **Prevention**: For multi-map layouts keep left/right annotations only on the outer edges of the composition.
+
+### [ISSUE-027] QgsLayoutItemScaleBar ignores attemptResize(); sizing is derived from segment size (2026-12-07)
+- **Stage**: Cartography / scale bar
+- **Symptom**: 300 DPI `nature_single` labels overlapped as `0 100200 km`; the bar did not match the assigned box width.
+- **Root cause**: `QgsLayoutItemScaleBar` computes its width from `numberOfSegments x unitsPerSegment` and the map scale. `attemptResize()` is ignored, and `applyDefaultSize()` resets both `unitsPerSegment` and the segment count.
+- **Resolution**: Call `applyDefaultSize(units)` **first**, then compute a nice round `unitsPerSegment` from `map.scale()` and the target width (`nice_interval()`), then set `numberOfSegments`, finally drop to one segment if a segment gets < 11 mm. Read back `sizeWithUnits()` for placement.
+- **Prevention**: Never size a scale bar by attemptResize; treat its size as computed output and place it using `sizeWithUnits()`.
+
+### [ISSUE-028] Grid annotations disappear unless setAnnotationTextFormat() is called (2026-12-07)
+- **Stage**: Cartography / graticule
+- **Symptom**: Grid frame and cross ticks rendered, but every coordinate label was missing.
+- **Root cause**: `QgsLayoutItemMapGrid` needs an annotation text format; `setAnnotationFont(QFont)` is deprecated and insufficient in 3.44.
+- **Resolution**: Set `grid.setAnnotationTextFormat(QgsTextFormat.fromQFont(cjk_font(grid_pt)))` (with a deprecated-font fallback) and format the buns via a custom expression.
+- **Prevention**: Assert annotation text presence in layout integration tests (e.g. dark pixel fraction + rendered `°` labels in the sample PNG).
+
+### [ISSUE-029] Grid DisplayMode must be ShowAll; AllProperties silently hides longitude labels (2026-12-07)
+- **Stage**: Cartography / graticule
+- **Symptom**: Only latitude labels appeared on the top/bottom frame edges; longitude labels were missing everywhere.
+- **Root cause**: `QgsLayoutItemMapGrid.AllProperties` is a *data-defined property* flag, not a `DisplayMode`. Passing it to `setAnnotationDisplay()` silently maps to `LatitudeOnly`.
+- **Resolution**: Use `QgsLayoutItemMapGrid.ShowAll` (or `LongitudeOnly`/`LatitudeOnly` intentionally), and set `annotationDirection` per side (Horizontal for top/bottom, Vertical for left/right).
+- **Prevention**: Enum-typed PyQGIS calls must use the exact enum class; add a rendered-output regression check, not just `setX()` return codes.
+
+### [ISSUE-030] Scale-bar label collapse after applyDefaultSize() ordering bug (2026-12-07)
+- **Stage**: Cartography / scale bar
+- **Symptom**: `0 100200 km` with two overlapping label positions.
+- **Root cause**: `applyDefaultSize()` was called *after* `setUnitsPerSegment()`/`setNumberOfSegments()`, resetting both and forcing a near-zero segment width.
+- **Resolution**: Reordered: `applyDefaultSize(units)` -> `setUnitsPerSegment(nice value)` -> `setNumberOfSegments(...)` -> `sizeWithUnits()`.
+- **Prevention**: Document the ordering in code; assert scale-bar width/segment ratio (`>= 11 mm`) before accepting the layout.
+
+### [ISSUE-031] DegreeMinuteNoSuffix prints "115°0.000’" noise (2026-12-07)
+- **Stage**: Cartography / graticule formatting
+- **Symptom**: Whole-degree graticules rendered as `115°0.000’`, cluttering small journal-format maps.
+- **Root cause**: Built-in degree format tokens always emit minutes; precision cannot suppress the suffix.
+- **Resolution**: Presets use `annotation_format: "custom"` with `annotation_expression: "concat(format_number(@grid_number, 0), '°')"`, giving clean `115°` labels. `setAnnotationPrecision(0)` still applies to non-custom formats.
+- **Prevention**: Keep the format expression in `layout_presets.json` (config-driven), not in Python.
+
+### [ISSUE-032] Zero-size extent for single-point layers collapses the map and graticule (2026-12-07)
+- **Stage**: Cartography / map extent
+- **Symptom**: A one-point layer produced `extent=[116.4,39.9,116.4,39.9]`, a `2.5e-10` degree grid interval, and an apparently blank map.
+- **Root cause**: `fit_extent_to_aspect()` multiplies width/height by the target aspect ratio; `0 x ratio == 0`, so a zero-size bbox never grows (same family as ISSUE-016's `isEmpty()` trap).
+- **Resolution**: When both spans are < 1e-8, substitute a ~0.4° box centred on the point before applying aspect/padding. Covered by `test_fit_extent_handles_degenerate_point_extent` and the `extent` report.
+- **Prevention**: Validate extents with explicit finite/min<max checks; never rely on `isEmpty()` or multiplication to expand degenerate boxes.
+
+### [ISSUE-033] QGIS 3.44 PDF export flattens all text to outlines by default (2026-12-07)
+- **Stage**: Cartography / PDF export
+- **Symptom**: A 300 DPI PDF had no `/Font`, no `/FontFile`, zero `BT` operators, and 4 image XObjects - Chinese labels were unselectable/unsearchable vector paths. Earlier `content_stream` inspection found no glyphs because all text had been converted to path fills.
+- **Root cause**: `QgsLayoutExporter.PdfExportSettings.textRenderFormat` defaults to `QgsRenderContext.TextFormatAlwaysOutlines` (0). `rasterizeWholeImage=False` is not enough.
+- **Resolution**: `_export_one()` sets `textRenderFormat = QgsRenderContext.TextFormatAlwaysText` and `forceVectorOutput = True` (configurable via `export_map(pdf_vector_text=False)`). Verified: `/BaseFont /MicrosoftYaHei` + `/MicrosoftYaHei-Bold` with `/FontFile2`, 26 `BT` text objects, zero image XObjects.
+- **Prevention**: Inspect exported PDFs for `BaseFont` + `FontFile` and `BT`; the integration test now fails if text is flattened. Note: SVG text uses the same render format and stays as `<text>` when fonts are registered (ISSUE-018).
+
+### [ISSUE-034] Worker environment variables are captured at subprocess spawn time (2026-12-07)
+- **Stage**: Cartography / user preset override testing
+- **Symptom**: `monkeypatch.setenv("GISMAP_PRESETS_DIR", ...)` on the MCP side did not make a user preset visible to a module-scoped worker.
+- **Root cause**: `HeadlessWorkerBackend` snapshots `os.environ` into `base_env` at construction and passes it to `Popen` when spawning the worker. Changing the parent env later has no effect on the running worker.
+- **Resolution**: Tests that need env-driven presets construct a fresh backend with `env={**os.environ, ENV: path}` and close it afterwards. Production reads `GISMAP_PRESETS_DIR` from the worker env at request time, which is the intended behaviour.
+- **Prevention**: For env-dependent worker tests, always spawn a dedicated backend; document env capture semantics next to `HeadlessWorkerBackend.__init__`.
+
+### [ISSUE-035] QDomDocument.setContent() returns a 3-tuple; loadFromTemplate returns (list, bool) (2026-12-07)
+- **Stage**: Cartography / user `.qpt` templates
+- **Symptom**: `ValueError: too many values to unpack (expected 2)` when loading a generated `.qpt` via `template_path`.
+- **Root cause**: In PyQt5, `QDomDocument.setContent()` returns `(ok, line, column)` - three values - while `QgsPrintLayout.loadFromTemplate()` returns `(list[QgsLayoutItem], bool)`. Both were written as two-value unpackings.
+- **Resolution**: `load_qpt_layout()` unpacks defensively: `setContent()` accepts tuple lengths 2/3, and `loadFromTemplate()` falls back to `(result, True)` for bindings that return only the item list. Verified round-trip: a generated `science_double.qpt` re-opens with 7 items and exports at 944x1181 px (120 mm @200 DPI).
+- **Prevention**: Never assume PyQt return arity; check `isinstance(result, tuple)` and length before unpacking. Integration test `test_custom_qpt_template_layout_round_trip` covers this path.
+
+### [ISSUE-036] Loaded .qpt labels keep the template's own text (2026-12-07)
+- **Stage**: Cartography / custom templates
+- **Symptom**: Passing `title="Custom .qpt title"` with `template_path=...` produced a map whose title still read "SEED" (the text saved inside the template), even though the report listed the new layout name.
+- **Root cause**: A template is a full layout snapshot; `loadFromTemplate()` restores label items verbatim and has no concept of "title slot". Nothing rewrites `QgsLayoutItemLabel` text afterwards.
+- **Resolution**: `_bind_layout_layers()` now collects `QgsLayoutItemLabel` items, sorts them by descending item height, and rewrites the first (title, bold, `title_pt`) and second (subtitle, 65% size, grey) with the CJK fallback font. Map items are still rebound to the caller's layers and re-zoomed to the requested bbox.
+- **Prevention**: Any templating feature must explicitly map caller data onto template placeholders; add a rendered-text assertion when extending `.qpt` support.
+
+### [ISSUE-037] removeChildNode() deletes the C++ layer node; later attribute access raises RuntimeError (2026-12-07)
+- **Stage**: Cartography / legend filtering of hidden layers
+- **Symptom**: Building a layout with `{"visible": false}` raised `RuntimeError: wrapped C/C++ object of type QgsLayerTreeLayer has been deleted`, aborting the whole request.
+- **Root cause**: For hidden layers the map renderer drops the layer from its visible set, so `QgsLegendModel` can delete the corresponding `QgsLayerTreeLayer`. `group.removeChildNode(node)` then also deletes the C++ node, while the Python wrapper still holds a reference. Any later `node.name()` / `node.layer()` access on that wrapper raises.
+- **Resolution**: `filter_legend_nodes.prune()` reads `name`, visibility and layer name into plain Python strings **before** calling `removeChildNode()`, then only uses the copies. RuntimeError during inspection is caught, the node is removed, and the name is still reported in `removed_hidden`.
+- **Prevention**: Treat QGIS tree nodes as C++-owned while removing them; copy every value you need first, never call `removeChildNode()` and then touch the node. Integration test `test_hidden_layer_is_excluded_from_legend` asserts the legend lists only visible layers.
+
+### [ISSUE-038] Scale bar overlapped the graticule cross ticks (2026-12-07)
+- **Stage**: Cartography / scale bar placement
+- **Symptom**: In `compare_2x1` at 200 DPI the scale bar sat directly on a graticule "cross" tick, and the "0 / 500 / 1,000 km" labels collided with a cross row.
+- **Root cause**: `QgsLayoutItemScaleBar` is positioned from its top-left only; the placement formula used a 2 mm margin and ignored the map grid's bottom annotations/ticks. Its default `background=false` also made it read against whatever was beneath it.
+- **Resolution**: Bottom clearance is now config-driven (`scale_bar.bottom_clearance_mm`, default 3 mm) and the bar gets a translucent white backing (`setBackgroundEnabled(True)`, `#FFFFFF` @ alpha 235, configurable via `background_color`/`background_alpha`).
+- **Prevention**: Treat decorative items as needing their own background when they can overlap map content; keep placement insets in the preset, not in ad-hoc constants.
+
+
+### [ISSUE-039] Encoding a degree sign through shell heredocs turned graticule labels into "80?" (2026-12-07)
+- **Stage**: Cartography / M4 preset authoring
+- **Symptom**: Exported maps showed `80?`, `100?`, `120?` instead of `80°`, `100°`, `120°` on the graticule after the new Elsevier/AGU/CN presets were generated.
+- **Root cause**: The preset JSON was generated by a PowerShell heredoc piped into Python. The pipe re-encoded the non-ASCII degree character as `?`, so `annotation_expression` contained `concat(format_number(@grid_number, 0), '?')`. JSON itself remained valid, so schema tests passed.
+- **Resolution**: Replaced every `'?'` suffix on `annotation_expression` with the real `'°'` using a Python read/text-replace/write pass (JSON `ensure_ascii=False`), then re-rendered the comparison demo and confirmed `80°` labels.
+- **Prevention**: Never pass non-ASCII literals through a PowerShell here-string into Python. Write JSON with Python and `ensure_ascii=False`, and add a visual/manual check for graticule text alongside the blank-image diagnostics.
+
+### [ISSUE-040] QgsLayoutItemLegend collapses to one column and overflows the reserved strip (2026-12-07)
+- **Stage**: Cartography / M4 legend layout
+- **Symptom**: With a multi-class raster + point layer, a legend configured as `columns: 3` or `4` rendered as a single tall column. The item grew past the page bottom, so `export_map` returned `layout_ok=False` ("QgsLayoutItemLegend extends outside the page"), and the later classes were clipped.
+- **Root cause**: QGIS fills legend columns by content width and keeps one layer's classes together unless `splitLayer` is enabled. A frame wider than the content therefore stayed in one column, and `QgsLayoutExporter.legendSize()` reported a height larger than the preset strip. Calling `setResizeToContents(True)` made it worse: the item shrank to its own content and then grew past 120 mm on export.
+- **Resolution**: `_add_legend` now enables `setSplitLayer(True)` (configurable via `legend.split_layer`), re-applies the requested `columnCount` after `updateLegend()`, and clamps the final width/height to the preset rect using `QgsLayoutExporter.legendSize()` (ISSUE-040 guard). New journal presets reserve 34-40 mm legend strips and 2-4 columns.
+- **Prevention**: Treat a legend as content-sized output, not a fixed box: enable layer splitting for multi-class legends, re-measure after column changes, clamp to the page, and assert `layout_ok` in integration tests.
+
+### [ISSUE-041] `legend_title` parameter was ignored because `_add_legend` read only the preset (2026-12-07)
+- **Stage**: Cartography / create_map_layout
+- **Symptom**: `create_map_layout(legend_title="Legend")` returned the requested title in the report but the exported map still printed the preset default ("图例"), so the report and the artifact disagreed.
+- **Root cause**: `_add_legend` set the title from `preset.legend["title"]` and never received the caller's `legend_title`; `build_layout` only patched `legend_report["title"]` after the item was created.
+- **Resolution**: `_add_legend(..., title=legend_title)` now uses the caller override first, then the preset, then the default; the report uses the same resolved string.
+- **Prevention**: Whenever a report field is derived from a caller parameter, pass that parameter into the builder rather than patching the report afterwards; add a rendered-output assertion for overrides.
+
+
+### [ISSUE-042] Enabling a preset footer raised UnboundLocalError in footer_rect() (2026-12-07)
+- **Stage**: Cartography / M4 Chinese journal footer
+- **Symptom**: After enabling `footer.visible=true` on `cn_journal_double`, every `create_map_layout` call failed with `cannot access local variable 'footer' where it is not associated with a value`.
+- **Root cause**: `footer_rect()` wrote `footer = preset.footer if isinstance(footer, Mapping) else {}` - it read the not-yet-assigned function-local `footer` instead of `preset.footer`. Unit tests only measured footer height through `map_cell_rects()` (which reads `preset.footer` correctly), so the bug only appeared when the footer was actually rendered.
+- **Resolution**: `footer_rect()` now checks `isinstance(preset.footer, Mapping)`; added `test_visible_footer_rect_is_inside_the_page` and a zero-height test for presets without a footer. Re-rendered the CN gallery map and confirmed the `审图号` footer renders bottom-right.
+- **Prevention**: Every layout-rect helper must be exercised on a preset with that element visible; keep a test per element (map, title, legend, footer, panel badge).
+
+
+### [ISSUE-043] Demo gallery saved exports under the *layout* name, not the requested demo name (2026-12-07)
+- **Stage**: Packaging / demo gallery
+- **Symptom**: `render_journal_gallery.py` produced `elsevier_double.png` and `cn_journal_double.png` instead of the documented `elsevier_double_dem_cities.png` / `elsevier_compare_2x1.png` / `cn_journal_double.png` names (only the compare map matched by accident).
+- **Root cause**: `export_map` defaults `stem = layout_name`; the gallery script never passed `filename`, so the first demo (whose layout name is `elsevier_double`) wrote a different filename than its spec.
+- **Resolution**: The gallery now passes `filename=spec["name"]` to `export_map`, keeping file names stable even though the layout preset name differs from the demo slug.
+- **Prevention**: Any script that promises exact output filenames must pass `filename` explicitly; do not assume the layout name equals the deliverable name.
+
+
+### [ISSUE-044] Both comparison panels rendered the same top layer (2026-12-07)
+- **Stage**: Cartography / M4 multi-panel layouts
+- **Symptom**: In `elsevier_compare_2x1.png` panels `a` and `b` were pixel-identical (both Batlow), even though the report listed `Batlow` and `Vik` as separate layers. The caption promised a palette comparison but the figure showed one palette twice.
+- **Root cause**: `build_layout()` assigned `map_item.setLayers(visible_layers)` to every map cell, i.e. the same full layer list. There was no per-panel layer concept at all, so every panel drew the top-most layer (Vik was under Batlow and the raster was opaque).
+- **Resolution**: Added `resolve_panel_layer_indices()` (pure helper) plus `build_layout(..., panel_layer_indices=...)`. Each layer spec may carry `panel` / `panel_index` / `map_index` (int, label such as `"a"`, or a list for several panels); an explicit `panel_layers=[[0],[1]]` list is also accepted and is exact. Layers without an assignment stay shared across panels (basemaps). Every map item now calls `setKeepLayerSet(True)` **and** `setLayers(panel_layers)`, so each panel renders only its own layers. `create_map_layout` resolves the assignment and reports `maps[i].layer_names`. `scripts/render_journal_gallery.py` marks Batlow `panel: 0`, Vik `panel: 1` and passes `panel_layers=[[0],[1]]`.
+- **Prevention**: `test_elsevier_compare_panels_render_different_layers` exports the real PNG, asserts `maps[0].layer_names == ["Batlow"]` / `maps[1] == ["Vik"]`, then compares panel pixel samples (mean colour, dominant colour, >25% differing pixels). Any future change that drops `setKeepLayerSet(True)` or the per-panel `setLayers()` fails immediately.
+
+### [ISSUE-045] Bottom legends clipped the last classes and split a layer across columns (2026-12-07)
+- **Stage**: Cartography / M4 legend strip
+- **Symptom**: `elsevier_compare_2x1` showed only 4 of 6 Batlow classes and 4 of 6 Vik classes (the last two of each were cut off below the legend frame). `elsevier_double_dem_cities` and `cn_journal_double` split a single layer as 1 entry in column 1 and 4 in column 2.
+- **Root cause**: two separate bugs. (a) `_fit_legend_height()` called `QgsLayoutExporter.legendSize()`, which does **not** exist on QGIS 3.44; the exception was swallowed and the legend kept the preset's 40 mm box while its true content needed ~59 mm, so the overflow was clipped at export. (b) `legend.split_layer: true` let QGIS break a layer's classes at a column boundary.
+- **Resolution**: `_fit_legend_height()` now measures with `QgsLegendRenderer(model, legendSettings()).minimumSize()` (true mm), then iteratively compacts symbol height/width, box/column spacing and finally the font (floor 5.5 pt) until the content fits; the frame is always >= content + 0.8 mm, so nothing is clipped. `split_layer` is `false` for all three dense journal legends (one clean column per layer) and the presets set `columns: 2`, `symbol_height_mm: 2.8-3.0`, `box_space_mm: 0.6-0.9`. The compare legend strip is 46 mm and the report exposes `content_height_mm`, `content_width_mm`, `split_layer` and `legend_pt`.
+- **Prevention**: `test_m4_bottom_legends_are_not_clipped` asserts `split_layer is False`, `height_mm >= content_height_mm - 0.5`, `all_items_within_page` and `layout_ok` for all three presets; unit tests pin `split_layer == False` and the compact legend geometry.
+
+### [ISSUE-046] Panel badge was shifted right of its box and the scalebar backing covered ~25% of a panel (2026-12-07)
+- **Stage**: Cartography / map furniture
+- **Symptom**: the translucent white badge behind `a`/`b` sat to the right of and below the glyph; in `elsevier_compare_2x1` the scalebar's white rectangle covered roughly a quarter of each panel.
+- **Root cause**: (a) the badge label used `setHAlign(AlignLeft)` inside a fixed 5.6 x 6.1 mm box (with `setFixedSize(True)`, a no-op because the setter takes a `QgsLayoutSize`), so the glyph hugged the left edge of an oversized box that QGIS grew downwards. (b) `QgsLayoutItemScaleBar` keeps a default ~35 x 13.8 mm box and paints its translucent background over that whole box regardless of the `setHeight()`/`setLabelBarSpace()` values.
+- **Resolution**: The badge is now a tight box (3.8-4.6 mm) with `AlignHCenter|AlignVCenter`, zero-free symmetric margins, `setFixedSize(QgsLayoutSize(...))`, a subtle 0.12 mm outline and an explicit `optical_offset_mm` nudge; the visible box and the glyph box are the same rect. The scale bar sets `setHeight(1.8-2.0)`, `setLabelBarSpace(0.9-1.0)`, `setBoxContentSpace(0.35-0.4)`, `background_alpha 210`, and is then shrunk to `minimumSize()` so the backing hugs the bar (35 x 13.8 -> ~40 x 6 mm; ~25% -> ~4% of the panel).
+- **Prevention**: `test_panel_badge_is_compact_and_centred_in_the_frame_corner` and `test_scale_bar_presets_are_compact` pin the geometry; always call `setFixedSize()` with a `QgsLayoutSize`, and shrink `QgsLayoutItemScaleBar` to `minimumSize()` after styling it.
+
+### [ISSUE-047] 190/165 mm maps were a wide strip with large white bars around China (2026-12-07)
+- **Stage**: Cartography / M4 page proportions
+- **Symptom**: `elsevier_double` (190 x 150 mm) and `cn_journal_double` (165 x 150 mm) rendered a ~50 mm tall map strip with big empty white bands left and right of the data; the figures did not read like Elsevier / Acta Geographica Sinica plates.
+- **Root cause**: page heights and title/subtitle heights were chosen independently of the data aspect. `fit_extent_to_aspect()` faithfully matched the frame, so a 1.8:1 frame inside a 1.27:1 page left wide margins, and the 3% extent halo added an extra white band inside the frame.
+- **Resolution**: `elsevier_double` is now 190 x 168 mm, `elsevier_compare_2x1` 190 x 126.7 mm and `cn_journal_double` 165 x 161.7 mm, with title/subtitle strips tightened to 7.5-8.5 / 5 mm and compact legend strips (38-46 mm). Map frames now come out at ~1.81:1, matching the 60 x 33 deg data extent to within 0.06. A new `map.extent_padding` preset key (set to `0.0` for these three) removes the interior white halo; the gallery rasterisation now uses the grid bounds 75/20/135/53 instead of 73/18/135/54 so there are no nodata strips.
+- **Prevention**: `test_m4_geographic_extent_fills_the_map_frame` compares each frame aspect with the data aspect and pins `extent_padding == 0`; keep page height, title/subtitle and legend strips derived from the frame aspect whenever the data extent changes.
+
+## 4. M4 verification snapshot (2026-12-07)
+
+- Full suite: 309 tests pass via `.venv/Scripts/pytest.exe -v` (14 new ISSUE-044..047 tests).
+- MCP tool count: 17 (no new tools added).
+- Real QGIS gallery: `output_demo/gallery/` contains `elsevier_double_dem_cities`, `elsevier_compare_2x1` and `cn_journal_double` as PNG + PDF + `.qgz` + `.qpt`; all exports report `ok=True`, `layout_ok=True`, `stray_stdout=[]`.
+- Visual QA (ISSUE-044..047): comparison panels render Batlow vs Vik independently, all 6 + 6 legend classes are visible, badges are centred, scalebar backings are compact, and the three frames fill ~1.81:1 geography without interior white bands.

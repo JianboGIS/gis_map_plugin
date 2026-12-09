@@ -1,0 +1,37 @@
+{
+  "name": "gismap",
+  "displayName": "GISMap",
+  "version": "0.1.0",
+  "description": "Publication-grade GIS analysis and cartography for QGIS, driven from any MCP-capable AI client. Includes spatial-analysis, journal-layout, China-standards and visual-critique skills.",
+  "logo": "assets/logo.svg",
+  "author": "GISMap contributors",
+  "license": "MIT",
+  "homepage": "https://github.com/gismap/gismap-mcp",
+  "keywords": [
+    "gis",
+    "qgis",
+    "cartography",
+    "remote-sensing",
+    "mcp",
+    "spatial-analysis"
+  ],
+  "categories": [
+    "productivity",
+    "data-analysis",
+    "design"
+  ],
+  "entrypoint": "mcp_config.json",
+  "skills": [
+    "skills/gis-spatial-analysis",
+    "skills/gis-cartography-layout",
+    "skills/gis-journal-nature-science",
+    "skills/gis-journal-elsevier-agu",
+    "skills/gis-china-standards",
+    "skills/gis-multimodal-critique"
+  ],
+  "suggestedPrompts": [
+    "Inspect my shapefile, reproject it to CGCS2000, buffer it by 1 km, and render a 190 mm Elsevier double-column map with a Crameri Batlow DEM and panel labels a, b.",
+    "Build a Nature single-column (89 mm) map with a CVD-safe palette, Chinese labels, north arrow, scale bar and selectable-text PDF.",
+    "Review my exported PNG against the seven visual criteria and iterate the layout until the legend, panel labels and graticule all pass."
+  ]
+}

@@ -1,0 +1,222 @@
+# GISMap
+
+Publication-grade GIS analysis and journal cartography for **QGIS**, exposed
+through the Model Context Protocol (MCP). GISMap runs real QGIS Processing
+algorithms headlessly (PyQGIS worker, qgis_process), writes editable .qgz
+projects and .qpt templates, and exports print-ready PNG/TIFF/PDF/SVG at
+journal column widths and DPI.
+
+- **17 MCP tools** (15-25 budget), no per-algorithm tool explosion.
+- **Real QGIS**, not a mock: every analysis and export runs in a separate
+  PyQGIS worker process with clean stdout framing.
+- **Selectable skills**: six domain SOPs that teach the agent the right
+  sequence, journal numbers and visual review loop.
+- **Multi-client**: Antigravity, Codex CLI, DSH, Claude Desktop/Code, Cursor.
+
+---
+
+## Quick start
+
+### 1. Install the MCP server
+
+```powershell
+# from the project root (F:/GeminiWorkSpace/gis_map_plugin)
+python -m venv .venv
+.venv/Scripts/pip install -e ".[dev]"
+```
+
+GISMap auto-detects a standard QGIS install (3.28+ LTR recommended; verified on
+3.44.15). Override the root with `GISMAP_QGIS_ROOT` if needed.
+
+### 2. Verify
+
+```powershell
+.venv/Scripts/gismap-mcp
+```
+
+The server speaks stdio MCP. Ask any client to call
+`check_qgis_environment`; it returns the QGIS/GDAL/PROJ versions, Processing
+algorithm count and CJK font status.
+
+### 3. Point your AI client at it
+
+See [docs/client-setup.md](docs/client-setup.md) for copy-paste snippets for
+Antigravity, Codex CLI, DSH, Claude Desktop / Claude Code and Cursor.
+
+### 4. Render the demo gallery
+
+```powershell
+.venv/Scripts/python scripts/render_journal_gallery.py --out-dir output_demo/gallery
+```
+
+Produces `elsevier_double_dem_cities`, `elsevier_compare_2x1` and
+`cn_journal_double` as PNG + PDF + `.qgz` + `.qpt`.
+
+---
+
+## The 17 MCP tools
+
+| # | Tool | What it does |
+| --- | --- | --- |
+| 1 | `check_qgis_environment` | QGIS/GDAL/PROJ versions, Processing providers, CJK fonts. |
+| 2 | `inspect_layer` | Read-only metadata: type, geometry, fields, sample rows, bbox, CRS, invalid geometry count, encoding. |
+| 3 | `reproject_layer` | Vector/raster reprojection; `auto_cgcs2000` picks the 3/6-degree Gauss-Kruger zone. |
+| 4 | `fix_geometries` | Repair invalid geometries with `native:fixgeometries`; reports before/after counts. |
+| 5 | `buffer_layer` | Metric buffer with CRS guard and `auto_reproject`; optional dissolve. |
+| 6 | `clip_layer` | Vector or raster clip with automatic mask CRS alignment and geometry repair. |
+| 7 | `overlay_layers` | Intersection, union, difference, dissolve. |
+| 8 | `spatial_join` | Join attributes by location with selectable predicate. |
+| 9 | `kernel_density` | KDE in metres with CRS guard. |
+| 10 | `zonal_statistics` | Raster statistics inside polygons (count/sum/mean/median/std/min/max/...). |
+| 11 | `raster_calculator` | Raster algebra with named layers. |
+| 12 | `search_qgis_algorithms` | Search the Processing registry, optionally with full parameter schema. |
+| 13 | `run_qgis_algorithm` | Generic long-tail fallback for any Processing algorithm. |
+| 14 | `list_cartography_presets` | Palettes, layout presets and `.qpt` templates (built-in + user). |
+| 15 | `style_layer` | Single/categorized/graduated/heatmap/raster pseudocolor styling, CJK labels, `.qml` output. |
+| 16 | `create_map_layout` | `.qgz` + `.qpt` with title, legend, north arrow, scale bar, graticule, panel labels and compliance notice. |
+| 17 | `export_map` | PNG/TIFF/PDF/SVG with blank-page and page-overflow diagnostics. |
+
+Safety rails baked into the tools: outputs never overwrite inputs, analysis
+outputs are written to a new path, geographic CRS buffers/KDE are rejected unless
+`auto_reproject=True`, and every operation returns structured errors.
+
+---
+
+## Six selectable skills
+
+Skills live in `plugin/skills/` and are declared in `plugin/plugin.json`. Load
+the one that matches the task (or let the client choose from the description):
+
+| Skill | Use it for |
+| --- | --- |
+| `gis-spatial-analysis` | Inspect -> CRS guard -> auto-fix -> process -> verify SOP for buffers, clips, overlays, joins, KDE, zonal stats, raster algebra. |
+| `gis-cartography-layout` | General thematic cartography, user presets (`~/.gismap/presets/`, `GISMAP_PRESETS_DIR`), `.qpt` reuse, export workflow. |
+| `gis-journal-nature-science` | Nature 89/120/183 mm and Science 57/121/184 mm, 5-7 pt sans-serif, lowercase `a,b` vs uppercase `A,B`, editable vector PDF. |
+| `gis-journal-elsevier-agu` | Elsevier RSE/ISPRS/LUP 90/140/190 mm, AGU GRL/JGR/WRR 95/190 mm, Crameri Scientific Colour Maps, spatiotemporal plates. |
+| `gis-china-standards` | Chinese core journals and surveying standards: CGCS2000 3/6-degree zones, 80/165 mm, CJK, GB18030 SHP, standard basemap and map review. |
+| `gis-multimodal-critique` | Export PNG -> vision inspection -> seven visual criteria -> iterate until all pass. |
+
+Always-on rules for any skill are in `plugin/rules/AGENTS.md`.
+
+---
+
+## Palettes
+
+Built-ins include the 14 original ramps plus the Fabio Crameri Scientific
+Colour Maps and a qualitative land-use palette:
+
+| Palette | Kind | Typical use |
+| --- | --- | --- |
+| `crameri_batlow` | sequential | universal rainbow replacement, DEM/elevation |
+| `crameri_roma` | diverging | anomalies, topography-bathymetry |
+| `crameri_vik` | diverging | blue-white-red change maps |
+| `crameri_lajolla` | sequential | warm density/heat |
+| `crameri_oslo` | sequential | ocean/elevation blues |
+| `crameri_bamako` | sequential | vegetation/terrain |
+| `lulc_standard` | qualitative | land use / land cover classes |
+
+All Crameri ramps are 17-stop, perceptually uniform and CVD-safe. Use them by
+name in `style_layer` (`"palette": "crameri_batlow"`).
+
+---
+
+## Layout presets
+
+| Family | Presets | Widths | DPI |
+| --- | --- | --- | --- |
+| Generic | `standard_a4_landscape`, `standard_a4_portrait`, `compare_2x1`, `compare_2x2` | 297x210 / 210x297 mm | 300 |
+| Nature | `nature_single`, `nature_1_5col`, `nature_double` | 89 / 120 / 183 mm | 300, 600 |
+| Science | `science_single`, `science_double` | 55 / 120 mm | 300, 600 |
+| IEEE | `ieee_single`, `ieee_double` | 88.9 / 181.9 mm | 300 |
+| Elsevier | `elsevier_single`, `elsevier_1_5col`, `elsevier_double`, `elsevier_compare_2x1` | 90 / 140 / 190 mm | 300, 500 |
+| AGU | `agu_single`, `agu_double`, `agu_compare_2x2` | 95 / 190 mm | 300, 600 |
+| Chinese core | `cn_journal_single`, `cn_journal_double`, `cn_journal_compare_2x1` | 80 / 165 mm | 300, 600 |
+
+Multi-panel presets render bold top-left panel badges (`a,b`; `a,b,c,d`;
+`(a),(b)`) with a translucent white background. Override at call time:
+`panel_labels=["A", "B"]` or `panel_labels="A,B"`.
+
+Each panel can also draw its own layers (e.g. a palette comparison). Tag a
+layer object with `panel=0` / `panel="a"` (or a list for shared panels), or pass
+an exact per-panel mapping `panel_layers=[[0], [1]]` (indices, names or path
+stems). Panels call `setKeepLayerSet(True)` so they never fall back to the
+whole project layer set:
+
+```python
+create_map_layout(
+    layers=[
+        {"path": "a.geojson", "name": "Batlow", "panel": 0, "style": {...}},
+        {"path": "b.geojson", "name": "Vik", "panel": 1, "style": {...}},
+    ],
+    preset="elsevier_compare_2x1",
+    project_path="compare.qgz",
+)
+```
+
+---
+
+## Custom user presets
+
+GISMap merges built-in presets with a user directory, resolved from
+`GISMAP_PRESETS_DIR` first, then `~/.gismap/presets`. Same-name entries win.
+
+```text
+~/.gismap/presets/
+  palettes.json          # {"palettes": {"my_ramp": {...}}}
+  layout_presets.json    # {"presets": {"lab_a3": {...}}}
+  my_lab.qpt             # reusable QGIS print layout
+```
+
+Minimal layout override:
+
+```json
+{"presets": {"lab_a3": {
+  "label": "Lab A3", "category": "custom",
+  "page": {"width_mm": 420, "height_mm": 297, "orientation": "landscape"},
+  "margins_mm": 12, "dpi": 300, "dpi_options": [300, 600],
+  "fonts": {"title_pt": 20, "subtitle_pt": 11, "legend_pt": 9,
+            "label_pt": 9, "grid_pt": 7, "scale_bar_pt": 8},
+  "columns": 1, "rows": 1,
+  "legend": {"visible": true, "position": "right", "width_mm": 70},
+  "north_arrow": {"visible": true, "size_mm": 12},
+  "scale_bar": {"visible": true},
+  "grid": {"visible": true, "annotations": true},
+  "panel_labels": ["a"], "panel_label_pt": 12
+}}}
+```
+
+Set `GISMAP_PRESETS_DIR` to a shared lab directory before starting the client;
+the worker snapshots the environment at spawn time, so restart the client after
+changing it.
+
+---
+
+## Architecture & guarantees
+
+- **Dual-process isolation**: the MCP server runs in a normal Python venv; the
+  PyQGIS worker runs inside QGIS' own Python with a complete GDAL/PROJ/Qt env.
+- **stdout is protocol-only**: worker frames are prefixed and written to a
+  duplicated fd; logs go to stderr.
+- **Backend abstraction**: every tool delegates to `QGISBackend.execute()`.
+- **Config-driven**: palettes, layouts, `.qpt` templates and CRS zone tables are
+  external files, not hard-coded branches.
+- **Non-destructive**: raw data is never overwritten; `.qgz` uses relative
+  datasources.
+
+Known PyQGIS pitfalls and their fixes are recorded as `ISSUE-XXX` entries in
+[agent.md](agent.md) - read it before extending the worker.
+
+---
+
+## Verification
+
+```powershell
+.venv/Scripts/pytest.exe -v
+```
+
+The suite covers unit contracts, plugin-bundle validation, real QGIS
+integration (styling, layouts, exports, CJK, PDF fonts) and stdout cleanliness.
+
+## License
+
+MIT.

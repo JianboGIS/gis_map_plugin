@@ -1,0 +1,90 @@
+---
+name: gis-spatial-analysis
+description: Run a safe, reproducible QGIS spatial-analysis pipeline (inspect, CRS guard, repair geometries, process, verify) with the 17 GISMap MCP tools. Use for buffering, clipping, overlays, spatial joins, KDE, zonal statistics, raster algebra, or any multi-step analysis that must not overwrite source data.
+---
+
+# GIS Spatial Analysis SOP
+
+Use this skill for every analysis task, even a "simple" buffer. The goal is a
+measured, traceable result in a fresh output directory, never an in-place edit of
+the user's raw data.
+
+## 1. Inspect (never skip)
+
+1. `check_qgis_environment()` once per session. Confirm QGIS/GDAL/PROJ versions,
+   Processing algorithm count and CJK font availability.
+2. `inspect_layer(path=...)` for **each** input. Record:
+   - `layer_type` (vector/raster), geometry type, feature/band count;
+   - `crs.authid`, `crs.is_geographic`, bbox;
+   - fields and dtypes, sample rows, encoding problems;
+   - `invalid_geometry_count` for vectors.
+3. If the layer is a Shapefile without a `.cpg`, treat attributes as suspect:
+   inspect sampled names for replacement characters and let
+   `inspect_layer`'s encoding probe decide GB18030 vs UTF-8.
+
+## 2. CRS guard (hard stop)
+
+- If the operation takes metres (buffer, KDE, area, distance) and
+  `crs.is_geographic` is true, do **not** run it directly.
+- Preferred: `reproject_layer(input_path=..., target_crs="auto_cgcs2000",
+  zone_width=3, easting_convention="zone")` for China, or a suitable projected
+  CRS elsewhere.
+- Alternative: pass `auto_reproject=True` to `buffer_layer` / `kernel_density`;
+  the worker reprojects to CGCS2000 Gauss-Kruger (China) or UTM first.
+- Record the target EPSG in the final report. For China use CGCS2000
+  `EPSG:4490` as geographic and 3-degree zones `EPSG:4513`-`4533` (zone 25-45)
+  as projected.
+
+## 3. Auto-fix geometries
+
+- For clip/overlay, leave `auto_fix_geometries=True`.
+- For a standalone repair call `fix_geometries(input_path=...)`; compare the
+  reported before/after invalid counts and keep the repaired GeoPackage as the
+  processing input.
+- Never write a repaired layer back over the original `.shp`/`.gpkg`.
+
+## 4. Process (one documented tool per step)
+
+| Goal | Tool | Key parameters |
+| --- | --- | --- |
+| Buffer | `buffer_layer` | `distance_m`, `segments=5`, `dissolve`, `auto_reproject` |
+| Clip | `clip_layer` | `mask_path`, `auto_fix_geometries=True` |
+| Intersect / union / difference / dissolve | `overlay_layers` | `operation`, `overlay_path`, `auto_fix_geometries` |
+| Attribute join by location | `spatial_join` | `predicate` (`intersects`, `contains`, `within`, ...) |
+| Kernel density | `kernel_density` | `radius_m`, `pixel_size`, `auto_reproject` |
+| Zonal statistics | `zonal_statistics` | `polygon_path`, `raster_path`, `statistics` list |
+| Raster algebra | `raster_calculator` | named `layers`, `expression` such as `"dem@1 * 0.1"` |
+| Anything else | `search_qgis_algorithms` then `run_qgis_algorithm` | inspect the schema first with `include_parameters=True` / `algorithm_id` |
+
+Rules for processing:
+- Give every output an explicit path under `outputs/<task>/` (`.gpkg` for
+  vectors, `.tif` for rasters). Never pass the input as `output_path`.
+- Prefer GeoPackage over Shapefile for intermediates (field names > 10 chars,
+  UTF-8, one file).
+- For `run_qgis_algorithm`, inspect parameters first, then pass only real
+  values. Put the result path in `output_path`, not inside `parameters`.
+
+## 5. Verify
+
+1. `inspect_layer(path=<each output>)`. Confirm feature/band count > 0, expected
+   CRS, expected bbox and expected fields.
+2. Compare counts: buffer should not lose features; clip/intersect must report
+   the reduced count; dissolve may reduce to one feature per group.
+3. Check that output paths differ from every input path.
+4. Summarise: inputs, CRS decisions, algorithms, repaired counts, outputs,
+   caveats. Never claim success without an inspect result.
+
+## 6. Customisation
+
+- Change the default zone with `zone_width=6`, or force a CRS with
+  `target_crs="EPSG:4547"`.
+- For a custom predicate list, call `search_qgis_algorithms(algorithm_id=
+  "native:joinattributesbylocation", include_parameters=True)` and pass the
+  schema-shaped values to `run_qgis_algorithm`.
+- Keep long parameter sets in a JSON file and reuse them across runs; do not
+  hard-code them in prose.
+
+## 7. Output contract
+
+Return a short table: input -> operation -> output path -> CRS -> count. Add a
+"warnings" list for repaired geometries, encoding fallbacks, or empty results.

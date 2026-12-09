@@ -1,0 +1,597 @@
+{
+  "version": 1,
+  "description": "CGCS2000 Gauss-Kruger zone lookup table. Data-driven; extend this file rather than hard-coding EPSG ranges in business logic.",
+  "geographic_crs_authids": [
+    "EPSG:4326",
+    "EPSG:4490",
+    "OGC:CRS84"
+  ],
+  "china_extent": {
+    "min_lon": 73.0,
+    "min_lat": 3.5,
+    "max_lon": 135.5,
+    "max_lat": 53.8
+  },
+  "defaults": {
+    "zone_width": 3,
+    "easting_convention": "zone"
+  },
+  "zones": [
+    {
+      "epsg": 4513,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 25",
+      "zone_width": 3,
+      "zone": 25,
+      "central_meridian": 75.0,
+      "easting_convention": "zone",
+      "false_easting": 25500000
+    },
+    {
+      "epsg": 4514,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 26",
+      "zone_width": 3,
+      "zone": 26,
+      "central_meridian": 78.0,
+      "easting_convention": "zone",
+      "false_easting": 26500000
+    },
+    {
+      "epsg": 4515,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 27",
+      "zone_width": 3,
+      "zone": 27,
+      "central_meridian": 81.0,
+      "easting_convention": "zone",
+      "false_easting": 27500000
+    },
+    {
+      "epsg": 4516,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 28",
+      "zone_width": 3,
+      "zone": 28,
+      "central_meridian": 84.0,
+      "easting_convention": "zone",
+      "false_easting": 28500000
+    },
+    {
+      "epsg": 4517,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 29",
+      "zone_width": 3,
+      "zone": 29,
+      "central_meridian": 87.0,
+      "easting_convention": "zone",
+      "false_easting": 29500000
+    },
+    {
+      "epsg": 4518,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 30",
+      "zone_width": 3,
+      "zone": 30,
+      "central_meridian": 90.0,
+      "easting_convention": "zone",
+      "false_easting": 30500000
+    },
+    {
+      "epsg": 4519,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 31",
+      "zone_width": 3,
+      "zone": 31,
+      "central_meridian": 93.0,
+      "easting_convention": "zone",
+      "false_easting": 31500000
+    },
+    {
+      "epsg": 4520,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 32",
+      "zone_width": 3,
+      "zone": 32,
+      "central_meridian": 96.0,
+      "easting_convention": "zone",
+      "false_easting": 32500000
+    },
+    {
+      "epsg": 4521,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 33",
+      "zone_width": 3,
+      "zone": 33,
+      "central_meridian": 99.0,
+      "easting_convention": "zone",
+      "false_easting": 33500000
+    },
+    {
+      "epsg": 4522,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 34",
+      "zone_width": 3,
+      "zone": 34,
+      "central_meridian": 102.0,
+      "easting_convention": "zone",
+      "false_easting": 34500000
+    },
+    {
+      "epsg": 4523,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 35",
+      "zone_width": 3,
+      "zone": 35,
+      "central_meridian": 105.0,
+      "easting_convention": "zone",
+      "false_easting": 35500000
+    },
+    {
+      "epsg": 4524,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 36",
+      "zone_width": 3,
+      "zone": 36,
+      "central_meridian": 108.0,
+      "easting_convention": "zone",
+      "false_easting": 36500000
+    },
+    {
+      "epsg": 4525,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 37",
+      "zone_width": 3,
+      "zone": 37,
+      "central_meridian": 111.0,
+      "easting_convention": "zone",
+      "false_easting": 37500000
+    },
+    {
+      "epsg": 4526,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 38",
+      "zone_width": 3,
+      "zone": 38,
+      "central_meridian": 114.0,
+      "easting_convention": "zone",
+      "false_easting": 38500000
+    },
+    {
+      "epsg": 4527,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 39",
+      "zone_width": 3,
+      "zone": 39,
+      "central_meridian": 117.0,
+      "easting_convention": "zone",
+      "false_easting": 39500000
+    },
+    {
+      "epsg": 4528,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 40",
+      "zone_width": 3,
+      "zone": 40,
+      "central_meridian": 120.0,
+      "easting_convention": "zone",
+      "false_easting": 40500000
+    },
+    {
+      "epsg": 4529,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 41",
+      "zone_width": 3,
+      "zone": 41,
+      "central_meridian": 123.0,
+      "easting_convention": "zone",
+      "false_easting": 41500000
+    },
+    {
+      "epsg": 4530,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 42",
+      "zone_width": 3,
+      "zone": 42,
+      "central_meridian": 126.0,
+      "easting_convention": "zone",
+      "false_easting": 42500000
+    },
+    {
+      "epsg": 4531,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 43",
+      "zone_width": 3,
+      "zone": 43,
+      "central_meridian": 129.0,
+      "easting_convention": "zone",
+      "false_easting": 43500000
+    },
+    {
+      "epsg": 4532,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 44",
+      "zone_width": 3,
+      "zone": 44,
+      "central_meridian": 132.0,
+      "easting_convention": "zone",
+      "false_easting": 44500000
+    },
+    {
+      "epsg": 4533,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger zone 45",
+      "zone_width": 3,
+      "zone": 45,
+      "central_meridian": 135.0,
+      "easting_convention": "zone",
+      "false_easting": 45500000
+    },
+    {
+      "epsg": 4534,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 75E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 75.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4535,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 78E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 78.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4536,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 81E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 81.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4537,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 84E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 84.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4538,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 87E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 87.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4539,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 90E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 90.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4540,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 93E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 93.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4541,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 96E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 96.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4542,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 99E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 99.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4543,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 102E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 102.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4544,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 105E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 105.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4545,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 108E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 108.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4546,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 111E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 111.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4547,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 114E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 114.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4548,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 117E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 117.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4549,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 120E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 120.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4550,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 123E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 123.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4551,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 126E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 126.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4552,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 129E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 129.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4553,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 132E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 132.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4554,
+      "name": "CGCS2000 / 3-degree Gauss-Kruger CM 135E",
+      "zone_width": 3,
+      "zone": null,
+      "central_meridian": 135.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4491,
+      "name": "CGCS2000 / Gauss-Kruger zone 13",
+      "zone_width": 6,
+      "zone": 13,
+      "central_meridian": 75.0,
+      "easting_convention": "zone",
+      "false_easting": 13500000
+    },
+    {
+      "epsg": 4492,
+      "name": "CGCS2000 / Gauss-Kruger zone 14",
+      "zone_width": 6,
+      "zone": 14,
+      "central_meridian": 81.0,
+      "easting_convention": "zone",
+      "false_easting": 14500000
+    },
+    {
+      "epsg": 4493,
+      "name": "CGCS2000 / Gauss-Kruger zone 15",
+      "zone_width": 6,
+      "zone": 15,
+      "central_meridian": 87.0,
+      "easting_convention": "zone",
+      "false_easting": 15500000
+    },
+    {
+      "epsg": 4494,
+      "name": "CGCS2000 / Gauss-Kruger zone 16",
+      "zone_width": 6,
+      "zone": 16,
+      "central_meridian": 93.0,
+      "easting_convention": "zone",
+      "false_easting": 16500000
+    },
+    {
+      "epsg": 4495,
+      "name": "CGCS2000 / Gauss-Kruger zone 17",
+      "zone_width": 6,
+      "zone": 17,
+      "central_meridian": 99.0,
+      "easting_convention": "zone",
+      "false_easting": 17500000
+    },
+    {
+      "epsg": 4496,
+      "name": "CGCS2000 / Gauss-Kruger zone 18",
+      "zone_width": 6,
+      "zone": 18,
+      "central_meridian": 105.0,
+      "easting_convention": "zone",
+      "false_easting": 18500000
+    },
+    {
+      "epsg": 4497,
+      "name": "CGCS2000 / Gauss-Kruger zone 19",
+      "zone_width": 6,
+      "zone": 19,
+      "central_meridian": 111.0,
+      "easting_convention": "zone",
+      "false_easting": 19500000
+    },
+    {
+      "epsg": 4498,
+      "name": "CGCS2000 / Gauss-Kruger zone 20",
+      "zone_width": 6,
+      "zone": 20,
+      "central_meridian": 117.0,
+      "easting_convention": "zone",
+      "false_easting": 20500000
+    },
+    {
+      "epsg": 4499,
+      "name": "CGCS2000 / Gauss-Kruger zone 21",
+      "zone_width": 6,
+      "zone": 21,
+      "central_meridian": 123.0,
+      "easting_convention": "zone",
+      "false_easting": 21500000
+    },
+    {
+      "epsg": 4500,
+      "name": "CGCS2000 / Gauss-Kruger zone 22",
+      "zone_width": 6,
+      "zone": 22,
+      "central_meridian": 129.0,
+      "easting_convention": "zone",
+      "false_easting": 22500000
+    },
+    {
+      "epsg": 4501,
+      "name": "CGCS2000 / Gauss-Kruger zone 23",
+      "zone_width": 6,
+      "zone": 23,
+      "central_meridian": 135.0,
+      "easting_convention": "zone",
+      "false_easting": 23500000
+    },
+    {
+      "epsg": 4502,
+      "name": "CGCS2000 / Gauss-Kruger CM 75E",
+      "zone_width": 6,
+      "zone": null,
+      "central_meridian": 75.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4503,
+      "name": "CGCS2000 / Gauss-Kruger CM 81E",
+      "zone_width": 6,
+      "zone": null,
+      "central_meridian": 81.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4504,
+      "name": "CGCS2000 / Gauss-Kruger CM 87E",
+      "zone_width": 6,
+      "zone": null,
+      "central_meridian": 87.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4505,
+      "name": "CGCS2000 / Gauss-Kruger CM 93E",
+      "zone_width": 6,
+      "zone": null,
+      "central_meridian": 93.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4506,
+      "name": "CGCS2000 / Gauss-Kruger CM 99E",
+      "zone_width": 6,
+      "zone": null,
+      "central_meridian": 99.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4507,
+      "name": "CGCS2000 / Gauss-Kruger CM 105E",
+      "zone_width": 6,
+      "zone": null,
+      "central_meridian": 105.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4508,
+      "name": "CGCS2000 / Gauss-Kruger CM 111E",
+      "zone_width": 6,
+      "zone": null,
+      "central_meridian": 111.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4509,
+      "name": "CGCS2000 / Gauss-Kruger CM 117E",
+      "zone_width": 6,
+      "zone": null,
+      "central_meridian": 117.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4510,
+      "name": "CGCS2000 / Gauss-Kruger CM 123E",
+      "zone_width": 6,
+      "zone": null,
+      "central_meridian": 123.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4511,
+      "name": "CGCS2000 / Gauss-Kruger CM 129E",
+      "zone_width": 6,
+      "zone": null,
+      "central_meridian": 129.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    },
+    {
+      "epsg": 4512,
+      "name": "CGCS2000 / Gauss-Kruger CM 135E",
+      "zone_width": 6,
+      "zone": null,
+      "central_meridian": 135.0,
+      "easting_convention": "cm",
+      "false_easting": 500000
+    }
+  ]
+}

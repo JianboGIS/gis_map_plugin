@@ -1,0 +1,400 @@
+{
+  "version": 1,
+  "description": "Built-in publication-grade color palettes. Add or override entries in GISMAP_PRESETS_DIR/palettes.json or ~/.gismap/presets/palettes.json; same-name user entries win.",
+  "palettes": {
+    "viridis": {
+      "label": "Viridis",
+      "kind": "sequential",
+      "colorblind_friendly": true,
+      "colors": [
+        "#440154",
+        "#482878",
+        "#3e4989",
+        "#31688e",
+        "#26828e",
+        "#1f9e89",
+        "#35b779",
+        "#6ece58",
+        "#b5de2b",
+        "#fde725"
+      ]
+    },
+    "cividis": {
+      "label": "Cividis",
+      "kind": "sequential",
+      "colorblind_friendly": true,
+      "colors": [
+        "#00224e",
+        "#123570",
+        "#3b496c",
+        "#575d6d",
+        "#707173",
+        "#8a8678",
+        "#a59c74",
+        "#c3b369",
+        "#e1cc55",
+        "#fee838"
+      ]
+    },
+    "plasma": {
+      "label": "Plasma",
+      "kind": "sequential",
+      "colorblind_friendly": true,
+      "colors": [
+        "#0d0887",
+        "#46039f",
+        "#7201a8",
+        "#9c179e",
+        "#bd3786",
+        "#d8576b",
+        "#ed7953",
+        "#fb9f3a",
+        "#fdca26",
+        "#f0f921"
+      ]
+    },
+    "magma": {
+      "label": "Magma",
+      "kind": "sequential",
+      "colorblind_friendly": true,
+      "colors": [
+        "#000004",
+        "#1c1044",
+        "#4f127b",
+        "#812581",
+        "#b5367a",
+        "#e55064",
+        "#fb8761",
+        "#fec287",
+        "#fbfcbf"
+      ]
+    },
+    "inferno": {
+      "label": "Inferno",
+      "kind": "sequential",
+      "colorblind_friendly": true,
+      "colors": [
+        "#000004",
+        "#1b0c41",
+        "#4a0c6b",
+        "#781c6d",
+        "#a52c60",
+        "#cf4446",
+        "#ed6925",
+        "#fb9b06",
+        "#f7d13d",
+        "#fcffa4"
+      ]
+    },
+    "brewer_ylgnbu": {
+      "label": "ColorBrewer YlGnBu",
+      "kind": "sequential",
+      "colorblind_friendly": true,
+      "colors": [
+        "#ffffd9",
+        "#edf8b1",
+        "#c7e9b4",
+        "#7fcdbb",
+        "#41b6c4",
+        "#1d91c0",
+        "#225ea8",
+        "#0c2c84"
+      ]
+    },
+    "brewer_ylorrd": {
+      "label": "ColorBrewer YlOrRd",
+      "kind": "sequential",
+      "colorblind_friendly": true,
+      "colors": [
+        "#ffffcc",
+        "#ffeda0",
+        "#fed976",
+        "#feb24c",
+        "#fd8d3c",
+        "#fc4e2a",
+        "#e31a1c",
+        "#b10026"
+      ]
+    },
+    "brewer_rdbu": {
+      "label": "ColorBrewer RdBu (diverging)",
+      "kind": "diverging",
+      "colorblind_friendly": true,
+      "colors": [
+        "#67001f",
+        "#b2182b",
+        "#d6604d",
+        "#f4a582",
+        "#fddbc7",
+        "#f7f7f7",
+        "#d1e5f0",
+        "#92c5de",
+        "#4393c3",
+        "#2166ac",
+        "#053061"
+      ]
+    },
+    "brewer_set2": {
+      "label": "ColorBrewer Set2 (categorical)",
+      "kind": "categorical",
+      "colorblind_friendly": true,
+      "colors": [
+        "#66c2a5",
+        "#fc8d62",
+        "#8da0cb",
+        "#e78ac3",
+        "#a6d854",
+        "#ffd92f",
+        "#e5c494",
+        "#b3b3b3"
+      ]
+    },
+    "brewer_paired": {
+      "label": "ColorBrewer Paired (categorical)",
+      "kind": "categorical",
+      "colorblind_friendly": true,
+      "colors": [
+        "#a6cee3",
+        "#1f78b4",
+        "#b2df8a",
+        "#33a02c",
+        "#fb9a99",
+        "#e31a1c",
+        "#fdbf6f",
+        "#ff7f00",
+        "#cab2d6",
+        "#6a3d9a",
+        "#ffff99",
+        "#b15928"
+      ]
+    },
+    "okabe_ito": {
+      "label": "Okabe-Ito (colorblind-safe categorical)",
+      "kind": "categorical",
+      "colorblind_friendly": true,
+      "colors": [
+        "#000000",
+        "#E69F00",
+        "#56B4E9",
+        "#009E73",
+        "#F0E442",
+        "#0072B2",
+        "#D55E00",
+        "#CC79A7"
+      ]
+    },
+    "terrain_dem": {
+      "label": "Terrain / DEM",
+      "kind": "sequential",
+      "colorblind_friendly": true,
+      "colors": [
+        "#006837",
+        "#1a9850",
+        "#66bd63",
+        "#a6d96a",
+        "#d9ef8b",
+        "#ffffbf",
+        "#fee08b",
+        "#fdae61",
+        "#f46d43",
+        "#d73027",
+        "#a50026"
+      ]
+    },
+    "greys": {
+      "label": "Greys",
+      "kind": "sequential",
+      "colorblind_friendly": true,
+      "colors": [
+        "#ffffff",
+        "#f0f0f0",
+        "#d9d9d9",
+        "#bdbdbd",
+        "#969696",
+        "#737373",
+        "#525252",
+        "#252525",
+        "#000000"
+      ]
+    },
+    "brewer_spectral": {
+      "label": "ColorBrewer Spectral (diverging)",
+      "kind": "diverging",
+      "colorblind_friendly": true,
+      "colors": [
+        "#9e0142",
+        "#d53e4f",
+        "#f46d43",
+        "#fdae61",
+        "#fee08b",
+        "#ffffbf",
+        "#e6f598",
+        "#abdda4",
+        "#66c2a5",
+        "#3288bd",
+        "#5e4fa2"
+      ]
+    },
+    "crameri_batlow": {
+      "label": "Crameri Batlow (sequential, universal rainbow replacement)",
+      "kind": "sequential",
+      "colorblind_friendly": true,
+      "colors": [
+        "#011959",
+        "#0D315D",
+        "#114360",
+        "#175262",
+        "#226061",
+        "#356A59",
+        "#4D734D",
+        "#677B3E",
+        "#828231",
+        "#9F892B",
+        "#BE9035",
+        "#DB954B",
+        "#F19D6B",
+        "#FCA890",
+        "#FDB4B4",
+        "#FCBFD6",
+        "#FACCFA"
+      ]
+    },
+    "crameri_roma": {
+      "label": "Crameri Roma (diverging, anomaly / topography-bathymetry)",
+      "kind": "diverging",
+      "colorblind_friendly": true,
+      "colors": [
+        "#7E1700",
+        "#8F3C0C",
+        "#9D5818",
+        "#A97223",
+        "#B68C32",
+        "#C4AA4A",
+        "#D0CA72",
+        "#D1E2A1",
+        "#C0EAC3",
+        "#A2E5D4",
+        "#79D2D7",
+        "#53B8D1",
+        "#399DC7",
+        "#2B84BC",
+        "#226AB1",
+        "#194FA5",
+        "#033198"
+      ]
+    },
+    "crameri_vik": {
+      "label": "Crameri Vik (diverging, blue-white-red)",
+      "kind": "diverging",
+      "colorblind_friendly": true,
+      "colors": [
+        "#020A27",
+        "#192C4A",
+        "#2C4968",
+        "#3F6685",
+        "#5181A0",
+        "#739DB6",
+        "#9FBCCD",
+        "#CFDDE6",
+        "#F7F5F4",
+        "#E8D6CD",
+        "#D3B1A1",
+        "#BF8F77",
+        "#A97156",
+        "#8C5844",
+        "#6C3D31",
+        "#49201C",
+        "#270408"
+      ]
+    },
+    "crameri_lajolla": {
+      "label": "Crameri Lajolla (warm sequential)",
+      "kind": "sequential",
+      "colorblind_friendly": true,
+      "colors": [
+        "#191900",
+        "#271E08",
+        "#372411",
+        "#4D2B1C",
+        "#67342A",
+        "#853E39",
+        "#A64644",
+        "#C54F4A",
+        "#D9604E",
+        "#E1744F",
+        "#E58751",
+        "#E99A52",
+        "#ECAC54",
+        "#F1C159",
+        "#F7D971",
+        "#FCEF9F",
+        "#FFFECB"
+      ]
+    },
+    "crameri_oslo": {
+      "label": "Crameri Oslo (ocean / elevation blue sequential)",
+      "kind": "sequential",
+      "colorblind_friendly": true,
+      "colors": [
+        "#010203",
+        "#0C141D",
+        "#0F2235",
+        "#123451",
+        "#164670",
+        "#1A588F",
+        "#2369AE",
+        "#3979C4",
+        "#5A89CD",
+        "#7996CC",
+        "#929FC7",
+        "#A7A5C3",
+        "#BCACC1",
+        "#D3BBC6",
+        "#E9D2D5",
+        "#F7EAEA",
+        "#FFFEFE"
+      ]
+    },
+    "crameri_bamako": {
+      "label": "Crameri Bamako (vegetation / terrain sequential)",
+      "kind": "sequential",
+      "colorblind_friendly": true,
+      "colors": [
+        "#003B47",
+        "#083F43",
+        "#10453E",
+        "#194B38",
+        "#255231",
+        "#325B29",
+        "#41641F",
+        "#516F15",
+        "#637A0A",
+        "#748401",
+        "#898900",
+        "#9E9108",
+        "#B4A022",
+        "#CAB23F",
+        "#DDC464",
+        "#EFD58A",
+        "#FFE5AD"
+      ]
+    },
+    "lulc_standard": {
+      "label": "Land Use / Land Cover Standard (qualitative)",
+      "kind": "qualitative",
+      "colorblind_friendly": false,
+      "colors": [
+        "#1B5E20",
+        "#6D8C3A",
+        "#A3BE5A",
+        "#E6C84A",
+        "#B03A2E",
+        "#C8A97E",
+        "#2E6FBA",
+        "#4FB3A9",
+        "#E8F1F8",
+        "#8C8C8C"
+      ]
+    }
+  }
+}

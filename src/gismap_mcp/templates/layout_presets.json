@@ -1,0 +1,2118 @@
+{
+  "version": 1,
+  "description": "Publication layout presets (mm). Override or extend via GISMAP_PRESETS_DIR/layout_presets.json or ~/.gismap/presets/layout_presets.json; same-name user presets win.",
+  "defaults": {
+    "title": "专题地图",
+    "legend_title": "图例",
+    "north_arrow_svg": "arrows/NorthArrow_02.svg",
+    "grid_interval_deg": 2
+  },
+  "presets": {
+    "standard_a4_landscape": {
+      "label": "A4 Landscape (thematic)",
+      "category": "generic",
+      "page": {
+        "width_mm": 297,
+        "height_mm": 210,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 12,
+        "right": 12,
+        "bottom": 12,
+        "left": 12
+      },
+      "dpi": 300,
+      "fonts": {
+        "title_pt": 16,
+        "subtitle_pt": 10,
+        "legend_pt": 8,
+        "label_pt": 8,
+        "grid_pt": 6.5,
+        "scale_bar_pt": 7
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 4,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 16,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "right",
+        "width_mm": 72,
+        "min_height_mm": 20,
+        "map_index": 0,
+        "filter_by_map": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto"
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.55,
+        "frame_pen_mm": 0.15,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.2,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 6,
+        "align": "right"
+      }
+    },
+    "standard_a4_portrait": {
+      "label": "A4 Portrait (thematic)",
+      "category": "generic",
+      "page": {
+        "width_mm": 210,
+        "height_mm": 297,
+        "orientation": "portrait"
+      },
+      "margins_mm": {
+        "top": 12,
+        "right": 12,
+        "bottom": 12,
+        "left": 12
+      },
+      "dpi": 300,
+      "fonts": {
+        "title_pt": 16,
+        "subtitle_pt": 10,
+        "legend_pt": 8,
+        "label_pt": 8,
+        "grid_pt": 6.5,
+        "scale_bar_pt": 7
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 4,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 16,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 186,
+        "min_height_mm": 40,
+        "map_index": 0,
+        "columns": 2,
+        "filter_by_map": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto"
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.55,
+        "frame_pen_mm": 0.15,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.2,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 6,
+        "align": "right"
+      }
+    },
+    "compare_2x1": {
+      "label": "Two-map comparison (2 x 1)",
+      "category": "generic",
+      "page": {
+        "width_mm": 297,
+        "height_mm": 210,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 10,
+        "right": 10,
+        "bottom": 10,
+        "left": 10
+      },
+      "dpi": 300,
+      "fonts": {
+        "title_pt": 16,
+        "subtitle_pt": 10,
+        "legend_pt": 8,
+        "label_pt": 8,
+        "grid_pt": 6.5,
+        "scale_bar_pt": 7
+      },
+      "columns": 2,
+      "rows": 1,
+      "map_gap_mm": 4,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        },
+        {
+          "row": 0,
+          "col": 1,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 14,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 277,
+        "min_height_mm": 40,
+        "map_index": 0,
+        "columns": 2,
+        "filter_by_map": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto"
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.55,
+        "frame_pen_mm": 0.15,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.2,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 6,
+        "align": "right"
+      }
+    },
+    "compare_2x2": {
+      "label": "Four-map comparison (2 x 2)",
+      "category": "generic",
+      "page": {
+        "width_mm": 297,
+        "height_mm": 210,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 10,
+        "right": 10,
+        "bottom": 10,
+        "left": 10
+      },
+      "dpi": 300,
+      "fonts": {
+        "title_pt": 14,
+        "subtitle_pt": 9,
+        "legend_pt": 7,
+        "label_pt": 7,
+        "grid_pt": 5.5,
+        "scale_bar_pt": 6
+      },
+      "columns": 2,
+      "rows": 2,
+      "map_gap_mm": 4,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        },
+        {
+          "row": 0,
+          "col": 1,
+          "row_span": 1,
+          "col_span": 1
+        },
+        {
+          "row": 1,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        },
+        {
+          "row": 1,
+          "col": 1,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 12,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 277,
+        "min_height_mm": 40,
+        "map_index": 0,
+        "columns": 2,
+        "filter_by_map": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto"
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.55,
+        "frame_pen_mm": 0.15,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.2,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 6,
+        "align": "right"
+      }
+    },
+    "nature_single": {
+      "label": "Nature single column (89 mm)",
+      "category": "academic",
+      "page": {
+        "width_mm": 89,
+        "height_mm": 120,
+        "orientation": "portrait"
+      },
+      "margins_mm": {
+        "top": 4,
+        "right": 4,
+        "bottom": 4,
+        "left": 4
+      },
+      "dpi": 300,
+      "fonts": {
+        "title_pt": 9,
+        "subtitle_pt": 7,
+        "legend_pt": 6,
+        "label_pt": 6,
+        "grid_pt": 5,
+        "scale_bar_pt": 5.5
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 4,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 8,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 81,
+        "min_height_mm": 32,
+        "map_index": 0,
+        "columns": 1,
+        "filter_by_map": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto"
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.55,
+        "frame_pen_mm": 0.15,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.2,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 6,
+        "align": "right"
+      },
+      "dpi_options": [
+        300,
+        600
+      ]
+    },
+    "nature_1_5col": {
+      "label": "Nature 1.5 column (120 mm)",
+      "category": "academic",
+      "page": {
+        "width_mm": 120,
+        "height_mm": 150,
+        "orientation": "portrait"
+      },
+      "margins_mm": {
+        "top": 4,
+        "right": 4,
+        "bottom": 4,
+        "left": 4
+      },
+      "dpi": 300,
+      "fonts": {
+        "title_pt": 11,
+        "subtitle_pt": 8,
+        "legend_pt": 6.5,
+        "label_pt": 6.5,
+        "grid_pt": 5.5,
+        "scale_bar_pt": 6
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 4,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 9,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 112,
+        "min_height_mm": 32,
+        "map_index": 0,
+        "columns": 1,
+        "filter_by_map": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto"
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.55,
+        "frame_pen_mm": 0.15,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.2,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 6,
+        "align": "right"
+      },
+      "dpi_options": [
+        300,
+        600
+      ]
+    },
+    "nature_double": {
+      "label": "Nature double column (183 mm)",
+      "category": "academic",
+      "page": {
+        "width_mm": 183,
+        "height_mm": 150,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 5,
+        "right": 5,
+        "bottom": 5,
+        "left": 5
+      },
+      "dpi": 300,
+      "fonts": {
+        "title_pt": 11,
+        "subtitle_pt": 8,
+        "legend_pt": 6.5,
+        "label_pt": 6.5,
+        "grid_pt": 5.5,
+        "scale_bar_pt": 6
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 4,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 10,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "right",
+        "width_mm": 56,
+        "min_height_mm": 20,
+        "map_index": 0,
+        "filter_by_map": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto"
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.55,
+        "frame_pen_mm": 0.15,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.2,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 6,
+        "align": "right"
+      },
+      "dpi_options": [
+        300,
+        600
+      ]
+    },
+    "science_single": {
+      "label": "Science single column (55 mm)",
+      "category": "academic",
+      "page": {
+        "width_mm": 55,
+        "height_mm": 75,
+        "orientation": "portrait"
+      },
+      "margins_mm": {
+        "top": 3,
+        "right": 3,
+        "bottom": 3,
+        "left": 3
+      },
+      "dpi": 300,
+      "fonts": {
+        "title_pt": 9,
+        "subtitle_pt": 7,
+        "legend_pt": 6,
+        "label_pt": 6,
+        "grid_pt": 5,
+        "scale_bar_pt": 5.5
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 4,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6.5,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 49,
+        "min_height_mm": 32,
+        "map_index": 0,
+        "columns": 1,
+        "filter_by_map": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto"
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.55,
+        "frame_pen_mm": 0.15,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.2,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 6,
+        "align": "right"
+      },
+      "dpi_options": [
+        300,
+        600
+      ]
+    },
+    "science_double": {
+      "label": "Science double column (120 mm)",
+      "category": "academic",
+      "page": {
+        "width_mm": 120,
+        "height_mm": 150,
+        "orientation": "portrait"
+      },
+      "margins_mm": {
+        "top": 4,
+        "right": 4,
+        "bottom": 4,
+        "left": 4
+      },
+      "dpi": 300,
+      "fonts": {
+        "title_pt": 11,
+        "subtitle_pt": 8,
+        "legend_pt": 6.5,
+        "label_pt": 6.5,
+        "grid_pt": 5.5,
+        "scale_bar_pt": 6
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 4,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 9,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 112,
+        "min_height_mm": 32,
+        "map_index": 0,
+        "columns": 1,
+        "filter_by_map": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto"
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.55,
+        "frame_pen_mm": 0.15,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.2,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 6,
+        "align": "right"
+      },
+      "dpi_options": [
+        300,
+        600
+      ]
+    },
+    "ieee_single": {
+      "label": "IEEE single column (88.9 mm)",
+      "category": "academic",
+      "page": {
+        "width_mm": 88.9,
+        "height_mm": 70,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 3,
+        "right": 3,
+        "bottom": 3,
+        "left": 3
+      },
+      "dpi": 300,
+      "fonts": {
+        "title_pt": 9,
+        "subtitle_pt": 7,
+        "legend_pt": 6,
+        "label_pt": 6,
+        "grid_pt": 5,
+        "scale_bar_pt": 5.5
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 4,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 82.9,
+        "min_height_mm": 32,
+        "map_index": 0,
+        "columns": 1,
+        "filter_by_map": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto"
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.55,
+        "frame_pen_mm": 0.15,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.2,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 6,
+        "align": "right"
+      }
+    },
+    "ieee_double": {
+      "label": "IEEE double column (181.9 mm)",
+      "category": "academic",
+      "page": {
+        "width_mm": 181.9,
+        "height_mm": 120,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 5,
+        "right": 5,
+        "bottom": 5,
+        "left": 5
+      },
+      "dpi": 300,
+      "fonts": {
+        "title_pt": 11,
+        "subtitle_pt": 8,
+        "legend_pt": 6.5,
+        "label_pt": 6.5,
+        "grid_pt": 5.5,
+        "scale_bar_pt": 6
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 4,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 9,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "right",
+        "width_mm": 54,
+        "min_height_mm": 20,
+        "map_index": 0,
+        "filter_by_map": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto"
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.55,
+        "frame_pen_mm": 0.15,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.2,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 6,
+        "align": "right"
+      }
+    },
+    "elsevier_single": {
+      "label": "Elsevier single column (90 mm)",
+      "category": "elsevier",
+      "page": {
+        "width_mm": 90,
+        "height_mm": 120,
+        "orientation": "portrait"
+      },
+      "margins_mm": {
+        "top": 3,
+        "right": 3,
+        "bottom": 3,
+        "left": 3
+      },
+      "dpi": 300,
+      "dpi_options": [
+        300,
+        500
+      ],
+      "fonts": {
+        "title_pt": 9,
+        "subtitle_pt": 7,
+        "legend_pt": 7,
+        "label_pt": 7,
+        "grid_pt": 5.5,
+        "scale_bar_pt": 6
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 3,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 8.1,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 5,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 80,
+        "min_height_mm": 42,
+        "map_index": 0,
+        "columns": 1,
+        "filter_by_map": true,
+        "split_layer": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 8,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto",
+        "background_alpha": 245,
+        "bottom_clearance_mm": 4
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.5,
+        "frame_pen_mm": 0.12,
+        "annotation_margin_mm": 4,
+        "cross_length_mm": 1.1,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "cut": false,
+        "annotation_sides": [
+          "top",
+          "bottom",
+          "left",
+          "right"
+        ]
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 5,
+        "align": "right"
+      }
+    },
+    "elsevier_1_5col": {
+      "label": "Elsevier 1.5 column (140 mm)",
+      "category": "elsevier",
+      "page": {
+        "width_mm": 140,
+        "height_mm": 110,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 4,
+        "right": 4,
+        "bottom": 4,
+        "left": 4
+      },
+      "dpi": 300,
+      "dpi_options": [
+        300,
+        500
+      ],
+      "fonts": {
+        "title_pt": 9,
+        "subtitle_pt": 7.5,
+        "legend_pt": 7.5,
+        "label_pt": 7.5,
+        "grid_pt": 6,
+        "scale_bar_pt": 6.5
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 3,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 12.6,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 128,
+        "min_height_mm": 48,
+        "map_index": 0,
+        "columns": 2,
+        "filter_by_map": true,
+        "split_layer": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto",
+        "background_alpha": 245,
+        "bottom_clearance_mm": 4
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.5,
+        "frame_pen_mm": 0.12,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.1,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "cut": false,
+        "annotation_sides": [
+          "top",
+          "bottom",
+          "left",
+          "right"
+        ]
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 5,
+        "align": "right"
+      }
+    },
+    "elsevier_double": {
+      "label": "Elsevier double column (190 mm)",
+      "category": "elsevier",
+      "page": {
+        "width_mm": 190,
+        "height_mm": 168.0,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 5,
+        "right": 5,
+        "bottom": 5,
+        "left": 5
+      },
+      "dpi": 300,
+      "dpi_options": [
+        300,
+        500
+      ],
+      "fonts": {
+        "title_pt": 9,
+        "subtitle_pt": 8,
+        "legend_pt": 8,
+        "label_pt": 8,
+        "grid_pt": 6,
+        "scale_bar_pt": 7
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 3,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 8.5,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 5.0,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 180,
+        "min_height_mm": 38,
+        "map_index": 0,
+        "columns": 2,
+        "filter_by_map": true,
+        "split_layer": false,
+        "symbol_height_mm": 3.0,
+        "symbol_width_mm": 4.2,
+        "box_space_mm": 0.9,
+        "column_space_mm": 2.0
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto",
+        "background_alpha": 210,
+        "bottom_clearance_mm": 2.5,
+        "height_mm": 2.0,
+        "label_bar_space_mm": 1.0,
+        "box_content_space_mm": 0.4,
+        "background_color": "#ffffff",
+        "margin_mm": 2.0
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.5,
+        "frame_pen_mm": 0.12,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.1,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "cut": false,
+        "annotation_sides": [
+          "top",
+          "bottom",
+          "left",
+          "right"
+        ]
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 5,
+        "align": "right"
+      },
+      "map": {
+        "extent_padding": 0.0
+      }
+    },
+    "elsevier_compare_2x1": {
+      "label": "Elsevier two-panel comparison (190 mm)",
+      "category": "elsevier",
+      "page": {
+        "width_mm": 190,
+        "height_mm": 126.7,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 5,
+        "right": 5,
+        "bottom": 5,
+        "left": 5
+      },
+      "dpi": 300,
+      "dpi_options": [
+        300,
+        500
+      ],
+      "fonts": {
+        "title_pt": 9,
+        "subtitle_pt": 8,
+        "legend_pt": 8,
+        "label_pt": 8,
+        "grid_pt": 6,
+        "scale_bar_pt": 7
+      },
+      "columns": 2,
+      "rows": 1,
+      "map_gap_mm": 3,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        },
+        {
+          "row": 0,
+          "col": 1,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 7.5,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 5.0,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 180,
+        "min_height_mm": 46,
+        "map_index": 0,
+        "columns": 2,
+        "filter_by_map": false,
+        "split_layer": false,
+        "symbol_height_mm": 2.8,
+        "symbol_width_mm": 4.0,
+        "box_space_mm": 0.6,
+        "column_space_mm": 1.6
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto",
+        "background_alpha": 210,
+        "bottom_clearance_mm": 2.0,
+        "height_mm": 1.8,
+        "label_bar_space_mm": 0.9,
+        "box_content_space_mm": 0.35,
+        "background_color": "#ffffff",
+        "margin_mm": 1.8
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.5,
+        "frame_pen_mm": 0.12,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.1,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "cut": false,
+        "annotation_sides": [
+          "top",
+          "bottom"
+        ]
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 5,
+        "align": "right"
+      },
+      "panel_labels": [
+        "a",
+        "b"
+      ],
+      "panel_label_pt": 9.0,
+      "panel_label_style": {
+        "background_alpha": 205,
+        "height_mm": 4.6,
+        "min_width_mm": 4.8,
+        "offset_mm": 2.0,
+        "padding_mm": 0.45,
+        "h_align": "center",
+        "v_align": "center"
+      },
+      "map": {
+        "extent_padding": 0.0
+      }
+    },
+    "agu_single": {
+      "label": "AGU single column (95 mm)",
+      "category": "agu",
+      "page": {
+        "width_mm": 95,
+        "height_mm": 120,
+        "orientation": "portrait"
+      },
+      "margins_mm": {
+        "top": 3,
+        "right": 3,
+        "bottom": 3,
+        "left": 3
+      },
+      "dpi": 300,
+      "dpi_options": [
+        300,
+        600
+      ],
+      "fonts": {
+        "title_pt": 9,
+        "subtitle_pt": 7.5,
+        "legend_pt": 7.5,
+        "label_pt": 7.5,
+        "grid_pt": 5.5,
+        "scale_bar_pt": 6
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 3,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 8.5,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 5,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 85,
+        "min_height_mm": 42,
+        "map_index": 0,
+        "columns": 1,
+        "filter_by_map": true,
+        "split_layer": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 8,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto",
+        "background_alpha": 245,
+        "bottom_clearance_mm": 4
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.5,
+        "frame_pen_mm": 0.12,
+        "annotation_margin_mm": 4,
+        "cross_length_mm": 1.1,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "cut": false,
+        "annotation_sides": [
+          "top",
+          "bottom",
+          "left",
+          "right"
+        ]
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 5,
+        "align": "right"
+      }
+    },
+    "agu_double": {
+      "label": "AGU double column (190 mm)",
+      "category": "agu",
+      "page": {
+        "width_mm": 190,
+        "height_mm": 150,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 5,
+        "right": 5,
+        "bottom": 5,
+        "left": 5
+      },
+      "dpi": 300,
+      "dpi_options": [
+        300,
+        600
+      ],
+      "fonts": {
+        "title_pt": 9,
+        "subtitle_pt": 8,
+        "legend_pt": 8,
+        "label_pt": 8,
+        "grid_pt": 6,
+        "scale_bar_pt": 7
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 3,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 17.1,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 176,
+        "min_height_mm": 55,
+        "map_index": 0,
+        "columns": 2,
+        "filter_by_map": true,
+        "split_layer": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto",
+        "background_alpha": 245,
+        "bottom_clearance_mm": 4
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.5,
+        "frame_pen_mm": 0.12,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.1,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "cut": false,
+        "annotation_sides": [
+          "top",
+          "bottom",
+          "left",
+          "right"
+        ]
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 5,
+        "align": "right"
+      }
+    },
+    "agu_compare_2x2": {
+      "label": "AGU four-panel plate (190 mm)",
+      "category": "agu",
+      "page": {
+        "width_mm": 190,
+        "height_mm": 180,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 5,
+        "right": 5,
+        "bottom": 5,
+        "left": 5
+      },
+      "dpi": 300,
+      "dpi_options": [
+        300,
+        600
+      ],
+      "fonts": {
+        "title_pt": 9,
+        "subtitle_pt": 8,
+        "legend_pt": 8,
+        "label_pt": 8,
+        "grid_pt": 5.5,
+        "scale_bar_pt": 6.5
+      },
+      "columns": 2,
+      "rows": 2,
+      "map_gap_mm": 3,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        },
+        {
+          "row": 0,
+          "col": 1,
+          "row_span": 1,
+          "col_span": 1
+        },
+        {
+          "row": 1,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        },
+        {
+          "row": 1,
+          "col": 1,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 9,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 180,
+        "min_height_mm": 45,
+        "map_index": 0,
+        "columns": 2,
+        "filter_by_map": false,
+        "split_layer": false
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto",
+        "background_alpha": 245,
+        "bottom_clearance_mm": 4
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.5,
+        "frame_pen_mm": 0.12,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.1,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "cut": false,
+        "annotation_sides": [
+          "top",
+          "bottom"
+        ]
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 5,
+        "align": "right"
+      },
+      "panel_labels": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ],
+      "panel_label_pt": 9,
+      "panel_label_style": {
+        "background_alpha": 170,
+        "height_mm": 5.4,
+        "min_width_mm": 5.6,
+        "offset_mm": 2.2
+      }
+    },
+    "cn_journal_single": {
+      "label": "Chinese core journal single column (80 mm)",
+      "category": "china",
+      "page": {
+        "width_mm": 80,
+        "height_mm": 120,
+        "orientation": "portrait"
+      },
+      "margins_mm": {
+        "top": 3,
+        "right": 3,
+        "bottom": 3,
+        "left": 3
+      },
+      "dpi": 300,
+      "dpi_options": [
+        300,
+        600
+      ],
+      "fonts": {
+        "title_pt": 8,
+        "subtitle_pt": 7,
+        "legend_pt": 6.5,
+        "label_pt": 6.5,
+        "grid_pt": 5,
+        "scale_bar_pt": 5.5
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 3,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 8,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 5,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 70,
+        "min_height_mm": 42,
+        "map_index": 0,
+        "columns": 1,
+        "filter_by_map": true,
+        "split_layer": true
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 8,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto",
+        "background_alpha": 245,
+        "bottom_clearance_mm": 4
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.5,
+        "frame_pen_mm": 0.12,
+        "annotation_margin_mm": 4,
+        "cross_length_mm": 1.1,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "cut": false,
+        "annotation_sides": [
+          "top",
+          "bottom",
+          "left",
+          "right"
+        ]
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 5,
+        "align": "right"
+      }
+    },
+    "cn_journal_double": {
+      "label": "Chinese core journal double column (165 mm)",
+      "category": "china",
+      "page": {
+        "width_mm": 165,
+        "height_mm": 161.7,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 4,
+        "right": 4,
+        "bottom": 4,
+        "left": 4
+      },
+      "dpi": 300,
+      "dpi_options": [
+        300,
+        600
+      ],
+      "fonts": {
+        "title_pt": 9,
+        "subtitle_pt": 8,
+        "legend_pt": 7.5,
+        "label_pt": 7.5,
+        "grid_pt": 5.5,
+        "scale_bar_pt": 6
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 3,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 8.0,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 5.0,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 157,
+        "min_height_mm": 42,
+        "map_index": 0,
+        "columns": 2,
+        "filter_by_map": true,
+        "split_layer": false,
+        "symbol_height_mm": 2.8,
+        "symbol_width_mm": 4.0,
+        "box_space_mm": 0.6,
+        "column_space_mm": 1.6
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto",
+        "background_alpha": 210,
+        "bottom_clearance_mm": 2.0,
+        "height_mm": 1.8,
+        "label_bar_space_mm": 0.9,
+        "box_content_space_mm": 0.35,
+        "background_color": "#ffffff",
+        "margin_mm": 1.8
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.5,
+        "frame_pen_mm": 0.12,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.1,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "cut": false,
+        "annotation_sides": [
+          "top",
+          "bottom",
+          "left",
+          "right"
+        ]
+      },
+      "footer": {
+        "visible": true,
+        "text": null,
+        "height_mm": 5,
+        "align": "right"
+      },
+      "map": {
+        "extent_padding": 0.0
+      }
+    },
+    "cn_journal_compare_2x1": {
+      "label": "Chinese core journal two-panel comparison (165 mm)",
+      "category": "china",
+      "page": {
+        "width_mm": 165,
+        "height_mm": 120,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 4,
+        "right": 4,
+        "bottom": 4,
+        "left": 4
+      },
+      "dpi": 300,
+      "dpi_options": [
+        300,
+        600
+      ],
+      "fonts": {
+        "title_pt": 9,
+        "subtitle_pt": 8,
+        "legend_pt": 7.5,
+        "label_pt": 7.5,
+        "grid_pt": 5.5,
+        "scale_bar_pt": 6
+      },
+      "columns": 2,
+      "rows": 1,
+      "map_gap_mm": 3,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        },
+        {
+          "row": 0,
+          "col": 1,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 8,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 6,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 157,
+        "min_height_mm": 40,
+        "map_index": 0,
+        "columns": 2,
+        "filter_by_map": false,
+        "split_layer": false
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9,
+        "anchor": "top-right",
+        "margin_mm": 2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto",
+        "background_alpha": 245,
+        "bottom_clearance_mm": 4
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.5,
+        "frame_pen_mm": 0.12,
+        "annotation_margin_mm": 4.5,
+        "cross_length_mm": 1.1,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "cut": false,
+        "annotation_sides": [
+          "top",
+          "bottom"
+        ]
+      },
+      "footer": {
+        "visible": false,
+        "text": null,
+        "height_mm": 5,
+        "align": "right"
+      },
+      "panel_labels": [
+        "(a)",
+        "(b)"
+      ],
+      "panel_label_pt": 8.5,
+      "panel_label_style": {
+        "background_alpha": 170,
+        "height_mm": 5.4,
+        "min_width_mm": 8,
+        "offset_mm": 2.2
+      }
+    }
+  }
+}

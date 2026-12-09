@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gismap-mcp"
+version = "0.1.0"
+description = "Headless QGIS tools exposed through the Model Context Protocol"
+readme = "docs/PRD.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "GISMap contributors" }]
+dependencies = [
+    "mcp>=1.0,<2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+gismap-mcp = "gismap_mcp.server:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+gismap_mcp = ["templates/*.json", "templates/*.qpt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "integration: exercises the locally installed QGIS/PyQGIS worker",
+]
