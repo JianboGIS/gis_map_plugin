@@ -546,7 +546,7 @@ def fc_list_cjk_fonts(timeout: float = 2.0) -> dict[str, list[str]]:
         import subprocess
 
         completed = subprocess.run(
-            ["fc-list", ":lang=zh", "family", "file"],
+            ["fc-list", "-f", "%{family}|%{file}\n", ":lang=zh"],
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -560,8 +560,13 @@ def fc_list_cjk_fonts(timeout: float = 2.0) -> dict[str, list[str]]:
         text = line.strip()
         if not text:
             continue
-        family_part, _, file_part = text.partition(":")
+        if "|" in text:
+            family_part, _, file_part = text.partition("|")
+        else:
+            family_part, _, file_part = text.partition(":")
         path_text = file_part.strip()
+        if path_text.startswith("file="):
+            path_text = path_text[5:].strip()
         if path_text and Path(path_text).suffix.lower() in CJK_FONT_SUFFIXES:
             if path_text not in result["files"]:
                 result["files"].append(path_text)

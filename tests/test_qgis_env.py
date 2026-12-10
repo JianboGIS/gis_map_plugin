@@ -211,7 +211,7 @@ def test_macos_bundle_entry_points_normalise_to_same_installation(tmp_path, entr
 
 def test_macos_bundle_python_paths_and_resources(tmp_path):
     bundle = make_macos_bundle(tmp_path, ltr=False)
-    contents = bundle / "Contents"
+    contents = (bundle / "Contents").resolve()
     installation = installation_from_root(bundle)
     assert installation is not None
     assert installation.is_ltr is False
@@ -293,18 +293,19 @@ def test_macos_versioned_python_is_discovered(tmp_path):
 # --- Linux / conda / PATH discovery ----------------------------------------
 def test_linux_prefix_discovery(tmp_path):
     prefix = make_linux_prefix(tmp_path)
+    resolved = prefix.resolve()
     installation = installation_from_root(prefix)
     assert installation is not None
-    assert installation.root == prefix.resolve()
-    assert installation.prefix == prefix.resolve()
+    assert installation.root == resolved
+    assert installation.prefix == resolved
     assert installation.is_ltr is False
-    assert installation.python_executable == (prefix / "bin" / "python3").resolve()
-    assert installation.qgis_process_wrapper == (prefix / "bin" / "qgis_process").resolve()
+    assert installation.python_executable == (resolved / "bin" / "python3")
+    assert installation.qgis_process_wrapper == (resolved / "bin" / "qgis_process")
 
     python_paths = [str(path) for path in installation.python_paths]
-    assert str(prefix / "share" / "qgis" / "python") in python_paths
-    assert str(prefix / "share" / "qgis" / "python" / "plugins") in python_paths
-    assert str(prefix / "lib" / "python3" / "dist-packages") in python_paths
+    assert str(resolved / "share" / "qgis" / "python") in python_paths
+    assert str(resolved / "share" / "qgis" / "python" / "plugins") in python_paths
+    assert str(resolved / "lib" / "python3" / "dist-packages") in python_paths
 
 
 def test_linux_bin_entry_point_normalises_to_prefix(tmp_path):

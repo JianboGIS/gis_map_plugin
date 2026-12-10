@@ -125,8 +125,19 @@ def sample_data(qgis_installation, tmp_path_factory) -> dict[str, Path]:
     )
 
     raster = None
-    gdal_rasterize = qgis_installation.root / "bin" / "gdal_rasterize.exe"
-    if gdal_rasterize.is_file():
+    gdal_rasterize = None
+    for directory in (qgis_installation.root / "bin", qgis_installation.prefix / "bin"):
+        for filename in ("gdal_rasterize.exe", "gdal_rasterize"):
+            candidate = directory / filename
+            if candidate.is_file():
+                gdal_rasterize = candidate
+                break
+        if gdal_rasterize is not None:
+            break
+    if gdal_rasterize is None:
+        located = shutil.which("gdal_rasterize", path=qgis_installation.build_env().get("PATH"))
+        gdal_rasterize = Path(located) if located else None
+    if gdal_rasterize is not None and gdal_rasterize.is_file():
         candidate = root / "population.tif"
         import subprocess
 

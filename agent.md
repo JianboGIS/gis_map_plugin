@@ -462,3 +462,37 @@
   with `unable to open database file` in a fresh `gismap_m2_*` temp directory,
   make the pytest base temp directory accessible (or run outside the restricted
   sandbox). This is a harness/sandbox artifact, not a GISMap bug.
+
+---
+
+### [ISSUE-051] POSIX font scanning missed `.otf` fonts and `fc-list` property prefixes (2026-12-10)
+- **发生阶段**：Phase 2.2 / 跨平台字体回退
+- **问题现象**：`styling.font_file_candidates()` 使用 `rglob("*.tt[cf]")`，跳过了 `.otf`（如 `NotoSansCJKsc-Regular.otf`、`SourceHanSansSC-Regular.otf`）及大写后缀文件；同时 `runner.check_environment()` 另有一份仅覆盖 Windows/Linux 顶层目录的重复字体表（漏掉 macOS `/System/Library/Fonts/Supplemental` 及 Linux 子目录）。
+- **根因分析**：`tt[cf]` 仅匹配 `.ttf`/`.ttc`，且 Linux/macOS 字体均按子目录存放；`fc-list :lang=zh family file` 无 `-f` 格式化时输出会附带 `file=` 前缀。
+- **解决方案**：统一由 `styling.py` 维护 `CJK_FONT_CANDIDATES` / `CJK_FONT_FILES` / `font_directories()` / `font_file_candidates()`（大小写无关匹配 `.ttf`/`.ttc`/`.otf`）与 `fc_list_cjk_fonts()`（`fc-list -f "%{family}|%{file}\n" :lang=zh` 并兼容 `file=`），`runner.py` 直接复用。
+- **防复发规则**：禁止在 `runner.py` 复制字体表；`tests/test_cartography_helpers.py` 必须用 `tmp_path` 造假字体目录并覆盖 `.otf`/大写后缀/macOS/Linux（禁止直接读宿主 `C:\Windows\Fonts`）。
+
+### [ISSUE-052] 跨平台路径去重与 macOS `/var` -> `/private/var` 符号链接偏差 (2026-12-10)
+- **发生阶段**：Phase 2.2 / 跨平台探测与桥接图层去重
+- **问题现象**：`qgis_env.py` 原先用 `.lower()` 去重 `python_paths`，在区分大小写的 Linux 文件系统上可能误折叠不同路径；macOS 测试用 `tmp_path`（`/var/folders/...`）与 `installation_from_root()` 内部 `.resolve()` 后的 `/private/var/folders/...` 不一致；`actions.py::_sync_layer` 未先 `realpath` 导致符号链接图层 `replace_existing` 失效。
+- **根因分析**：POSIX 上 `os.path.normcase` 保持大小写而 `.lower()` 强行小写；macOS `/var`、`/tmp` 为指向 `/private/...` 的符号链接。
+- **解决方案**：`qgis_env.py` 使用 `os.path.normcase(os.path.normpath(...))` 去重，并按平台隔离 `OSGEO4W_ROOT` / `DYLD_*` / `LD_LIBRARY_PATH`；`actions.py::_layer_source_key()` 先 `os.path.realpath` 再 `normcase`；`tests/test_qgis_env.py` 与 `tests/test_qgis_desktop_plugin.py` 补充对应回归断言。
+- **防复发规则**：跨平台路径比较必须使用 `os.path.normcase(os.path.realpath(...))` 或双方 `.resolve()`，禁止直接 `.lower()` 或硬编码反斜杠 `\\` 断言 `PYTHONPATH`。
+
+### [ISSUE-053] POSIX 下 `ThreadingHTTPServer` 端口重启未显式开启 `allow_reuse_address` 与 GDAL `.exe` 硬编码 (2026-12-10)
+- **发生阶段**：Phase 2.2 / CI 与桌面插件跨平台加固
+- **问题现象**：Linux/macOS 上 `BridgeHTTPServer` 停机后立即在同端口重启可能遇到 `TIME_WAIT` (`EADDRINUSE`)；集成测试 `test_qgis_integration.py` / `test_cartography_integration.py` 硬编码 `ogr2ogr.exe` / `gdal_rasterize.exe`，导致 Linux CI 跳过栅格与 GeoPackage 用例。
+- **根因分析**：服务端未显式锁定 `allow_reuse_address = True`；Windows 初期测试直接拼 `.exe` 后缀。
+- **解决方案**：`bridge_server.py` 为 IPv4/IPv6 HTTPServer 子类显式设置 `allow_reuse_address = True` 并在 POSIX 写入 `bridge.json` 时强制 `0o600`；集成测试改为跨平台探测 `ogr2ogr` / `gdal_rasterize`（兼容 `.exe` 与无后缀及 `PATH`）。
+- **防复发规则**：集成测试禁止硬编码 `.exe` 路径；涉及监听端口重启的测试需覆盖同端口立即重绑。
+
+## 6. Phase 2.2 Cross-Platform & CI verification snapshot (2026-12-10)
+
+- Cross-platform runtime (`src/gismap_mcp/qgis_env.py`, `styling.py`, `runner.py`, `backends/headless.py`):
+  - Full macOS `QGIS[-LTR].app` bundle support (`Contents/MacOS`, `Contents/Resources`, Framework Python, `DYLD_*`), Linux/Conda (`CONDA_PREFIX`, `qgis_process` `PATH` lookup, `LD_LIBRARY_PATH`, Qt5/Qt6 plugin dirs), and Windows-only `OSGEO4W_*` isolation.
+  - Unified CJK font discovery & fallback across Windows/macOS/Linux (`.ttf`/`.ttc`/`.otf` + bounded `fc-list`) and resilient headless `cwd` fallback.
+- GitHub Actions CI & desktop bridge hardening (`.github/workflows/ci.yml`, `qgis_desktop_plugin/`):
+  - Matrix `unit-and-contract` on `ubuntu-latest`, `macos-latest`, `windows-latest` (Python `3.10`, `3.12`), isolated `packaging` wheel/sdist build & install probe, and `linux-qgis-integration` (`qgis` + `python3-qgis` + `fonts-noto-cjk` under `QT_QPA_PLATFORM=offscreen`).
+  - `BridgeHTTPServer` `allow_reuse_address = True`, POSIX `0o600` discovery state permissions, symlink-safe `_layer_source_key()`, and portable cross-platform docs (`README.md`, `docs/client-setup.md`, `qgis_desktop_plugin/README.md`).
+- Full suite (Windows): **443 passed, 3 skipped** in 67.22s (the 3 skips are POSIX `0o600` mode, Windows symlink privilege, and case-insensitive FS dedupe — all targeted for Linux/macOS CI).
+- MCP tool count: **17** (unchanged; `compileall` and clean `stdout` import probe verified).

@@ -8,6 +8,7 @@ inside tmp_path.  They are skipped only when no QGIS installation is found.
 from __future__ import annotations
 
 import json
+import shutil
 import struct
 import subprocess
 from pathlib import Path
@@ -179,12 +180,22 @@ def sample_shapefile_gb18030_without_cpg(tmp_path_factory):
     return _write_shapefile_files(directory, cpg=None, encoding="gb18030")
 
 
+def _find_gdal_tool(installation: QGISInstallation, name: str) -> Path | None:
+    for directory in (installation.root / "bin", installation.prefix / "bin"):
+        for filename in (f"{name}.exe", name):
+            candidate = directory / filename
+            if candidate.is_file():
+                return candidate
+    located = shutil.which(name, path=installation.build_env().get("PATH"))
+    return Path(located) if located else None
+
+
 @pytest.fixture(scope="module")
 def sample_geopackage(sample_geojson, qgis_installation, tmp_path_factory):
     output = tmp_path_factory.mktemp("gismap-integration-gpkg") / "sample.gpkg"
-    ogr2ogr = qgis_installation.root / "bin" / "ogr2ogr.exe"
-    if not ogr2ogr.exists():
-        pytest.skip("ogr2ogr.exe not found in QGIS installation")
+    ogr2ogr = _find_gdal_tool(qgis_installation, "ogr2ogr")
+    if ogr2ogr is None:
+        pytest.skip("ogr2ogr not found in QGIS installation")
     result = subprocess.run(
         [str(ogr2ogr), "-f", "GPKG", str(output), str(sample_geojson)],
         env=qgis_installation.build_env(),
@@ -199,9 +210,9 @@ def sample_geopackage(sample_geojson, qgis_installation, tmp_path_factory):
 @pytest.fixture(scope="module")
 def sample_raster(sample_shapefile, qgis_installation, tmp_path_factory):
     output = tmp_path_factory.mktemp("gismap-integration-tif") / "sample.tif"
-    gdal_rasterize = qgis_installation.root / "bin" / "gdal_rasterize.exe"
-    if not gdal_rasterize.exists():
-        pytest.skip("gdal_rasterize.exe not found in QGIS installation")
+    gdal_rasterize = _find_gdal_tool(qgis_installation, "gdal_rasterize")
+    if gdal_rasterize is None:
+        pytest.skip("gdal_rasterize not found in QGIS installation")
     result = subprocess.run(
         [
             str(gdal_rasterize),

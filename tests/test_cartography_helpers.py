@@ -257,8 +257,8 @@ def test_fc_list_helper_swallows_timeouts_and_parses_output(monkeypatch):
     assert styling.fc_list_cjk_fonts() == {"families": [], "files": []}
 
     output = (
-        "Noto Sans CJK SC: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc\n"
-        "WenQuanYi Zen Hei: /usr/share/fonts/truetype/wqy/wqy-zenhei.ttc\n"
+        "Noto Sans CJK SC,Noto Sans CJK TC|/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc\n"
+        "WenQuanYi Zen Hei: file=/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc\n"
     )
     monkeypatch.setattr(
         subprocess, "run", lambda *args, **kwargs: types.SimpleNamespace(stdout=output)
@@ -267,6 +267,7 @@ def test_fc_list_helper_swallows_timeouts_and_parses_output(monkeypatch):
     assert "Noto Sans CJK SC" in discovered["families"]
     assert "WenQuanYi Zen Hei" in discovered["families"]
     assert any(path.endswith("NotoSansCJK-Regular.ttc") for path in discovered["files"])
+    assert any(path.endswith("wqy-zenhei.ttc") for path in discovered["files"])
 
 
 # --- layout geometry -------------------------------------------------------
