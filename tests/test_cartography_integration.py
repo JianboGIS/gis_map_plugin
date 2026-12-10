@@ -255,11 +255,26 @@ def test_chinese_labels_use_cjk_font_fallback(backend, sample_data):
     assert labeling["enabled"] is True
     assert labeling["halo"] is True
     assert labeling["font_family"] in {
+        # Windows
         "Microsoft YaHei",
+        "Microsoft JhengHei",
         "SimHei",
         "SimSun",
+        # macOS
+        "PingFang SC",
+        "Hiragino Sans GB",
+        "Heiti SC",
+        "Songti SC",
+        "STHeiti",
+        "Arial Unicode MS",
+        # Linux
         "Noto Sans CJK SC",
         "Source Han Sans SC",
+        "WenQuanYi Micro Hei",
+        "WenQuanYi Zen Hei",
+        "Droid Sans Fallback",
+        "Sarasa Gothic SC",
+        "LXGW WenKai",
     }
     assert backend.stray_stdout() == []
 

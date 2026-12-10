@@ -126,20 +126,147 @@ def test_break_labels_are_human_readable():
 
 
 # --- CJK font fallback -----------------------------------------------------
-def test_resolve_font_family_uses_windows_chain_order():
+def test_resolve_font_family_uses_platform_chain_order():
     assert styling.resolve_font_family(["SimSun", "Microsoft YaHei"], "win32") == "Microsoft YaHei"
     assert styling.resolve_font_family(["SimSun"], "win32") == "SimSun"
     assert styling.resolve_font_family(["Noto Sans CJK SC", "SimSun"], "linux") == "Noto Sans CJK SC"
+    assert styling.resolve_font_family(["WenQuanYi Zen Hei", "Noto Sans CJK SC"], "linux") == "Noto Sans CJK SC"
     assert styling.resolve_font_family(["PingFang SC"], "darwin") == "PingFang SC"
+    assert styling.resolve_font_family(["Hiragino Sans GB", "PingFang SC"], "darwin") == "PingFang SC"
 
 
 def test_resolve_font_family_returns_empty_when_no_cjk_installed():
     assert styling.resolve_font_family(["Arial", "Times New Roman"], "win32") == ""
 
 
-def test_font_file_candidates_include_known_windows_fonts():
+def test_default_cjk_family_is_platform_aware():
+    assert styling.default_cjk_family("win32") == "Microsoft YaHei"
+    assert styling.default_cjk_family("darwin") == "PingFang SC"
+    assert styling.default_cjk_family("linux") == "Noto Sans CJK SC"
+
+
+def test_font_directories_match_each_platform(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+
+    windows = styling.font_directories("win32")
+    assert windows and all(path.name == "Fonts" for path in windows)
+
+    darwin = styling.font_directories("darwin")
+    assert Path("/System/Library/Fonts") in darwin
+    assert Path("/System/Library/Fonts/Supplemental") in darwin
+    assert Path("/Library/Fonts/Microsoft") in darwin
+    assert home / "Library" / "Fonts" in darwin
+
+    linux = styling.font_directories("linux")
+    assert Path("/usr/share/fonts") in linux
+    assert Path("/usr/local/share/fonts") in linux
+    assert home / ".fonts" in linux
+    assert home / ".local" / "share" / "fonts" in linux
+
+
+def test_font_file_candidates_include_known_windows_fonts(tmp_path, monkeypatch):
+    """Fake a Windows font directory instead of reading the host C:\\Windows."""
+
+    windir = tmp_path / "Windows"
+    fonts = windir / "Fonts"
+    fonts.mkdir(parents=True)
+    for name in ("msyh.ttc", "simhei.ttf", "simsun.ttc", "unrelated.ttf"):
+        (fonts / name).write_bytes(b"")
+
+    monkeypatch.setenv("WINDIR", str(windir))
     names = {path.name.lower() for path in styling.font_file_candidates("win32")}
-    assert names & {"msyh.ttc", "simhei.ttf", "simsun.ttc"}
+    assert {"msyh.ttc", "simhei.ttf", "simsun.ttc"}.issubset(names)
+    assert "unrelated.ttf" not in names
+
+
+def test_font_file_candidates_scan_nested_open_type_fonts(tmp_path):
+    """Regression: ``rglob("*.tt[cf]")`` skipped ``.otf`` and uppercase files."""
+
+    root = tmp_path / "fonts"
+    nested = root / "truetype" / "noto"
+    nested.mkdir(parents=True)
+    (nested / "NotoSansCJKsc-Regular.otf").write_bytes(b"")
+    (root / "wqy").mkdir(parents=True)
+    (root / "wqy" / "wqy-zenhei.ttc").write_bytes(b"")
+    (root / "SourceHanSansSC-Bold.OTF").write_bytes(b"")
+    (root / "SimHei.ttf").write_bytes(b"")
+    (root / "unrelated.otf").write_bytes(b"")
+    (root / "notes.txt").write_bytes(b"")
+
+    found = {
+        path.name.lower()
+        for path in styling.font_file_candidates("linux", directories=[root])
+    }
+    assert "notosanscjksc-regular.otf" in found
+    assert "wqy-zenhei.ttc" in found
+    assert "sourcehansanssc-bold.otf" in found
+    assert "simhei.ttf" in found
+    assert "unrelated.otf" not in found
+    assert "notes.txt" not in found
+
+
+def test_font_file_candidates_use_mocked_home_for_macos_and_linux(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    mac_fonts = home / "Library" / "Fonts"
+    mac_fonts.mkdir(parents=True)
+    (mac_fonts / "PingFang.ttc").write_bytes(b"")
+
+    linux_fonts = home / ".local" / "share" / "fonts" / "sourcehan"
+    linux_fonts.mkdir(parents=True)
+    (linux_fonts / "SourceHanSansSC-Regular.otf").write_bytes(b"")
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+
+    mac_candidates = {path.name for path in styling.font_file_candidates("darwin")}
+    assert "PingFang.ttc" in mac_candidates
+
+    linux_candidates = {path.name for path in styling.font_file_candidates("linux")}
+    assert "SourceHanSansSC-Regular.otf" in linux_candidates
+
+
+def test_font_file_candidates_tolerate_missing_directories(tmp_path):
+    missing = tmp_path / "does-not-exist"
+    assert styling.font_file_candidates("linux", directories=[missing]) == []
+    assert styling.font_file_candidates("darwin", directories=[missing]) == []
+
+
+def test_fc_list_helper_swallows_missing_binary(monkeypatch):
+    import subprocess
+    import types
+
+    monkeypatch.setattr(styling, "sys", types.SimpleNamespace(platform="linux"))
+
+    def boom(*args, **kwargs):
+        raise FileNotFoundError("fc-list")
+
+    monkeypatch.setattr(subprocess, "run", boom)
+    assert styling.fc_list_cjk_fonts() == {"families": [], "files": []}
+
+
+def test_fc_list_helper_swallows_timeouts_and_parses_output(monkeypatch):
+    import subprocess
+    import types
+
+    monkeypatch.setattr(styling, "sys", types.SimpleNamespace(platform="linux"))
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="fc-list", timeout=2)
+
+    monkeypatch.setattr(subprocess, "run", timeout)
+    assert styling.fc_list_cjk_fonts() == {"families": [], "files": []}
+
+    output = (
+        "Noto Sans CJK SC: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc\n"
+        "WenQuanYi Zen Hei: /usr/share/fonts/truetype/wqy/wqy-zenhei.ttc\n"
+    )
+    monkeypatch.setattr(
+        subprocess, "run", lambda *args, **kwargs: types.SimpleNamespace(stdout=output)
+    )
+    discovered = styling.fc_list_cjk_fonts()
+    assert "Noto Sans CJK SC" in discovered["families"]
+    assert "WenQuanYi Zen Hei" in discovered["families"]
+    assert any(path.endswith("NotoSansCJK-Regular.ttc") for path in discovered["files"])
 
 
 # --- layout geometry -------------------------------------------------------
