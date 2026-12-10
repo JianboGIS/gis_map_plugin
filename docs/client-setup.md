@@ -1,11 +1,26 @@
 # Client setup
 
-GISMap is a standard **stdio MCP server**. The command is `gismap-mcp` after
-`pip install -e .` (or use `.venv\Scripts\gismap-mcp.exe`). All snippets below
-set UTF-8 to protect Chinese labels.
+GISMap is a standard **stdio MCP server**. Install it in a virtual environment
+as shown in the [quick start](../README.md#1-install-the-mcp-server).
+Replace `<repo>` with the absolute path to your checkout in the examples below.
 
-> Tip: run `gismap-mcp` once from a terminal to confirm it starts. It prints
-> logs to stderr and never writes to stdout outside MCP frames.
+| Platform | MCP command |
+| --- | --- |
+| Windows | `<repo>/.venv/Scripts/gismap-mcp.exe` |
+| macOS and Linux | `<repo>/.venv/bin/gismap-mcp` |
+| Any platform with GISMap on the client's PATH | `gismap-mcp` |
+
+The snippets show the macOS and Linux path. Substitute the Windows command when
+needed. They set UTF-8 to protect Chinese labels.
+
+Run the same command in a terminal to confirm it starts. Logs go to stderr and
+MCP frames go to stdout.
+
+For headless operation on macOS, install `QGIS-LTR.app` or `QGIS.app` in
+`/Applications`. On Debian or Ubuntu, run
+`sudo apt install qgis python3-qgis fonts-noto-cjk`. Set `GISMAP_QGIS_ROOT` in
+the client environment for a custom install. Use the full macOS app bundle
+path or the Conda environment prefix for a conda-forge installation.
 
 | Task | Skill |
 | --- | --- |
@@ -24,10 +39,10 @@ Antigravity reads the plugin bundle in `plugin/`. Copy the bundle into your
 Antigravity plugins directory (or open the repo as the workspace) and enable
 **GISMap**:
 
-1. Install the server: `python -m venv .venv` then
-   `.venv\Scripts\pip install -e .`
-2. Copy `plugin/` to `%USERPROFILE%\.antigravity\plugins\gismap\`.
-3. Enable the plugin; `plugin/mcp_config.json` launches `gismap-mcp`.
+1. Install the server and make `gismap-mcp` available on Antigravity's PATH.
+2. Copy `plugin/` to the client's `gismap` plugin folder (on Windows,
+   `%USERPROFILE%\.antigravity\plugins\gismap\`).
+3. Enable the plugin. `plugin/mcp_config.json` launches `gismap-mcp`.
 4. Select a skill from the six in `plugin/skills/`, or let the client match by
    description.
 
@@ -40,7 +55,7 @@ If you prefer a manual MCP entry:
 {
   "mcpServers": {
     "gismap": {
-      "command": "F:/GeminiWorkSpace/gis_map_plugin/.venv/Scripts/gismap-mcp.exe",
+      "command": "<repo>/.venv/bin/gismap-mcp",
       "args": [],
       "env": {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     }
@@ -56,7 +71,7 @@ Add an MCP server to your Codex config (`~/.codex/config.toml`):
 
 ```toml
 [mcp_servers.gismap]
-command = "F:/GeminiWorkSpace/gis_map_plugin/.venv/Scripts/gismap-mcp.exe"
+command = "<repo>/.venv/bin/gismap-mcp"
 args = []
 
 [mcp_servers.gismap.env]
@@ -83,7 +98,7 @@ Create `~/.dsh/mcp.json` (or merge into your existing config):
   "mcpServers": {
     "gismap": {
       "type": "stdio",
-      "command": "F:/GeminiWorkSpace/gis_map_plugin/.venv/Scripts/gismap-mcp.exe",
+      "command": "<repo>/.venv/bin/gismap-mcp",
       "args": [],
       "env": {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     }
@@ -104,7 +119,7 @@ Edit `claude_desktop_config.json` (Settings -> Developer -> Edit Config):
 {
   "mcpServers": {
     "gismap": {
-      "command": "F:/GeminiWorkSpace/gis_map_plugin/.venv/Scripts/gismap-mcp.exe",
+      "command": "<repo>/.venv/bin/gismap-mcp",
       "args": [],
       "env": {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     }
@@ -119,8 +134,8 @@ paste a skill body or say "use the gis-china-standards skill".
 
 ## Claude Code
 
-```powershell
-claude mcp add gismap -- "F:/GeminiWorkSpace/gis_map_plugin/.venv/Scripts/gismap-mcp.exe"
+```bash
+claude mcp add gismap -- "<repo>/.venv/bin/gismap-mcp"
 ```
 
 Or project-local `.mcp.json`:
@@ -129,7 +144,7 @@ Or project-local `.mcp.json`:
 {
   "mcpServers": {
     "gismap": {
-      "command": "F:/GeminiWorkSpace/gis_map_plugin/.venv/Scripts/gismap-mcp.exe",
+      "command": "<repo>/.venv/bin/gismap-mcp",
       "args": [],
       "env": {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     }
@@ -150,7 +165,7 @@ Create `.cursor/mcp.json` in the project (or Cursor Settings -> MCP):
 {
   "mcpServers": {
     "gismap": {
-      "command": "F:/GeminiWorkSpace/gis_map_plugin/.venv/Scripts/gismap-mcp.exe",
+      "command": "<repo>/.venv/bin/gismap-mcp",
       "args": [],
       "env": {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     }
@@ -166,8 +181,9 @@ your prompt.
 
 ## Desktop-live mode (optional)
 
-To let the AI drive the QGIS window you already have open, install/enable the
-**GISMap Desktop Bridge** plugin, then add `GISMAP_BACKEND=auto` to the env block
+To let the AI drive the QGIS window you already have open, follow the
+[GISMap Desktop Bridge setup guide](../qgis_desktop_plugin/README.md) for Windows,
+macOS, or Linux. Then add `GISMAP_BACKEND=auto` to the env block
 of any snippet above and restart the client:
 
 ```json
@@ -195,7 +211,7 @@ of any snippet above and restart the client:
 
 | Symptom | Fix |
 | --- | --- |
-| `QGIS_ENVIRONMENT_ERROR` | Set `GISMAP_QGIS_ROOT` to the QGIS install root (`D:/Program Files/QGIS`). |
+| `QGIS_ENVIRONMENT_ERROR` | Set `GISMAP_QGIS_ROOT` to the QGIS install root, macOS app bundle, or Conda environment prefix. |
 | Chinese labels render as boxes | Install Microsoft YaHei / SimHei / Noto Sans CJK SC; re-run `check_qgis_environment`. |
 | Custom preset not visible | Restart the client after changing `GISMAP_PRESETS_DIR`; the worker snapshots env at spawn. |
 | PDF text not selectable | Keep `pdf_vector_text=True` (default); QGIS 3.44 otherwise flattens text to outlines. |

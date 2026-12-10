@@ -67,6 +67,16 @@ def _local_path(params, key, suffixes=None):
     return path
 
 
+def _layer_source_key(source):
+    try:
+        if os.path.isfile(source):
+            source = os.path.realpath(source)
+    except (OSError, ValueError):
+        # Provider URIs and missing files may not resolve to filesystem paths.
+        pass
+    return os.path.normcase(source)
+
+
 def _bounds(extent):
     return [extent.xMinimum(), extent.yMinimum(), extent.xMaximum(), extent.yMaximum()]
 
@@ -134,8 +144,10 @@ def _desktop_environment():
             families = QFontDatabase().families()
         fonts = set(families)
         report["chinese_fonts"] = sorted(fonts.intersection({
-            "Microsoft YaHei", "SimHei", "SimSun", "PingFang SC", "Noto Sans CJK SC",
-            "Source Han Sans SC", "WenQuanYi Micro Hei",
+            "Microsoft YaHei", "SimHei", "SimSun",
+            "PingFang SC", "Hiragino Sans GB", "Heiti SC",
+            "Noto Sans CJK SC", "Source Han Sans SC",
+            "WenQuanYi Micro Hei", "WenQuanYi Zen Hei", "Droid Sans Fallback",
         }))
         report["chinese_fonts_available"] = bool(report["chinese_fonts"])
         report["layout_font_family"] = next(iter(report["chinese_fonts"]), "")
@@ -279,10 +291,10 @@ class DesktopActionRouter:
         extent = self._layer_extent(core, project, canvas, layer) if zoom else None
         duplicates = []
         if replace:
-            source = os.path.normcase(str(path))
+            source = _layer_source_key(str(path))
             duplicates = [
                 existing.id() for existing in project.mapLayers().values()
-                if os.path.normcase(existing.source()) == source
+                if _layer_source_key(existing.source()) == source
             ]
         if project.addMapLayer(layer) is None:
             raise _failed(f"Could not add layer {name} to the project")

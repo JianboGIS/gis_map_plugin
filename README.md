@@ -22,22 +22,32 @@ journal column widths and DPI.
 
 ### 1. Install the MCP server
 
-```powershell
-# from the project root (F:/GeminiWorkSpace/gis_map_plugin)
-python -m venv .venv
-.venv/Scripts/pip install -e ".[dev]"
+From your checkout, create a virtual environment and install GISMap.
+
+```bash
+# macOS and Linux
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev]"
 ```
 
-GISMap auto-detects a standard QGIS install (3.28+ LTR recommended; verified on
-3.44.15). Override the root with `GISMAP_QGIS_ROOT` if needed.
+```powershell
+# Windows
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -e ".[dev]"
+```
+
+GISMap auto-detects standard QGIS installations. QGIS 3.28 or newer is required.
+
+- **Windows**. Install QGIS Desktop or OSGeo4W. Point `GISMAP_QGIS_ROOT` at the installation root if automatic discovery misses it.
+- **macOS**. Install `QGIS-LTR.app` or `QGIS.app` in `/Applications`. For a custom location, set `GISMAP_QGIS_ROOT` to the full app bundle path.
+- **Linux**. On Debian or Ubuntu, run `sudo apt install qgis python3-qgis fonts-noto-cjk`. This installs PyQGIS under `/usr`, where GISMap looks for it automatically. For QGIS installed with Conda (conda-forge), set `GISMAP_QGIS_ROOT` to the QGIS environment prefix.
 
 ### 2. Verify
 
-```powershell
-.venv/Scripts/gismap-mcp
-```
-
-The server speaks stdio MCP. Ask any client to call
+Start the server with `<repo>/.venv/Scripts/gismap-mcp.exe` on Windows or
+`<repo>/.venv/bin/gismap-mcp` on macOS and Linux. Replace `<repo>` with the
+absolute checkout path. Use `gismap-mcp` directly if it is on the client's PATH.
+The server speaks stdio MCP. Ask your client to call
 `check_qgis_environment`; it returns the QGIS/GDAL/PROJ versions, Processing
 algorithm count and CJK font status.
 
@@ -53,17 +63,23 @@ add `GISMAP_BACKEND=auto` to the MCP client environment and restart it. The
 server discovers the plugin through `~/.gismap/bridge.json`, uses the live
 project and canvas while QGIS is open, and falls back to the headless worker
 when it is not. Use `GISMAP_BACKEND=desktop` to require the bridge instead.
-See [docs/desktop-bridge.md](docs/desktop-bridge.md) for the protocol and
-security model.
+See the [plugin setup guide](qgis_desktop_plugin/README.md) for Windows, macOS,
+and Linux installation, and [docs/desktop-bridge.md](docs/desktop-bridge.md)
+for the protocol and security model.
 
 ### 5. Render the demo gallery
 
-```powershell
-.venv/Scripts/python scripts/render_journal_gallery.py --out-dir output_demo/gallery
+```bash
+python scripts/render_journal_gallery.py --out-dir output_demo/gallery
 ```
 
-Produces `elsevier_double_dem_cities`, `elsevier_compare_2x1` and
+Run this with your virtual environment active. It produces
+`elsevier_double_dem_cities`, `elsevier_compare_2x1` and
 `cn_journal_double` as PNG + PDF + `.qgz` + `.qpt`.
+
+GitHub Actions runs unit, contract, and desktop bridge tests on Windows, macOS,
+and Ubuntu with Python 3.10 and 3.12. Separate jobs check the installed wheel and
+run the integration suite against QGIS on Ubuntu.
 
 ---
 

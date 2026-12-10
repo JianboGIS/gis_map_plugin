@@ -7,6 +7,7 @@ import json
 import os
 import queue
 import re
+import socket
 import stat
 import sys
 import threading
@@ -18,7 +19,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from qgis_desktop_plugin.gismap_bridge import PLUGIN_VERSION, classFactory
-from qgis_desktop_plugin.gismap_bridge.actions import DesktopActionRouter
+from qgis_desktop_plugin.gismap_bridge.actions import DesktopActionRouter, _desktop_environment
 from qgis_desktop_plugin.gismap_bridge.bridge_server import (
     BridgeConfig,
     BridgeError,
@@ -145,14 +146,53 @@ def test_discovery_and_health(server):
         "started_at": state["started_at"],
     }
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", state["started_at"])
-    if os.name == "posix":
-        assert stat.S_IMODE(server.state_path.stat().st_mode) == 0o600
     assert http(server) == (200, {
         "ok": True, "protocol_version": "1.0", "mode": "desktop", "auth_required": True,
         "qgis_version": QGIS_VERSION, "plugin_version": PLUGIN_VERSION,
     })
     server.stop()
     assert not server.state_path.exists()
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1"])
+def test_restart_on_same_port(conf, host):
+    if host == "::1":
+        try:
+            with socket.socket(socket.AF_INET6) as probe:
+                probe.bind((host, 0))
+        except OSError as exc:
+            pytest.skip(f"IPv6 loopback is unavailable: {exc}")
+    conf.host = host
+    bridge = BridgeHTTPServer(conf, None, lambda callback: callback())
+    try:
+        bridge.start()
+        port = bridge.actual_port
+        # Let the server close first so its side can enter TIME_WAIT.
+        with socket.create_connection((host, port), timeout=5) as client:
+            client.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            with client.makefile("rb") as response:
+                assert response.read().startswith(b"HTTP/1.1 200")
+        bridge.stop()
+        conf.port = port
+        bridge.start()
+        assert bridge.actual_port == port
+    finally:
+        bridge.stop()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes required")
+def test_discovery_mode_is_owner_only_even_with_restrictive_umask(conf):
+    bridge = BridgeHTTPServer(conf, None, lambda callback: callback())
+    bridge.state_path.parent.mkdir()
+    try:
+        previous_umask = os.umask(0o777)
+        try:
+            bridge.start()
+        finally:
+            os.umask(previous_umask)
+        assert stat.S_IMODE(bridge.state_path.stat().st_mode) == 0o600
+    finally:
+        bridge.stop()
 
 
 def test_discovery_cleanup_preserves_new_server(conf):
@@ -532,6 +572,49 @@ def test_environment_fallback(monkeypatch):
     assert result["active_project_path"] == ""
     assert result["canvas_layer_count"] == 0
     assert {"qgis_version", "proj_version", "gdal_version", "processing_providers", "chinese_fonts"} <= result.keys()
+
+
+@pytest.mark.parametrize(
+    ("qt6", "family"),
+    [(False, "Hiragino Sans GB"), (True, "WenQuanYi Zen Hei")],
+)
+def test_desktop_environment_detects_cjk_fonts(monkeypatch, desktop, qt6, family):
+    class FontDatabase:
+        def families(self):
+            return ["Unrelated Sans", family]
+
+    if qt6:
+        FontDatabase.families = staticmethod(lambda: ["Unrelated Sans", family])
+    qtgui = ModuleType("qgis.PyQt.QtGui")
+    qtgui.QFontDatabase = FontDatabase
+    monkeypatch.setitem(sys.modules, qtgui.__name__, qtgui)
+
+    report = _desktop_environment()
+    assert report["chinese_fonts"] == [family]
+    assert report["chinese_fonts_available"]
+    assert report["layout_font_family"] == family
+
+
+def test_sync_layer_replaces_symlinked_source_and_preserves_provider_uris(desktop, tmp_path):
+    iface, project, _, _ = desktop
+    vector = tmp_path / "input.geojson"
+    vector.touch()
+    alias = tmp_path / "linked.geojson"
+    try:
+        alias.symlink_to(vector)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Creating symlinks requires Developer Mode or elevated privileges")
+        raise
+
+    linked = project.addMapLayer(FakeVector(str(alias), "input", "ogr"))
+    selected = project.addMapLayer(FakeVector(f"{vector}|layername=selected", "input", "ogr"))
+    memory = project.addMapLayer(FakeVector("Point?crs=EPSG:4326", "input", "memory"))
+    result = DesktopActionRouter(iface).dispatch("desktop_sync_layer", {
+        "path": str(vector), "replace_existing": True, "zoom_to": False,
+    })
+    assert project.mapLayer(linked.id()) is None
+    assert set(project.layers) == {result["id"], selected.id(), memory.id()}
 
 
 def test_real_layout_delegation_isolates_project(monkeypatch, desktop):
