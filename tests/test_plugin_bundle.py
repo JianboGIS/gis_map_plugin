@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-PLUGIN_DIR = Path(__file__).resolve().parents[1] / "plugin"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+PLUGIN_DIR = REPO_ROOT / "plugin"
 SKILL_NAMES = [
     "gis-spatial-analysis",
     "gis-cartography-layout",
@@ -71,9 +72,25 @@ def test_mcp_config_launches_gismap_mcp_over_stdio():
     servers = config["mcpServers"]
     assert "gismap" in servers
     entry = servers["gismap"]
+    # The bare executable name also rules out drive letters and an .exe suffix.
     assert entry["command"] == "gismap-mcp"
     assert isinstance(entry.get("args", []), list)
     assert entry.get("env", {}).get("PYTHONUTF8") == "1"
+
+
+@pytest.mark.parametrize("filename", ["README.md", "docs/client-setup.md"])
+def test_setup_docs_have_no_personal_checkout_path(filename):
+    doc = (REPO_ROOT / filename).read_text(encoding="utf-8")
+    assert "geminiworkspace" not in doc.casefold()
+
+
+def test_ci_workflow_includes_all_desktop_platforms():
+    workflow = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+    assert workflow.is_file()
+    content = workflow.read_text(encoding="utf-8")
+    assert content.strip()
+    for runner in ("ubuntu-latest", "macos-latest", "windows-latest"):
+        assert runner in content
 
 
 def test_logo_is_clean_vector_svg():

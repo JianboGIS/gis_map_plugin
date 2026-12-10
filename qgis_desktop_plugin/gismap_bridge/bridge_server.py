@@ -125,8 +125,13 @@ class BridgeConfig:
     plugin_version: str = PLUGIN_VERSION
 
 
+class _IPv4HTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
 class _IPv6HTTPServer(ThreadingHTTPServer):
     address_family = socket.AF_INET6
+    allow_reuse_address = True
 
 
 def _error_payload(request_id, code, message, details=None):
@@ -319,7 +324,7 @@ class BridgeHTTPServer:
             if not 0 <= self.config.port <= 65535 or self.config.max_body_bytes <= 0:
                 raise ValueError("Invalid bridge port or body size limit")
             bind_host = "127.0.0.1" if host == "localhost" else host
-            server_type = _IPv6HTTPServer if ":" in bind_host else ThreadingHTTPServer
+            server_type = _IPv6HTTPServer if ":" in bind_host else _IPv4HTTPServer
             httpd = server_type((bind_host, self.config.port), _RequestHandler)
             httpd.bridge = self
             httpd.stopping = threading.Event()
@@ -360,6 +365,8 @@ class BridgeHTTPServer:
                 stream.write("\n")
                 stream.flush()
                 os.fsync(stream.fileno())
+            if os.name == "posix":
+                os.chmod(temporary, 0o600)
             stat = os.stat(temporary)
             os.replace(temporary, path)
             self._state_identity = (stat.st_dev, stat.st_ino)
