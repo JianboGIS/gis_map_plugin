@@ -500,13 +500,20 @@
 - **解决方案**：`layout._legend_components()` 优先取 `getattr(Qgis, "LegendComponent", None)`，缺失时回退 `QgsLegendStyle`；`tests/test_cartography_helpers.py` 新增双版本回退单元测试。
 - **防复发规则**：`layout.py` 新增 `Qgis.<Enum>` 引用时需确认兼容 `qgisMinimumVersion=3.28` 或加 `getattr` 回退，并由 `linux-qgis-integration` CI 持续守护。
 
+### [ISSUE-056] `dev` 依赖缺失 `pillow` 导致 `linux-qgis-integration` 失败 (2026-12-10)
+- **发生阶段**：Phase 2.2 / GitHub Actions `linux-qgis-integration`
+- **问题现象**：`tests/test_cartography_integration.py::test_elsevier_compare_panels_render_different_layers` 报 `ModuleNotFoundError: No module named 'PIL'`（该任务其余 66 项均已通过）。
+- **根因分析**：`_sample_panel_colors()` 使用 `from PIL import Image` 校验双栏出图差异，而 `pyproject.toml` `[project.optional-dependencies] dev` 仅声明了 `pytest>=8.0`。
+- **解决方案**：在 `pyproject.toml` `[project.optional-dependencies] dev` 中补充 `"pillow>=10.0"`，保持运行时核心 `dependencies`（`mcp>=1.0,<2`）极简不变。
+- **防复发规则**：集成测试引入的第三方辅助库必须同步声明在 `dev` 可选依赖中，确保 `pip install -e ".[dev]"` 洁净环境可直接跑通。
+
 ## 6. Phase 2.2 Cross-Platform & CI verification snapshot (2026-12-10)
 
 - Cross-platform runtime (`src/gismap_mcp/qgis_env.py`, `styling.py`, `runner.py`, `backends/headless.py`):
   - Full macOS `QGIS[-LTR].app` bundle support (`Contents/MacOS`, `Contents/Resources`, Framework Python, `DYLD_*`), Linux/Conda (`CONDA_PREFIX`, `qgis_process` `PATH` lookup, `LD_LIBRARY_PATH`, Qt5/Qt6 plugin dirs), and Windows-only `OSGEO4W_*` isolation.
   - Unified CJK font discovery & fallback across Windows/macOS/Linux (`.ttf`/`.ttc`/`.otf` + bounded `fc-list`) and resilient headless `cwd` fallback.
-- GitHub Actions CI & desktop bridge hardening (`.github/workflows/ci.yml`, `qgis_desktop_plugin/`):
-  - Matrix `unit-and-contract` on `ubuntu-latest`, `macos-latest`, `windows-latest` (Python `3.10`, `3.12`), isolated `packaging` wheel/sdist build & install probe, and `linux-qgis-integration` (`qgis` + `python3-qgis` + `fonts-noto-cjk` under `QT_QPA_PLATFORM=offscreen`).
+- GitHub Actions CI & desktop bridge hardening (`.github/workflows/ci.yml`, `qgis_desktop_plugin/`, `pyproject.toml`):
+  - Matrix `unit-and-contract` on `ubuntu-latest`, `macos-latest`, `windows-latest` (Python `3.10`, `3.12`), isolated `packaging` wheel/sdist build & install probe, and `linux-qgis-integration` (`qgis` + `python3-qgis` + `fonts-noto-cjk` under `QT_QPA_PLATFORM=offscreen`, using `[project.optional-dependencies] dev` with `pytest>=8.0` and `pillow>=10.0` while keeping runtime `dependencies` at `mcp>=1.0,<2`).
   - `BridgeHTTPServer` `allow_reuse_address = True`, POSIX `0o600` discovery state permissions, symlink-safe `_layer_source_key()`, and portable cross-platform docs (`README.md`, `docs/client-setup.md`, `qgis_desktop_plugin/README.md`).
-- Full suite (Windows): **443 passed, 3 skipped** in 67.22s (the 3 skips are POSIX `0o600` mode, Windows symlink privilege, and case-insensitive FS dedupe — all targeted for Linux/macOS CI).
+- Full suite (Windows): **445 passed, 3 skipped** (the 3 skips are POSIX `0o600` mode, Windows symlink privilege, and case-insensitive FS dedupe — all targeted for Linux/macOS CI).
 - MCP tool count: **17** (unchanged; `compileall` and clean `stdout` import probe verified).
