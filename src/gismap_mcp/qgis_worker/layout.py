@@ -766,16 +766,33 @@ def build_project(layers: Sequence[Any], project_path: Path) -> None:
         node.setItemVisibilityChecked(True)
     project.writeEntry("Paths", "/Absolute", False)
 
-def _style_legend_text(layout, legend, preset: LayoutPreset, *, font_pt: float | None = None) -> None:
-    from qgis.core import Qgis, QgsTextFormat
+def _legend_components():
+    """Return the legend-component enum across QGIS 3.28-3.34 and 3.36+.
 
+    QGIS 3.36+ exposed ``Qgis.LegendComponent`` while 3.28-3.34 LTR builds
+    (such as Ubuntu 24.04's packaged QGIS 3.34) keep those members on
+    ``QgsLegendStyle``.
+    """
+
+    from qgis.core import Qgis
+
+    enum = getattr(Qgis, "LegendComponent", None)
+    if enum is None:
+        from qgis.core import QgsLegendStyle as enum
+    return enum
+
+
+def _style_legend_text(layout, legend, preset: LayoutPreset, *, font_pt: float | None = None) -> None:
+    from qgis.core import QgsTextFormat
+
+    components = _legend_components()
     family = _legend_font_family()
     base = float(font_pt) if font_pt is not None else preset.font("legend_pt", 8.0)
     for component, size in (
-        (Qgis.LegendComponent.Title, base + 1.0),
-        (Qgis.LegendComponent.Group, base),
-        (Qgis.LegendComponent.Subgroup, base),
-        (Qgis.LegendComponent.SymbolLabel, base),
+        (components.Title, base + 1.0),
+        (components.Group, base),
+        (components.Subgroup, base),
+        (components.SymbolLabel, base),
     ):
         try:
             text_format = QgsTextFormat.fromQFont(cjk_font(size, family=family))

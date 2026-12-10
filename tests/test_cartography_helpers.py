@@ -270,6 +270,26 @@ def test_fc_list_helper_swallows_timeouts_and_parses_output(monkeypatch):
     assert any(path.endswith("wqy-zenhei.ttc") for path in discovered["files"])
 
 
+def test_legend_components_falls_back_to_qgs_legend_style(monkeypatch):
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    qgis_pkg = ModuleType("qgis")
+    qgis_core = ModuleType("qgis.core")
+    legacy_style = SimpleNamespace(Title="T", Group="G", Subgroup="S", SymbolLabel="L")
+    qgis_core.Qgis = SimpleNamespace()  # QGIS <= 3.34 has no Qgis.LegendComponent
+    qgis_core.QgsLegendStyle = legacy_style
+    qgis_pkg.core = qgis_core
+    monkeypatch.setitem(sys.modules, "qgis", qgis_pkg)
+    monkeypatch.setitem(sys.modules, "qgis.core", qgis_core)
+
+    assert layout._legend_components() is legacy_style
+
+    modern = SimpleNamespace(Title="MT", Group="MG", Subgroup="MS", SymbolLabel="ML")
+    qgis_core.Qgis = SimpleNamespace(LegendComponent=modern)
+    assert layout._legend_components() is modern
+
+
 # --- layout geometry -------------------------------------------------------
 def test_mm_to_pixels_matches_dpi_math():
     assert layout.mm_to_pixels(89, 300) == 1051

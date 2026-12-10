@@ -493,6 +493,13 @@
 - **解决方案**：`qgis_env.build_env()` 在 Windows 保留缺失的 `SYSTEMROOT` / `WINDIR` / `COMSPEC` / `PATHEXT` / `SYSTEMDRIVE`；`headless.py` 在 stdout EOF 时先 `poll()`/`wait(0.5)` 并等待 stderr collector 刷新后再抛出 `WorkerCrashed`；`tests/test_qgis_env.py` 补充回归断言。
 - **防复发规则**：构造 Windows 子进程隔离环境时不得剥离 `SYSTEMROOT`；CI 矩阵需持续覆盖 Python 3.10 与 3.12。
 
+### [ISSUE-055] QGIS 3.34 LTR 无 `Qgis.LegendComponent`（需兼容 `QgsLegendStyle`） (2026-12-10)
+- **发生阶段**：Phase 2.2 / GitHub Actions `linux-qgis-integration`（Ubuntu 24.04 QGIS 3.34 LTR）
+- **问题现象**：M1/M2 与 `style_layer` 在 Ubuntu QGIS 3.34 全通过，但 17 项 `create_map_layout` 集成用例报 `AttributeError: type object 'Qgis' has no attribute 'LegendComponent'`。
+- **根因分析**：`Qgis.LegendComponent` 在 QGIS 3.36+ 引入；QGIS 3.28–3.34 LTR 仅暴露 `QgsLegendStyle.Title / Group / Subgroup / SymbolLabel`。
+- **解决方案**：`layout._legend_components()` 优先取 `getattr(Qgis, "LegendComponent", None)`，缺失时回退 `QgsLegendStyle`；`tests/test_cartography_helpers.py` 新增双版本回退单元测试。
+- **防复发规则**：`layout.py` 新增 `Qgis.<Enum>` 引用时需确认兼容 `qgisMinimumVersion=3.28` 或加 `getattr` 回退，并由 `linux-qgis-integration` CI 持续守护。
+
 ## 6. Phase 2.2 Cross-Platform & CI verification snapshot (2026-12-10)
 
 - Cross-platform runtime (`src/gismap_mcp/qgis_env.py`, `styling.py`, `runner.py`, `backends/headless.py`):
