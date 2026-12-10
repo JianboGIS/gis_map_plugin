@@ -274,7 +274,16 @@ class HeadlessWorkerBackend(QGISBackend):
                 continue
             if payload is None:
                 process = self._process
-                code = process.returncode if process is not None else None
+                code = None
+                if process is not None:
+                    code = process.poll()
+                    if code is None:
+                        try:
+                            code = process.wait(timeout=0.5)
+                        except subprocess.TimeoutExpired:
+                            code = process.poll()
+                if self._stderr is not None:
+                    self._stderr.stop(timeout=0.5)
                 stderr = self.stderr_tail()
                 self._terminate_locked()
                 raise WorkerCrashed(

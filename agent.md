@@ -486,6 +486,13 @@
 - **解决方案**：`bridge_server.py` 为 IPv4/IPv6 HTTPServer 子类显式设置 `allow_reuse_address = True` 并在 POSIX 写入 `bridge.json` 时强制 `0o600`；集成测试改为跨平台探测 `ogr2ogr` / `gdal_rasterize`（兼容 `.exe` 与无后缀及 `PATH`）。
 - **防复发规则**：集成测试禁止硬编码 `.exe` 路径；涉及监听端口重启的测试需覆盖同端口立即重绑。
 
+### [ISSUE-054] Windows Python 3.10 子进程缺少 `SYSTEMROOT` 触发 `_Py_HashRandomization_Init` 崩溃 (2026-12-10)
+- **发生阶段**：Phase 2.2 / GitHub Actions `windows-latest` Python 3.10 CI
+- **问题现象**：`tests/test_backend.py` 在 Python 3.12 全绿，但在 `windows-latest` Python 3.10 全部报 `WorkerCrashed`，`stderr` 为 `Fatal Python error: _Py_HashRandomization_Init: failed to get random numbers to initialize Python`。
+- **根因分析**：`test_backend.py` 传入仅含 `PATH` 与 `FAKE_GISMAP_SRC` 的极简 `env`，`build_env()` 未保留 Windows 系统变量 `SYSTEMROOT`；Python 3.10 在 Windows 初始化随机种子时依赖 `SYSTEMROOT` 加载系统加密 DLL。此外 `headless.py` 读取 `returncode` 前未 `poll()`/`wait()` 且未先停 stderr 收集线程，导致错误展示为 `exit code None`。
+- **解决方案**：`qgis_env.build_env()` 在 Windows 保留缺失的 `SYSTEMROOT` / `WINDIR` / `COMSPEC` / `PATHEXT` / `SYSTEMDRIVE`；`headless.py` 在 stdout EOF 时先 `poll()`/`wait(0.5)` 并等待 stderr collector 刷新后再抛出 `WorkerCrashed`；`tests/test_qgis_env.py` 补充回归断言。
+- **防复发规则**：构造 Windows 子进程隔离环境时不得剥离 `SYSTEMROOT`；CI 矩阵需持续覆盖 Python 3.10 与 3.12。
+
 ## 6. Phase 2.2 Cross-Platform & CI verification snapshot (2026-12-10)
 
 - Cross-platform runtime (`src/gismap_mcp/qgis_env.py`, `styling.py`, `runner.py`, `backends/headless.py`):

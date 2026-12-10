@@ -169,6 +169,23 @@ def test_installation_build_env_and_command(tmp_path):
     assert env["GDAL_DATA"].endswith("share\\gdal") or env["GDAL_DATA"].endswith("share/gdal")
     assert env["PROJ_DATA"].endswith("proj")
 
+
+def test_windows_build_env_preserves_systemroot_from_host(tmp_path, monkeypatch):
+    root = make_tree(tmp_path)
+    installation = installation_from_root(root)
+    assert installation is not None
+    monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
+
+    env = installation.build_env({"PATH": r"C:\Tools"}, platform="win32")
+    assert env["SYSTEMROOT"] == r"C:\Windows"
+
+    explicit = installation.build_env(
+        {"PATH": r"C:\Tools", "SystemRoot": r"D:\CustomWin"},
+        platform="win32",
+    )
+    assert explicit["SystemRoot"] == r"D:\CustomWin"
+    assert "SYSTEMROOT" not in explicit
+
     command = installation.build_python_command(tmp_path / "runner.py")
     assert command[0].endswith("python3.exe")
     assert command[1] == "-u"

@@ -159,6 +159,15 @@ class QGISInstallation:
         is_linux = platform.startswith("linux")
 
         env = dict(os.environ if base is None else base)
+        if is_windows:
+            # Windows Python <=3.10 fails _Py_HashRandomization_Init without
+            # SYSTEMROOT when a caller supplies a stripped-down base env.
+            present_upper = {key.upper() for key in env}
+            for sys_var in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE"):
+                if sys_var not in present_upper:
+                    host_val = os.environ.get(sys_var)
+                    if host_val:
+                        env[sys_var] = host_val
 
         root = self.root
         prefix = self.prefix
