@@ -263,41 +263,44 @@ def check_environment() -> dict[str, Any]:
         {algorithm.provider().id() for algorithm in algorithms if algorithm.provider()}
     )
 
+    from gismap_mcp.qgis_worker.styling import (
+        CJK_FONT_CANDIDATES,
+        CJK_FONT_FILES,
+        ensure_cjk_fonts,
+        font_file_candidates,
+        platform_key,
+        resolve_font_family,
+    )
+
     families: set[str] = set()
     font_source = "QFontDatabase"
     try:
         from qgis.PyQt.QtGui import QFontDatabase
 
-        families = set(QFontDatabase.families())
+        # Qt5 exposes instance/staticmethod; Qt6 bindings refuse instantiation.
+        try:
+            database = QFontDatabase()
+        except (TypeError, AttributeError):
+            database = None
+        if database is not None:
+            try:
+                families = {str(name) for name in database.families()}
+            except TypeError:
+                families = {str(name) for name in QFontDatabase.families()}
+        else:
+            families = {str(name) for name in QFontDatabase.families()}
     except Exception:
         families = set()
 
-    # In a headless QgsApplication on Windows, QFontDatabase may be empty even
-    # though system CJK fonts are installed.  Fall back to checking well-known
-    # font files, so the diagnostic is still actionable for map export.
-    known_fonts = {
-        "Microsoft YaHei": ("msyh.ttc", "msyhbd.ttc"),
-        "SimHei": ("simhei.ttf",),
-        "SimSun": ("simsun.ttc",),
-        "Noto Sans CJK SC": ("NotoSansCJK-Regular.ttc", "NotoSansCJKsc-Regular.otf"),
-        "Source Han Sans SC": ("SourceHanSansSC-Regular.otf", "SourceHanSansSC-Regular.ttc"),
-        "WenQuanYi Micro Hei": ("wqy-microhei.ttc",),
-    }
-    font_dirs = []
-    if sys.platform.startswith("win"):
-        windir = os.environ.get("WINDIR", r"C:\Windows")
-        font_dirs.append(os.path.join(windir, "Fonts"))
-    else:
-        font_dirs.extend(
-            ["/usr/share/fonts", "/usr/local/share/fonts", os.path.expanduser("~/.fonts")]
-        )
-
-    installed_files: set[str] = set()
-    for directory in font_dirs:
-        try:
-            installed_files.update(name.lower() for name in os.listdir(directory))
-        except OSError:
-            continue
+    # A headless QgsApplication may report an empty QFontDatabase even though
+    # system CJK fonts are installed.  Reuse the styling module's font tables
+    # and scanner so this diagnostic matches what map export will really use.
+    try:
+        installed_files: set[str] = {
+            path.name.lower() for path in font_file_candidates()
+        }
+    except Exception:
+        installed_files = set()
 
     if installed_files:
         font_source = "QFontDatabase+font_files" if families else "font_files"
@@ -306,11 +309,9 @@ def check_environment() -> dict[str, Any]:
         # registered explicitly.  Registering them here makes the diagnostic
         # match what the layout exporter will actually be able to use.
         try:
-            from gismap_mcp.qgis_worker.styling import ensure_cjk_fonts
-
             registered = ensure_cjk_fonts()
             if registered.get("families"):
-                families = set(registered["families"])
+                families = {str(name) for name in registered["families"]}
                 font_source = "QFontDatabase+addApplicationFont"
                 installed_files.update(
                     Path(path).name.lower()
@@ -319,9 +320,12 @@ def check_environment() -> dict[str, Any]:
         except Exception:
             pass
 
-    chinese_fonts = []
-    for family, filenames in known_fonts.items():
-        if family in families or any(name.lower() in installed_files for name in filenames):
+    chinese_fonts: list[str] = []
+    for family in CJK_FONT_CANDIDATES[platform_key()]:
+        filenames = CJK_FONT_FILES.get(family, ())
+        if family in families or any(
+            name.lower() in installed_files for name in filenames
+        ):
             chinese_fonts.append(family)
 
     result["font_count"] = len(families) or len(installed_files)
@@ -329,7 +333,8 @@ def check_environment() -> dict[str, Any]:
     result["chinese_fonts"] = chinese_fonts
     result["chinese_fonts_available"] = bool(chinese_fonts)
     result["layout_font_family"] = (
-        next((name for name in chinese_fonts if name in families), "")
+        resolve_font_family(families)
+        or resolve_font_family(chinese_fonts)
         or (chinese_fonts[0] if chinese_fonts else "")
     )
     if not chinese_fonts:

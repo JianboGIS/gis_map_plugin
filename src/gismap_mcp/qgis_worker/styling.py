@@ -34,8 +34,8 @@ CJK_FONT_CANDIDATES = {
         "Microsoft YaHei",
         "SimHei",
         "SimSun",
-        "Noto Sans CJK SC",
         "Source Han Sans SC",
+        "Noto Sans CJK SC",
         "Microsoft JhengHei",
         "WenQuanYi Micro Hei",
     ),
@@ -43,6 +43,8 @@ CJK_FONT_CANDIDATES = {
         "PingFang SC",
         "Hiragino Sans GB",
         "Heiti SC",
+        "Songti SC",
+        "STHeiti",
         "Noto Sans CJK SC",
         "Source Han Sans SC",
         "Arial Unicode MS",
@@ -53,31 +55,74 @@ CJK_FONT_CANDIDATES = {
         "WenQuanYi Micro Hei",
         "WenQuanYi Zen Hei",
         "Droid Sans Fallback",
+        "Sarasa Gothic SC",
+        "LXGW WenKai",
         "SimHei",
         "Microsoft YaHei",
     ),
 }
 
 CJK_FONT_FILES = {
-    "Microsoft YaHei": ("msyh.ttc", "msyhbd.ttc"),
+    "Microsoft YaHei": ("msyh.ttc", "msyhbd.ttc", "msyh.ttf"),
     "Microsoft YaHei UI": ("msyh.ttc",),
     "SimHei": ("simhei.ttf",),
-    "SimSun": ("simsun.ttc",),
+    "SimSun": ("simsun.ttc", "simsun.ttf"),
     "NSimSun": ("simsun.ttc",),
     "Noto Sans CJK SC": (
         "NotoSansCJK-Regular.ttc",
         "NotoSansCJKsc-Regular.otf",
         "NotoSansCJK-Regular.otf",
+        "NotoSansCJKsc-Regular.ttc",
+        "NotoSansCJKsc-Regular.ttf",
     ),
     "Source Han Sans SC": (
         "SourceHanSansSC-Regular.otf",
         "SourceHanSansSC-Regular.ttc",
+        "SourceHanSansSC-Regular.ttf",
     ),
     "WenQuanYi Micro Hei": ("wqy-microhei.ttc", "wqy-microhei.ttf"),
-    "WenQuanYi Zen Hei": ("wqy-zenhei.ttc",),
+    "WenQuanYi Zen Hei": ("wqy-zenhei.ttc", "wqy-zenhei.ttf"),
     "PingFang SC": ("PingFang.ttc",),
-    "Hiragino Sans GB": ("HiraginoSansGB.ttc",),
+    "PingFang HK": ("PingFang.ttc",),
+    "Hiragino Sans GB": ("Hiragino Sans GB.ttc", "HiraginoSansGB.ttc"),
+    "Heiti SC": ("STHeiti Light.ttc", "STHeiti Medium.ttc"),
+    "STHeiti": ("STHeiti Light.ttc", "STHeiti Medium.ttc"),
+    "Songti SC": ("Songti.ttc",),
+    "Arial Unicode MS": ("Arial Unicode.ttf", "Arial Unicode MS.ttf"),
+    "Droid Sans Fallback": ("DroidSansFallback.ttf", "DroidSansFallbackFull.ttf"),
+    "Sarasa Gothic SC": ("SarasaGothicSC-Regular.ttf", "SarasaGothic-Regular.ttf"),
+    "LXGW WenKai": ("LXGWWenKai-Regular.ttf", "LXGWWenKai.ttf"),
 }
+
+#: Font file extensions that can hold a usable CJK face.  ``.otf`` matters:
+#: Noto/Source Han and several macOS faces ship OpenType rather than TrueType.
+CJK_FONT_SUFFIXES = frozenset({".ttf", ".ttc", ".otf"})
+
+#: Case-insensitive filename tokens that identify a CJK-capable face.
+CJK_FONT_TOKENS = (
+    "cjk",
+    "noto",
+    "wqy",
+    "han",
+    "hei",
+    "song",
+    "kai",
+    "fang",
+    "pingfang",
+    "hiragino",
+    "sarasa",
+    "lxgw",
+    "sourcehan",
+    "droidsansfallback",
+)
+
+#: Family used when no CJK face can be detected at all.
+DEFAULT_CJK_FAMILIES = {
+    "win32": "Microsoft YaHei",
+    "darwin": "PingFang SC",
+    "linux": "Noto Sans CJK SC",
+}
+
 
 VECTOR_RENDERER_TYPES = ("single", "categorized", "graduated", "heatmap")
 GRADUATED_MODES = ("jenks", "equal_interval", "quantile", "pretty", "custom")
@@ -380,38 +425,83 @@ def break_labels(breaks: Sequence[float]) -> list[str]:
     ]
 
 
+def platform_key(platform: str | None = None) -> str:
+    """Map a ``sys.platform``-style string to a CJK candidate table key."""
+
+    key = platform or sys.platform
+    if key.startswith("win"):
+        return "win32"
+    if key.startswith("darwin"):
+        return "darwin"
+    return "linux"
+
+
 def resolve_font_family(available: Iterable[str], platform: str | None = None) -> str:
     """Pick the first installed CJK family from the runtime fallback chain."""
 
     names = {str(name) for name in available}
-    key = "win32" if (platform or sys.platform).startswith("win") else (
-        "darwin" if (platform or sys.platform).startswith("darwin") else "linux"
-    )
-    for candidate in CJK_FONT_CANDIDATES[key]:
+    for candidate in CJK_FONT_CANDIDATES[platform_key(platform)]:
         if candidate in names:
             return candidate
     return ""
 
-def font_file_candidates(platform: str | None = None) -> list[Path]:
+
+def default_cjk_family(platform: str | None = None) -> str:
+    """Family to request when nothing CJK is installed (keeps labels readable)."""
+
+    return DEFAULT_CJK_FAMILIES[platform_key(platform)]
+
+
+def font_directories(platform: str | None = None) -> list[Path]:
+    """Return the platform's conventional font directories."""
+
     key = platform or sys.platform
-    files: list[Path] = []
     if key.startswith("win"):
         windir = os.environ.get("WINDIR", r"C:\Windows")
-        directories = [Path(windir) / "Fonts"]
-    elif key.startswith("darwin"):
-        directories = [
+        return [Path(windir) / "Fonts"]
+    if key.startswith("darwin"):
+        return [
             Path("/System/Library/Fonts"),
+            Path("/System/Library/Fonts/Supplemental"),
             Path("/Library/Fonts"),
             Path.home() / "Library/Fonts",
+            Path("/Library/Fonts/Microsoft"),
         ]
+    return [
+        Path("/usr/share/fonts"),
+        Path("/usr/local/share/fonts"),
+        Path.home() / ".fonts",
+        Path.home() / ".local/share/fonts",
+    ]
+
+
+def _is_cjk_font_filename(name: str) -> bool:
+    lowered = name.lower()
+    return any(token in lowered for token in CJK_FONT_TOKENS)
+
+
+def font_file_candidates(
+    platform: str | None = None,
+    directories: Iterable[Path | str] | None = None,
+) -> list[Path]:
+    """Return existing CJK font files for *platform*.
+
+    ``directories`` overrides the platform defaults (handy for tests).  On
+    POSIX the trees are walked recursively and matched by lowercase suffix
+    (``.ttf``/``.ttc``/``.otf``) plus a CJK filename token, so OpenType and
+    uppercase-extension fonts are not skipped.
+
+    Pass a proper ``platform`` value (``"darwin"``/``"linux"``) rather than
+    relying on the host when searching synthetic directories.
+    """
+
+    key = platform or sys.platform
+    if directories is not None:
+        search_dirs = [Path(directory) for directory in directories]
     else:
-        directories = [
-            Path("/usr/share/fonts"),
-            Path("/usr/local/share/fonts"),
-            Path.home() / ".fonts",
-            Path.home() / ".local/share/fonts",
-        ]
-    for directory in directories:
+        search_dirs = font_directories(key)
+    files: list[Path] = []
+    for directory in search_dirs:
         if not directory.is_dir():
             continue
         for filenames in CJK_FONT_FILES.values():
@@ -422,20 +512,65 @@ def font_file_candidates(platform: str | None = None) -> list[Path]:
         if key.startswith("win"):
             continue
         try:
-            for candidate in directory.rglob("*.tt[cf]"):
-                lowered = candidate.name.lower()
-                if any(token in lowered for token in ("cjk", "noto", "wqy", "han", "hei")):
-                    files.append(candidate)
+            for dirpath, _dirnames, filenames in os.walk(directory):
+                for filename in filenames:
+                    suffix = os.path.splitext(filename)[1].lower()
+                    if suffix not in CJK_FONT_SUFFIXES:
+                        continue
+                    if not _is_cjk_font_filename(filename):
+                        continue
+                    files.append(Path(dirpath) / filename)
         except OSError:
             continue
     deduped: list[Path] = []
     seen: set[str] = set()
     for path in files:
-        text = str(path).lower()
+        text = os.path.normcase(str(path))
         if text not in seen:
             seen.add(text)
             deduped.append(path)
     return deduped
+
+
+def fc_list_cjk_fonts(timeout: float = 2.0) -> dict[str, list[str]]:
+    """Best-effort fontconfig lookup used only when Qt reports no families.
+
+    The call is bounded by *timeout*, never raises and never writes to the
+    worker protocol channel.  Returns ``{"families": [...], "files": [...]}``.
+    """
+
+    result: dict[str, list[str]] = {"families": [], "files": []}
+    if sys.platform.startswith("win"):
+        return result
+    try:
+        import subprocess
+
+        completed = subprocess.run(
+            ["fc-list", ":lang=zh", "family", "file"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return result
+    except Exception:  # pragma: no cover - defensive for exotic environments
+        return result
+    for line in (completed.stdout or "").splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        family_part, _, file_part = text.partition(":")
+        path_text = file_part.strip()
+        if path_text and Path(path_text).suffix.lower() in CJK_FONT_SUFFIXES:
+            if path_text not in result["files"]:
+                result["files"].append(path_text)
+        for family in family_part.split(","):
+            family = family.strip()
+            if family and family not in result["families"]:
+                result["families"].append(family)
+    return result
+
 
 
 def resolve_palette(spec: Any, library: PresetLibrary) -> Palette:
@@ -478,6 +613,36 @@ def _qcolor(value: str):
     return QColor(str(value))
 
 
+def _font_database_families(database=None) -> list[str]:
+    """Read font families from Qt5/Qt6 bindings safely.
+
+    Qt5 exposes ``QFontDatabase.families()`` on an instance, while Qt6 bindings
+    expose it only as a static method (and refuse instantiation).  The helper
+    tries the instance first and falls back to the class.
+    """
+
+    from qgis.PyQt.QtGui import QFontDatabase
+
+    sources = []
+    if database is not None:
+        sources.append(database)
+    else:
+        try:
+            sources.append(QFontDatabase())
+        except (TypeError, AttributeError):
+            pass
+    sources.append(QFontDatabase)
+    for source in sources:
+        getter = getattr(source, "families", None)
+        if getter is None:
+            continue
+        try:
+            return [str(name) for name in getter()]
+        except (TypeError, AttributeError):
+            continue
+    return []
+
+
 def ensure_cjk_fonts() -> dict[str, Any]:
     """Register CJK font files with Qt and report the resolved family.
 
@@ -489,21 +654,40 @@ def ensure_cjk_fonts() -> dict[str, Any]:
 
     from qgis.PyQt.QtGui import QFontDatabase
 
-    database = QFontDatabase()
     try:
-        families = list(database.families())
-    except TypeError:  # older bindings expose a static method
-        families = list(QFontDatabase.families())
+        database = QFontDatabase()
+    except (TypeError, AttributeError):
+        database = None
+    add_font = getattr(database, "addApplicationFont", None)
+    if add_font is None:
+        add_font = getattr(QFontDatabase, "addApplicationFont", None)
+    families = _font_database_families(database)
     loaded: list[str] = []
+
+    def register(path: str) -> None:
+        if add_font is None:
+            return
+        try:
+            identifier = add_font(str(path))
+        except (TypeError, AttributeError, RuntimeError, OSError):
+            identifier = -1
+        if identifier >= 0 and str(path) not in loaded:
+            loaded.append(str(path))
+
     if resolve_font_family(families) == "":
         for path in font_file_candidates():
-            identifier = database.addApplicationFont(str(path))
-            if identifier >= 0:
-                loaded.append(str(path))
-        try:
-            families = list(database.families())
-        except TypeError:
-            families = list(QFontDatabase.families())
+            register(str(path))
+        families = _font_database_families(database)
+    if resolve_font_family(families) == "":
+        # Qt may not index system fonts in a minimal container; ask fontconfig
+        # (POSIX only, bounded, never raises) as a last resort.
+        discovered = fc_list_cjk_fonts()
+        for path in discovered.get("files", []):
+            register(path)
+        if loaded:
+            families = _font_database_families(database)
+        if resolve_font_family(families) == "" and discovered.get("families"):
+            families = list(dict.fromkeys([*families, *discovered["families"]]))
     family = resolve_font_family(families)
     return {
         "family": family,
@@ -517,7 +701,7 @@ def ensure_cjk_fonts() -> dict[str, Any]:
 def cjk_font(size_pt: float, *, bold: bool = False, family: str | None = None):
     from qgis.PyQt.QtGui import QFont
 
-    resolved = family or ensure_cjk_fonts().get("family") or "Microsoft YaHei"
+    resolved = family or ensure_cjk_fonts().get("family") or default_cjk_family()
     font = QFont(resolved)
     font.setPointSizeF(max(1.0, float(size_pt)))
     font.setBold(bool(bold))

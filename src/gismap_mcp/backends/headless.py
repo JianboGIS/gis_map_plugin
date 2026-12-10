@@ -14,6 +14,7 @@ import os
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -161,6 +162,15 @@ class HeadlessWorkerBackend(QGISBackend):
         if os.name == "nt":
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
+        # Minimal CI containers may not define HOME/USERPROFILE.  A missing
+        # cwd makes Popen fail before the worker can even start, so fall back
+        # to the platform temp directory.
+        try:
+            home = Path.home()
+            cwd = str(home) if home.is_dir() else tempfile.gettempdir()
+        except (OSError, RuntimeError):
+            cwd = tempfile.gettempdir()
+
         try:
             process = self._popen_factory(
                 command,
@@ -168,7 +178,7 @@ class HeadlessWorkerBackend(QGISBackend):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 env=env,
-                cwd=str(Path.home()),
+                cwd=cwd,
                 bufsize=0,
                 creationflags=creationflags,
             )
