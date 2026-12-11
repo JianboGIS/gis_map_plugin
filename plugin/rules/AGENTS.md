@@ -28,5 +28,6 @@ These rules apply to every GISMap task, regardless of which skill is loaded.
 8. **China maps need compliance.** If the extent intersects China, keep the
    South China Sea inset, Taiwan, Tibet and Aksai Chin complete, use an official
    standard basemap, and surface the `CHINA_MAP_COMPLIANCE` notice to the user.
-9. **Use only the 17 documented MCP tools.** Long-tail QGIS operations go
-   through `search_qgis_algorithms` + `run_qgis_algorithm`, not new tools.
+9. **Use only the 17 documented MCP tools.** Long-tail QGIS operations and
+   multi-step parallel pipelines go through `search_qgis_algorithms` +
+   `run_qgis_algorithm` (`gismap:workflow`, `gismap:batch`), not new tools.

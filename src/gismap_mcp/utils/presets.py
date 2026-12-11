@@ -415,6 +415,20 @@ def _discover_qpt(directory: Path | None) -> dict[str, Path]:
     return found
 
 
+_PRESET_CACHE: dict[tuple[Any, ...], PresetLibrary] = {}
+_PRESET_CACHE_MAX = 8
+
+
+def _stat_sig(path: Path) -> tuple[int, int] | None:
+    try:
+        if path.is_file():
+            st = path.stat()
+            return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        pass
+    return None
+
+
 def load_presets(
     user_dir: str | os.PathLike[str] | None = None,
     *,
@@ -436,14 +450,36 @@ def load_presets(
         # simply contributes nothing.  This keeps CI setups simple.
         resolved_user = resolved_user if resolved_user.exists() else None
 
-    palettes: dict[str, Palette] = {}
     builtin_palettes = base / PALETTES_FILE
+    builtin_layouts = base / LAYOUTS_FILE
+    user_palettes = resolved_user / PALETTES_FILE if resolved_user is not None else None
+    user_layouts = resolved_user / LAYOUTS_FILE if resolved_user is not None else None
+    qpt_base_sig = tuple(sorted((p.name, _stat_sig(p)) for p in base.glob(f"*{QPT_SUFFIX}"))) if base.is_dir() else ()
+    qpt_user_sig = (
+        tuple(sorted((p.name, _stat_sig(p)) for p in resolved_user.glob(f"*{QPT_SUFFIX}")))
+        if resolved_user is not None and resolved_user.is_dir()
+        else ()
+    )
+    cache_key = (
+        str(base),
+        str(resolved_user) if resolved_user is not None else None,
+        _stat_sig(builtin_palettes),
+        _stat_sig(builtin_layouts),
+        _stat_sig(user_palettes) if user_palettes is not None else None,
+        _stat_sig(user_layouts) if user_layouts is not None else None,
+        qpt_base_sig,
+        qpt_user_sig,
+    )
+    cached = _PRESET_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    palettes: dict[str, Palette] = {}
     if builtin_palettes.is_file():
         for name, raw in _palette_entries(_read_json(builtin_palettes)).items():
             palettes[name] = _normalise_palette(name, raw, "builtin")
 
     layouts: dict[str, LayoutPreset] = {}
-    builtin_layouts = base / LAYOUTS_FILE
     if builtin_layouts.is_file():
         for name, raw in _layout_entries(_read_json(builtin_layouts)).items():
             layouts[name] = _normalise_layout(name, raw, "builtin")
@@ -451,12 +487,10 @@ def load_presets(
     qpt_templates = _discover_qpt(base)
 
     if resolved_user is not None:
-        user_palettes = resolved_user / PALETTES_FILE
-        if user_palettes.is_file():
+        if user_palettes is not None and user_palettes.is_file():
             for name, raw in _palette_entries(_read_json(user_palettes)).items():
                 palettes[name] = _normalise_palette(name, raw, "user")
-        user_layouts = resolved_user / LAYOUTS_FILE
-        if user_layouts.is_file():
+        if user_layouts is not None and user_layouts.is_file():
             for name, raw in _layout_entries(_read_json(user_layouts)).items():
                 layouts[name] = _normalise_layout(name, raw, "user")
         qpt_templates.update(_discover_qpt(resolved_user))
@@ -473,13 +507,17 @@ def load_presets(
             code="PRESET_CONFIG_MISSING",
             details={"builtin_dir": str(base)},
         )
-    return PresetLibrary(
+    library = PresetLibrary(
         palettes=palettes,
         layouts=layouts,
         qpt_templates=qpt_templates,
         builtin_dir=base,
         user_dir=resolved_user,
     )
+    if len(_PRESET_CACHE) >= _PRESET_CACHE_MAX:
+        _PRESET_CACHE.clear()
+    _PRESET_CACHE[cache_key] = library
+    return library
 
 
 def palette_colors(name: str, library: PresetLibrary | None = None) -> list[str]:

@@ -87,7 +87,7 @@ class _StderrCollector(threading.Thread):
 
 
 class HeadlessWorkerBackend(QGISBackend):
-    """Persistent, crash-recovering headless PyQGIS backend."""
+    """Persistent, crash-recovering headless PyQGIS backend with lazy concurrency."""
 
     def __init__(
         self,
@@ -99,6 +99,7 @@ class HeadlessWorkerBackend(QGISBackend):
         env: Mapping[str, str] | None = None,
         popen_factory=None,
         autostart: bool = True,
+        pool_size: int | None = None,
     ) -> None:
         self.installation = installation
         self.runner = Path(runner) if runner is not None else WORKER_RUNNER
@@ -106,6 +107,18 @@ class HeadlessWorkerBackend(QGISBackend):
         self.startup_timeout = float(startup_timeout)
         self.base_env = dict(os.environ if env is None else env)
         self._popen_factory = popen_factory or subprocess.Popen
+
+        if pool_size is None:
+            raw_pool = os.environ.get("GISMAP_WORKER_POOL", "").strip()
+            if popen_factory is not None:
+                resolved_pool = 1
+            elif raw_pool.isdigit() and int(raw_pool) >= 1:
+                resolved_pool = min(16, int(raw_pool))
+            else:
+                resolved_pool = min(4, max(2, (os.cpu_count() or 4) // 4))
+        else:
+            resolved_pool = max(1, int(pool_size))
+        self.pool_size = resolved_pool
 
         self._process = None
         self._stderr: _StderrCollector | None = None
@@ -118,6 +131,11 @@ class HeadlessWorkerBackend(QGISBackend):
         self._started = False
         self._startup_event: dict[str, Any] | None = None
         self._last_exit_code: int | None = None
+        self._primary_busy = False
+        self._overflow_workers: list[HeadlessWorkerBackend] = []
+        self._overflow_busy: list[bool] = []
+        self._pool_cond = threading.Condition()
+        self._inflight_outputs: set[str] = set()
 
         if autostart:
             self.start()
@@ -307,15 +325,17 @@ class HeadlessWorkerBackend(QGISBackend):
             details=details,
         )
 
-    # -- public API --------------------------------------------------------
-    def execute(self, action: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        if not action or not isinstance(action, str):
-            raise BackendError("action must be a non-empty string", code="INVALID_ACTION")
-        if params is None:
-            params = {}
-        if not isinstance(params, dict):
-            raise BackendError("params must be a dict", code="INVALID_PARAMS")
+    @staticmethod
+    def _output_lock_key(params: Mapping[str, Any]) -> str | None:
+        raw = params.get("output_path") or params.get("project_path")
+        if isinstance(raw, str) and raw.strip() and not raw.startswith("mem://"):
+            try:
+                return os.path.normcase(os.path.realpath(os.path.expanduser(raw)))
+            except OSError:
+                return raw
+        return None
 
+    def _execute_primary_locked(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             if self._closed:
                 raise BackendError("Backend is closed", code="BACKEND_CLOSED")
@@ -364,6 +384,124 @@ class HeadlessWorkerBackend(QGISBackend):
                 )
             return result
 
+    # -- public API --------------------------------------------------------
+    def execute(self, action: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        if not action or not isinstance(action, str):
+            raise BackendError("action must be a non-empty string", code="INVALID_ACTION")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            raise BackendError("params must be a dict", code="INVALID_PARAMS")
+
+        if self.pool_size <= 1:
+            return self._execute_primary_locked(action, params)
+
+        if (
+            action == "run_qgis_algorithm"
+            and params.get("algorithm_id") == "gismap:batch"
+            and isinstance(params.get("parameters"), Mapping)
+        ):
+            batch_params = params["parameters"]
+            batch_action = str(batch_params.get("action") or "").strip()
+            batch_items = batch_params.get("items")
+            if (
+                batch_action
+                and isinstance(batch_items, list)
+                and len(batch_items) > 1
+                and not any(
+                    isinstance(v, str) and v.startswith("mem://")
+                    for item in batch_items
+                    if isinstance(item, Mapping)
+                    for v in item.values()
+                )
+            ):
+                from concurrent.futures import ThreadPoolExecutor
+
+                t0 = time.perf_counter()
+                workers = min(self.pool_size, len(batch_items), int(batch_params.get("max_workers") or self.pool_size))
+                with ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="gismap-mp-batch") as pool:
+                    results = list(pool.map(lambda it: self.execute(batch_action, dict(it)), batch_items))
+                elapsed = round(time.perf_counter() - t0, 4)
+                return {
+                    "algorithm_id": "gismap:batch",
+                    "display_name": "GISMap Multi-Process Batch Executor",
+                    "provider": "gismap",
+                    "action": batch_action,
+                    "count": len(results),
+                    "results": results,
+                    "output_paths": [
+                        str(r["output_path"])
+                        for r in results
+                        if isinstance(r, Mapping) and isinstance(r.get("output_path"), str)
+                    ],
+                    "algorithm": {
+                        "id": "gismap:batch",
+                        "elapsed_seconds": elapsed,
+                        "messages": [],
+                        "warnings": [],
+                        "errors": [],
+                    },
+                }
+
+        out_key = self._output_lock_key(params)
+        slot_index: int | None = None
+        selected_worker: HeadlessWorkerBackend | None = None
+
+        with self._pool_cond:
+            while True:
+                if self._closed:
+                    raise BackendError("Backend is closed", code="BACKEND_CLOSED")
+                if out_key is not None and out_key in self._inflight_outputs:
+                    self._pool_cond.wait(timeout=0.05)
+                    continue
+                if not self._primary_busy:
+                    self._primary_busy = True
+                    slot_index = -1
+                    selected_worker = self
+                    break
+                # Look for an idle overflow worker, or allocate one up to pool_size
+                for idx, busy in enumerate(self._overflow_busy):
+                    if not busy:
+                        self._overflow_busy[idx] = True
+                        slot_index = idx
+                        selected_worker = self._overflow_workers[idx]
+                        break
+                if selected_worker is not None:
+                    break
+                if 1 + len(self._overflow_workers) < self.pool_size:
+                    new_worker = HeadlessWorkerBackend(
+                        installation=self._ensure_installation(),
+                        runner=self.runner,
+                        timeout=self.timeout,
+                        startup_timeout=self.startup_timeout,
+                        env=self.base_env,
+                        popen_factory=self._popen_factory,
+                        autostart=False,
+                        pool_size=1,
+                    )
+                    self._overflow_workers.append(new_worker)
+                    self._overflow_busy.append(True)
+                    slot_index = len(self._overflow_workers) - 1
+                    selected_worker = new_worker
+                    break
+                self._pool_cond.wait(timeout=0.05)
+
+            if out_key is not None:
+                self._inflight_outputs.add(out_key)
+
+        try:
+            assert selected_worker is not None
+            return selected_worker._execute_primary_locked(action, params)
+        finally:
+            with self._pool_cond:
+                if out_key is not None:
+                    self._inflight_outputs.discard(out_key)
+                if slot_index == -1:
+                    self._primary_busy = False
+                elif slot_index is not None and slot_index < len(self._overflow_busy):
+                    self._overflow_busy[slot_index] = False
+                self._pool_cond.notify_all()
+
     def stderr_tail(self, limit: int = 25) -> str:
         if self._stderr is not None:
             return self._stderr.tail(limit)
@@ -373,6 +511,17 @@ class HeadlessWorkerBackend(QGISBackend):
         return list(self._stray_stdout)
 
     def close(self) -> None:
+        with self._pool_cond:
+            overflow = list(self._overflow_workers)
+            self._overflow_workers.clear()
+            self._overflow_busy.clear()
+            self._inflight_outputs.clear()
+            self._pool_cond.notify_all()
+        for worker in overflow:
+            try:
+                worker.close()
+            except Exception:
+                pass
         with self._lock:
             if self._closed:
                 return

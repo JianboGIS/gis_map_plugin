@@ -83,6 +83,18 @@ Rules for processing:
   schema-shaped values to `run_qgis_algorithm`.
 - Keep long parameter sets in a JSON file and reuse them across runs; do not
   hard-code them in prose.
+- For raster suitability / MCDA pipelines via MCP tools: align rasters to a
+  projected metric grid (`gdal:warpreproject`), compute distance rasters with
+  `gdal:rasterize` + `gdal:proximity` (`UNITS=0` metres), fill sparse KDE
+  NoData with `native:fillnodata` (`FILL_VALUE=0`), standardize factors via
+  `raster_calculator` (supports `exp(...)`, `ln(...)`, piecewise comparisons) or
+  `native:reclassifybytable`, then summarize with `zonal_statistics`.
+- **High-speed parallel execution (strongly recommended for multi-step jobs):**
+  Instead of 20–80 sequential MCP turns, batch independent reads with
+  `run_qgis_algorithm(algorithm_id="gismap:batch", parameters={"action": ..., "items": [...]})`
+  and fuse multi-step DAGs with `run_qgis_algorithm(algorithm_id="gismap:workflow", parameters={"steps": [...]})`,
+  linking steps via `$step_id.output_path`, setting `persist=false` on intermediate
+  steps to chain in RAM, and `use_cache=true` when iterating downstream weights/maps.
 
 ## 7. Output contract
 

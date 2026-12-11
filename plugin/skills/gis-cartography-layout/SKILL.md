@@ -16,7 +16,9 @@ description: Design and export publication-grade thematic maps with GISMap prese
    for each layer. Keep the `.qml` so the style is reusable.
    - Renderers: `single`, `categorized`, `graduated`
      (`jenks`/`equal_interval`/`quantile`/`pretty`/`custom`), `heatmap`,
-     `singleband_pseudocolor`.
+     `singleband_pseudocolor`, `paletted` (labeled discrete raster classes via
+     `classes=[{"value": 0, "color": "...", "label": "..."}]`). Vector
+     `single` also accepts `color: "transparent"` and `stroke_width`.
    - Labels: `{"field": "name", "font_size": 8, "halo": true,
      "placement": "around_point"}`. A runtime CJK fallback is applied.
    - CVD-safe palettes: `okabe_ito`, `viridis`, `cividis`, `crameri_batlow`,
@@ -34,8 +36,8 @@ description: Design and export publication-grade thematic maps with GISMap prese
 | `ieee_single` / `ieee_double` | 88.9 / 181.9 mm | 300 | IEEE |
 | `elsevier_single` / `elsevier_1_5col` / `elsevier_double` | 90 / 140 / 190 mm | 300,500 | RSE, ISPRS JPRS, LUP |
 | `agu_single` / `agu_double` | 95 / 190 mm | 300,600 | GRL, JGR, WRR |
-| `cn_journal_single` / `cn_journal_double` | 80 / 165 mm | 300,600 | Chinese core GIS/RS journals |
-| `elsevier_compare_2x1`, `agu_compare_2x2`, `cn_journal_compare_2x1` | see above | 300/500 or 300/600 | multi-panel plates |
+| `cn_journal_single` / `cn_journal_double` / `cn_journal_double_portrait` | 80 / 165 / 165x220 mm | 300,600 | Chinese core GIS/RS journals |
+| `elsevier_compare_2x1`, `elsevier_compare_2x1_portrait`, `agu_compare_2x2`, `cn_journal_compare_2x1`, `cn_journal_compare_2x1_portrait` | see above | 300/500 or 300/600 | multi-panel plates (use `_portrait` for tall north-south study areas) |
 
 Multi-panel presets already carry `panel_labels` (`a,b`; `a,b,c,d`;
 `(a),(b)`). Override at call time with `panel_labels=["A", "B"]` or

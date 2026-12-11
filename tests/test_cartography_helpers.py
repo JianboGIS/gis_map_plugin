@@ -662,3 +662,34 @@ def test_blank_image_thresholds_are_documented_constants():
     assert 0 < layout.MIN_INK_FRACTION < 0.01
     assert layout.EXPORT_FORMATS == ("png", "tiff", "pdf", "svg")
     assert layout.IMAGE_FORMATS == ("png", "tiff")
+
+
+def test_map_extent_for_preserves_projected_metre_coordinates():
+    preset = load_presets(user_dir="").layout("cn_journal_double")
+    rect = layout.map_cell_rects(preset)[0]
+    proj_bbox = [38292554.0, 2881630.0, 38525100.0, 3172365.0]
+    fitted = layout._map_extent_for(rect, preset, None, proj_bbox)
+    assert fitted[0] <= proj_bbox[0] < proj_bbox[2] <= fitted[2]
+    assert fitted[1] <= proj_bbox[1] < proj_bbox[3] <= fitted[3]
+    assert fitted[0] > 30_000_000.0
+
+
+def test_normalize_paletted_classes_supports_list_and_mapping():
+    palette = ("#0284C7", "#CBD5E1", "#1E3A8A")
+    from_list = styling.normalize_paletted_classes(
+        [
+            {"value": 0, "color": "#0284C7", "label": "Water"},
+            {"value": 1, "label": "Low"},
+        ],
+        palette,
+    )
+    assert from_list[0] == {"value": 0, "color": "#0284C7", "label": "Water"}
+    assert from_list[1]["value"] == 1 and from_list[1]["label"] == "Low"
+    assert from_list[1]["color"].startswith("#")
+
+    from_dict = styling.normalize_paletted_classes({"0": "Zero", "2": "Two"}, palette)
+    assert [item["value"] for item in from_dict] == [0, 2]
+    assert [item["label"] for item in from_dict] == ["Zero", "Two"]
+
+    with pytest.raises(styling.StylingError):
+        styling.normalize_paletted_classes([], palette)

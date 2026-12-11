@@ -497,7 +497,7 @@ def test_zonal_statistics(pipeline):
 
 def test_raster_calculator(pipeline):
     calc = pipeline["calc"]
-    assert calc["algorithm_used"] == "native:rastercalc"
+    assert calc["algorithm_used"] in {"native:rastercalc", "gismap:numpy_rastercalc"}
     assert calc["expression"] == '"pop@1" * 2'
     assert calc["dimensions"]["width"] > 0
     assert str(calc["output_path"]).lower().endswith(".tif")

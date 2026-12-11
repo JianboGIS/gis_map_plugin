@@ -24,6 +24,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from gismap_mcp.qgis_worker import turbo
 from gismap_mcp.utils.presets import (
     LayoutPreset,
     PresetLibrary,
@@ -756,6 +757,8 @@ def build_project(layers: Sequence[Any], project_path: Path) -> None:
     project = QgsProject.instance()
     project.clear()
     project.setFileName(str(project_path))
+    if layers and layers[0].crs().isValid():
+        project.setCrs(layers[0].crs())
     for layer in layers:
         project.addMapLayer(layer, False)
     root = project.layerTreeRoot()
@@ -1100,8 +1103,37 @@ def _add_grid(
         grid.setEnabled(bool(grid_config.get("visible", True)))
         if not grid_config.get("visible", True):
             return {"enabled": False}
-        span_x = abs(float(extent[2]) - float(extent[0]))
-        span_y = abs(float(extent[3]) - float(extent[1]))
+        grid.setCrs(QgsCoordinateReferenceSystem("EPSG:4326"))
+        grid_extent = extent
+        try:
+            map_crs = map_item.crs()
+            if map_crs.isValid() and map_crs.authid() != "EPSG:4326":
+                from qgis.core import QgsCoordinateTransform, QgsProject, QgsRectangle
+
+                transform = QgsCoordinateTransform(
+                    map_crs,
+                    QgsCoordinateReferenceSystem("EPSG:4326"),
+                    QgsProject.instance(),
+                )
+                transformed = transform.transformBoundingBox(
+                    QgsRectangle(
+                        float(extent[0]),
+                        float(extent[1]),
+                        float(extent[2]),
+                        float(extent[3]),
+                    )
+                )
+                if not transformed.isNull():
+                    grid_extent = [
+                        float(transformed.xMinimum()),
+                        float(transformed.yMinimum()),
+                        float(transformed.xMaximum()),
+                        float(transformed.yMaximum()),
+                    ]
+        except Exception:
+            grid_extent = extent
+        span_x = abs(float(grid_extent[2]) - float(grid_extent[0]))
+        span_y = abs(float(grid_extent[3]) - float(grid_extent[1]))
         interval = grid_config.get("interval_deg")
         if interval in (None, "auto"):
             interval = max(nice_interval(span_x, 6), nice_interval(span_y, 5))
@@ -1112,7 +1144,6 @@ def _add_grid(
             grid.setCrossLength(float(grid_config.get("cross_length_mm", 1.6)))
         except Exception:
             pass
-        grid.setCrs(QgsCoordinateReferenceSystem("EPSG:4326"))
         style_name = str(grid_config.get("style") or "cross").lower()
         grid.setStyle(
             QgsLayoutItemMapGrid.Cross
@@ -1141,6 +1172,12 @@ def _add_grid(
         grid.setAnnotationFormat(formats.get(fmt_name, QgsLayoutItemMapGrid.DegreeMinuteNoSuffix))
         custom_expression = str(grid_config.get("annotation_expression") or "").strip()
         if custom_expression:
+            if abs(interval - round(interval)) > 1e-6:
+                decimals = 1 if abs(interval * 10 - round(interval * 10)) < 1e-6 else 2
+                custom_expression = custom_expression.replace(
+                    "format_number(@grid_number, 0)",
+                    f"format_number(@grid_number, {decimals})",
+                )
             try:
                 grid.setAnnotationFormat(QgsLayoutItemMapGrid.CustomFormat)
                 grid.setAnnotationExpression(custom_expression)
@@ -1185,7 +1222,9 @@ def _add_grid(
                 else QgsLayoutItemMapGrid.Horizontal,
                 side,
             )
-        grid.setAnnotationPrecision(0)
+        grid.setAnnotationPrecision(
+            1 if abs(interval - round(interval)) > 1e-6 else 0
+        )
         return {
             "enabled": True,
             "interval_deg": interval,
@@ -1719,14 +1758,15 @@ def build_layout(
         else:
             map_item.setLayers(visible_layers if visible_layers else layers)
             map_item.setKeepLayerSet(True)
-        # Panels keep a shared extent so a comparison is like-for-like; the
-        # layer *set* is what differs between panels.
+        # Panels keep a shared extent in the map CRS (never WGS84 degrees when
+        # layers are projected, see ISSUE-057); set CRS before extent so scale
+        # bar and frame transforms match the project coordinate system.
+        if layers and layers[0].crs().isValid():
+            map_item.setCrs(layers[0].crs())
         extent = _map_extent_for(rect, preset, _combined_extent(layers), bbox)
         map_item.setExtent(
             QgsRectangle(extent[0], extent[1], extent[2], extent[3])
         )
-        if layers and layers[0].crs().isValid():
-            map_item.setCrs(layers[0].crs())
         grid_report = _add_grid(
             map_item,
             preset,
@@ -1854,16 +1894,30 @@ def build_layout(
 
 
 def _combined_extent(layers: Sequence[Any]):
-    from qgis.core import QgsRectangle
+    from qgis.core import QgsCoordinateTransform, QgsProject, QgsRectangle
 
     # ISSUE-024: QGIS 3.44 renamed QgsRectangle.combinedExtent() to
     # combineExtentWith(); the old call raises AttributeError at runtime.
     combined = QgsRectangle()
     combined.setNull()
+    base_crs = layers[0].crs() if layers else None
     for layer in layers:
         extent = layer.extent()
         if extent is None or extent.isNull():
             continue
+        if (
+            base_crs is not None
+            and base_crs.isValid()
+            and layer.crs().isValid()
+            and layer.crs() != base_crs
+        ):
+            try:
+                transform = QgsCoordinateTransform(
+                    layer.crs(), base_crs, QgsProject.instance()
+                )
+                extent = transform.transformBoundingBox(extent)
+            except Exception:
+                pass
         if combined.isNull():
             combined = QgsRectangle(extent)
         else:
@@ -1992,6 +2046,17 @@ def inspect_png(path: Path, *, expected_width: int | None = None,
                 expected_height: int | None = None,
                 tolerance_px: int = 3) -> dict[str, Any]:
     """Decode an exported raster and verify it is non-blank (PIT-008)."""
+
+    fast = turbo.fast_inspect_png(
+        path,
+        expected_width=expected_width,
+        expected_height=expected_height,
+        tolerance_px=tolerance_px,
+        min_unique_colors=MIN_IMAGE_UNIQUE_COLORS,
+        min_ink_fraction=MIN_INK_FRACTION,
+    )
+    if fast is not None:
+        return fast
 
     from qgis.PyQt.QtGui import QImage
 
@@ -2197,6 +2262,7 @@ def create_map_layout(params: Mapping[str, Any]) -> dict[str, Any]:
         if node is not None:
             node.setItemVisibilityChecked(bool(report.get("visible", True)))
 
+    bbox_project = _bbox_from_layers(loaded)
     bbox_wgs84 = _to_wgs84_bbox(loaded)
     notice = compliance_notice(bbox_wgs84)
     title = params.get("title")
@@ -2212,7 +2278,7 @@ def create_map_layout(params: Mapping[str, Any]) -> dict[str, Any]:
         _bind_layout_layers(
             layout,
             visible,
-            bbox_wgs84,
+            bbox_project,
             preset=preset,
             title=title,
             subtitle=subtitle,
@@ -2227,7 +2293,7 @@ def create_map_layout(params: Mapping[str, Any]) -> dict[str, Any]:
             title=title,
             subtitle=subtitle,
             footer=footer,
-            bbox=bbox_wgs84,
+            bbox=bbox_project,
             legend_title=params.get("legend_title"),
             visible_layers=visible,
             panel_labels=panel_labels or None,
@@ -2239,6 +2305,7 @@ def create_map_layout(params: Mapping[str, Any]) -> dict[str, Any]:
         qpt_path = str(target.with_suffix(".qpt"))
     saved_qpt = save_qpt(layout, qpt_path)
     saved_project = save_project(project, target)
+    turbo.set_loaded_project_sig(saved_project if template_path is None else None)
     report = {
         "project_path": saved_project,
         "qpt_path": saved_qpt,
@@ -2253,6 +2320,10 @@ def create_map_layout(params: Mapping[str, Any]) -> dict[str, Any]:
     }
     if notice:
         report["compliance_notice"]["map_review_required"] = True
+    export_spec = params.get("export")
+    if isinstance(export_spec, Mapping):
+        exp_params = {**export_spec, "project_path": saved_project, "layout_name": layout.name()}
+        report["export"] = export_map(exp_params)
     return report
 
 
@@ -2287,6 +2358,8 @@ def _bind_layout_layers(
         if isinstance(item, QgsLayoutItemMap):
             item.setLayers(list(layers))
             item.setKeepLayerSet(True)
+            if layers and layers[0].crs().isValid():
+                item.setCrs(layers[0].crs())
             if bbox:
                 rect = item.sizeWithUnits()
                 extent = fit_extent_to_aspect(bbox, rect.width(), rect.height())
@@ -2439,14 +2512,19 @@ def export_map(params: Mapping[str, Any]) -> dict[str, Any]:
     layout_name = params.get("layout_name")
 
     project = QgsProject.instance()
-    project.clear()
-    project.setFileName(str(project_file))
-    if not project.read(str(project_file)):
-        raise LayoutError(
-            f"Could not open QGIS project: {project_file}",
-            code="PROJECT_READ_ERROR",
-            details={"path": str(project_file)},
-        )
+    if params.get("template_path") or not (
+        turbo.is_loaded_project_fresh(project_file) and project.layoutManager().printLayouts()
+    ):
+        turbo.set_loaded_project_sig(None)
+        project.clear()
+        project.setFileName(str(project_file))
+        if not project.read(str(project_file)):
+            raise LayoutError(
+                f"Could not open QGIS project: {project_file}",
+                code="PROJECT_READ_ERROR",
+                details={"path": str(project_file)},
+            )
+        turbo.set_loaded_project_sig(project_file)
     if not project.layoutManager().printLayouts():
         # A .qgz can carry a layout saved through a template only; try to add
         # the sibling .qpt when callers pass one explicitly.

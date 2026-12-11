@@ -125,6 +125,7 @@ DEFAULT_CJK_FAMILIES = {
 
 
 VECTOR_RENDERER_TYPES = ("single", "categorized", "graduated", "heatmap")
+RASTER_RENDERER_TYPES = ("singleband_pseudocolor", "paletted")
 GRADUATED_MODES = ("jenks", "equal_interval", "quantile", "pretty", "custom")
 DEFAULT_PALETTE = "viridis"
 DEFAULT_CLASSES = 5
@@ -615,7 +616,10 @@ def _qcolor(value: str):
         return QColor("#000000")
     if isinstance(value, QColor):
         return QColor(value)
-    return QColor(str(value))
+    text = str(value).strip()
+    if text.lower() in {"transparent", "none"}:
+        return QColor(0, 0, 0, 0)
+    return QColor(text)
 
 
 def _font_database_families(database=None) -> list[str]:
@@ -713,7 +717,14 @@ def cjk_font(size_pt: float, *, bold: bool = False, family: str | None = None):
     return font
 
 
-def _symbol_for(layer, color: str, *, stroke: str | None = None, size: float | None = None):
+def _symbol_for(
+    layer,
+    color: str,
+    *,
+    stroke: str | None = None,
+    size: float | None = None,
+    stroke_width: float | None = None,
+):
     from qgis.core import QgsSymbol
 
     symbol = QgsSymbol.defaultSymbol(layer.geometryType())
@@ -724,24 +735,114 @@ def _symbol_for(layer, color: str, *, stroke: str | None = None, size: float | N
         )
     symbol.setColor(_qcolor(color))
     if size is not None:
-        try:
-            symbol.setSize(float(size))
-        except Exception:
-            pass
+        for setter in ("setWidth", "setSize"):
+            method = getattr(symbol, setter, None)
+            if method is None:
+                continue
+            try:
+                method(float(size))
+                break
+            except Exception:
+                continue
     if symbol.symbolLayerCount():
         symbol_layer = symbol.symbolLayer(0)
+        resolved_stroke_width = float(stroke_width) if stroke_width is not None else 0.2
         for setter, value in (
             ("setStrokeColor", stroke or "#333333"),
-            ("setStrokeWidth", 0.2),
+            ("setStrokeWidth", resolved_stroke_width),
+            ("setWidth", float(stroke_width) if stroke_width is not None else size),
         ):
+            if value is None:
+                continue
             method = getattr(symbol_layer, setter, None)
             if method is None:
                 continue
             try:
-                method(_qcolor(value) if setter.endswith("Color") else value)
+                method(_qcolor(value) if setter.endswith("Color") else float(value))
             except Exception:
                 pass
     return symbol
+
+
+def normalize_paletted_classes(
+    classes_spec: Any,
+    palette_colors: Sequence[str],
+) -> list[dict[str, Any]]:
+    """Normalize explicit paletted raster class definitions.
+
+    Accepts either a list of ``{value, color?, label?}`` dicts (or ``[value,
+    color, label]`` sequences), or a dict mapping pixel values to labels or
+    ``{color?, label?}`` objects.  Missing colors cycle cleanly across
+    ``palette_colors``.
+    """
+
+    raw_entries: list[tuple[float | int, str | None, str | None]] = []
+    if isinstance(classes_spec, Mapping):
+        for raw_val, entry in classes_spec.items():
+            try:
+                num = int(raw_val) if str(raw_val).lstrip("-").isdigit() else float(raw_val)
+            except (TypeError, ValueError) as exc:
+                raise StylingError(
+                    f"Paletted class key must be numeric: {raw_val!r}",
+                    code="INVALID_PARAMETER",
+                ) from exc
+            if isinstance(entry, Mapping):
+                raw_entries.append((num, entry.get("color"), entry.get("label")))
+            else:
+                raw_entries.append((num, None, None if entry is None else str(entry)))
+    elif isinstance(classes_spec, Sequence) and not isinstance(classes_spec, (str, bytes)):
+        for item in classes_spec:
+            if isinstance(item, Mapping):
+                if item.get("value") is None:
+                    raise StylingError(
+                        "Each paletted class entry requires a 'value'",
+                        code="INVALID_PARAMETER",
+                    )
+                raw_val = item["value"]
+                num = int(raw_val) if isinstance(raw_val, bool) or str(raw_val).lstrip("-").isdigit() else float(raw_val)
+                raw_entries.append(
+                    (
+                        int(raw_val) if isinstance(raw_val, int) and not isinstance(raw_val, bool) else num,
+                        item.get("color"),
+                        item.get("label"),
+                    )
+                )
+            elif isinstance(item, Sequence) and not isinstance(item, (str, bytes)) and len(item) >= 2:
+                raw_val = item[0]
+                num = int(raw_val) if str(raw_val).lstrip("-").isdigit() else float(raw_val)
+                color = None if item[1] is None else str(item[1])
+                label = str(item[2]) if len(item) >= 3 and item[2] is not None else None
+                raw_entries.append((num, color, label))
+            else:
+                raise StylingError(
+                    f"Invalid paletted class definition: {item!r}",
+                    code="INVALID_PARAMETER",
+                )
+    else:
+        raise StylingError(
+            "paletted styling requires 'classes' as a list or object",
+            code="INVALID_PARAMETER",
+        )
+
+    if not raw_entries:
+        raise StylingError(
+            "paletted 'classes' must not be empty",
+            code="EMPTY_CLASSIFICATION",
+        )
+
+    assigned_colors = categorical_colors(palette_colors, len(raw_entries))
+    normalized: list[dict[str, Any]] = []
+    for index, (val, color, label) in enumerate(raw_entries):
+        resolved_color = str(color or assigned_colors[index])
+        hex_to_rgb(resolved_color)  # validate hex early
+        normalized.append(
+            {
+                "value": val,
+                "color": resolved_color,
+                "label": str(label) if label not in (None, "") else str(val),
+            }
+        )
+    return normalized
 
 
 def _field_values(layer, field: str) -> list[float]:
@@ -785,8 +886,13 @@ def _apply_single(layer, style: Mapping[str, Any], library: PresetLibrary) -> di
     if not color:
         palette = resolve_palette(style.get("palette") or DEFAULT_PALETTE, library)
         color = palette.colors[0]
+    stroke_width = style.get("stroke_width", style.get("width"))
     symbol = _symbol_for(
-        layer, str(color), stroke=style.get("stroke_color"), size=style.get("size")
+        layer,
+        str(color),
+        stroke=style.get("stroke_color"),
+        size=style.get("size"),
+        stroke_width=stroke_width,
     )
     layer.setRenderer(QgsSingleSymbolRenderer(symbol))
     return {"renderer": "single", "color": str(color)}
@@ -828,10 +934,15 @@ def _apply_categorized(
             )
         palette = resolve_palette(style.get("palette") or DEFAULT_PALETTE, library)
         entries = list(zip(values, categorical_colors(palette.colors, len(values))))
+    stroke_width = style.get("stroke_width", style.get("width"))
     categories = []
     for value, color in entries:
         symbol = _symbol_for(
-            layer, color, stroke=style.get("stroke_color"), size=style.get("size")
+            layer,
+            color,
+            stroke=style.get("stroke_color"),
+            size=style.get("size"),
+            stroke_width=stroke_width,
         )
         categories.append(QgsRendererCategory(value, symbol, value))
     layer.setRenderer(QgsCategorizedSymbolRenderer(field, categories))
@@ -859,10 +970,15 @@ def _apply_graduated(
     palette = resolve_palette(style.get("palette") or DEFAULT_PALETTE, library)
     colors = interpolate_palette(palette.colors, max(1, len(breaks) - 1))
     labels = break_labels(breaks)
+    stroke_width = style.get("stroke_width", style.get("width"))
     ranges = []
     for index in range(len(breaks) - 1):
         symbol = _symbol_for(
-            layer, colors[index], stroke=style.get("stroke_color"), size=style.get("size")
+            layer,
+            colors[index],
+            stroke=style.get("stroke_color"),
+            size=style.get("size"),
+            stroke_width=stroke_width,
         )
         ranges.append(
             QgsRendererRange(
@@ -990,16 +1106,23 @@ def _apply_raster_pseudocolor(
         QgsColorRampShader.Discrete if discrete else QgsColorRampShader.Interpolated
     )
     step = (maximum - minimum) / classes
-    items = [
-        QgsColorRampShader.ColorRampItem(
-            minimum + step * index,
-            _qcolor(color),
-            format_number(minimum + step * index),
-        )
-        for index, color in enumerate(colors)
-    ]
+    custom_labels = style.get("labels")
+    items = []
+    for index, color in enumerate(colors):
+        val = minimum + step * index
+        text = format_number(val)
+        if isinstance(custom_labels, Mapping):
+            text = str(custom_labels.get(str(index), custom_labels.get(index, text)))
+        elif isinstance(custom_labels, Sequence) and not isinstance(custom_labels, (str, bytes)) and index < len(custom_labels):
+            text = str(custom_labels[index])
+        items.append(QgsColorRampShader.ColorRampItem(val, _qcolor(color), text))
+    end_text = format_number(maximum)
+    if isinstance(custom_labels, Mapping):
+        end_text = str(custom_labels.get(str(len(colors)), custom_labels.get(len(colors), end_text)))
+    elif isinstance(custom_labels, Sequence) and not isinstance(custom_labels, (str, bytes)) and len(colors) < len(custom_labels):
+        end_text = str(custom_labels[len(colors)])
     items.append(
-        QgsColorRampShader.ColorRampItem(maximum, _qcolor(colors[-1]), format_number(maximum))
+        QgsColorRampShader.ColorRampItem(maximum, _qcolor(colors[-1]), end_text)
     )
     shader.setColorRampItemList(items)
     raster_shader = QgsRasterShader()
@@ -1019,16 +1142,48 @@ def _apply_raster_pseudocolor(
         "discrete": discrete,
     }
 
+
+def _apply_raster_paletted(
+    layer, style: Mapping[str, Any], library: PresetLibrary
+) -> dict[str, Any]:
+    from qgis.core import QgsPalettedRasterRenderer
+
+    band = int(style.get("band") or 1)
+    if band < 1 or band > layer.bandCount():
+        raise StylingError(
+            f"Band {band} is out of range (layer has {layer.bandCount()} bands)",
+            code="INVALID_BAND",
+        )
+    palette = resolve_palette(style.get("palette") or "okabe_ito", library)
+    normalized = normalize_paletted_classes(style.get("classes"), palette.colors)
+    qgs_classes = [
+        QgsPalettedRasterRenderer.Class(
+            entry["value"], _qcolor(entry["color"]), entry["label"]
+        )
+        for entry in normalized
+    ]
+    renderer = QgsPalettedRasterRenderer(layer.dataProvider(), band, qgs_classes)
+    layer.setRenderer(renderer)
+    return {
+        "renderer": "paletted",
+        "band": band,
+        "palette": palette.name,
+        "classes": normalized,
+    }
+
+
 def apply_raster_style(
     layer, style: Mapping[str, Any], library: PresetLibrary
 ) -> dict[str, Any]:
     renderer_type = str(style.get("renderer") or "singleband_pseudocolor").strip().lower()
     if renderer_type in {"singleband_pseudocolor", "pseudocolor", "single"}:
         return _apply_raster_pseudocolor(layer, style, library)
+    if renderer_type in {"paletted", "palette", "classified", "discrete_classes"}:
+        return _apply_raster_paletted(layer, style, library)
     raise StylingError(
         f"Unsupported raster renderer: {renderer_type}",
         code="UNSUPPORTED_RENDERER",
-        details={"supported": ["singleband_pseudocolor"]},
+        details={"supported": list(RASTER_RENDERER_TYPES)},
     )
 
 

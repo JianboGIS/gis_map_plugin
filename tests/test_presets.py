@@ -32,12 +32,15 @@ BUILTIN_LAYOUTS = {
     "elsevier_1_5col",
     "elsevier_double",
     "elsevier_compare_2x1",
+    "elsevier_compare_2x1_portrait",
     "agu_single",
     "agu_double",
     "agu_compare_2x2",
     "cn_journal_single",
     "cn_journal_double",
+    "cn_journal_double_portrait",
     "cn_journal_compare_2x1",
+    "cn_journal_compare_2x1_portrait",
 }
 
 CRAMERI_PALETTES = {

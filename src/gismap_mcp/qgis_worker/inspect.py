@@ -13,6 +13,7 @@ from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any, Iterable
 
+from gismap_mcp.qgis_worker import turbo
 from gismap_mcp.qgis_worker.loader import LoadedLayer, load_layer
 from gismap_mcp.utils.crs import recommendation_for_layer
 
@@ -32,7 +33,9 @@ def inspect_dataset(
     sample_limit = max(0, min(int(sample_limit), MAX_SAMPLE_ROWS))
 
     if loaded.layer_type == "vector":
-        metadata = _inspect_vector(layer, sample_limit, include_invalid_geometry_count)
+        metadata = _inspect_vector(
+            layer, sample_limit, include_invalid_geometry_count, str(loaded.path)
+        )
     else:
         metadata = _inspect_raster(layer)
 
@@ -56,7 +59,9 @@ def inspect_dataset(
     return _json_safe(metadata)
 
 
-def _inspect_vector(layer, sample_limit: int, include_invalid_count: bool) -> dict[str, Any]:
+def _inspect_vector(
+    layer, sample_limit: int, include_invalid_count: bool, source_path: str | None = None
+) -> dict[str, Any]:
     from qgis.core import QgsWkbTypes
 
     provider = layer.dataProvider()
@@ -100,7 +105,7 @@ def _inspect_vector(layer, sample_limit: int, include_invalid_count: bool) -> di
         "provider": provider.name() if provider else None,
         "encoding": provider.encoding() if provider else None,
         "invalid_geometry_count": (
-            _count_invalid_geometries(layer) if include_invalid_count else None
+            _count_invalid_geometries(layer, source_path) if include_invalid_count else None
         ),
     }
     return metadata
@@ -205,7 +210,11 @@ def _sample_rows(layer, limit: int) -> list[dict[str, Any]]:
     return rows
 
 
-def _count_invalid_geometries(layer) -> int:
+def _count_invalid_geometries(layer, source_path: str | None = None) -> int:
+    if source_path and Path(source_path).suffix.lower() != ".shp":
+        fast = turbo.fast_invalid_geometry_count(source_path)
+        if fast is not None:
+            return fast
     try:
         from qgis.core import QgsGeometry
 

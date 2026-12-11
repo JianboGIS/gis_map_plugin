@@ -59,6 +59,9 @@ class WorkerState:
         # backend always sets QT_QPA_PLATFORM=offscreen, so no window appears.
         self.app = QgsApplication([], True)
         self.app.initQgis()
+        from gismap_mcp.qgis_worker import turbo
+
+        turbo.configure_gdal_speed_options()
         self._font_report = {}
         try:
             from gismap_mcp.qgis_worker.styling import ensure_cjk_fonts
@@ -171,8 +174,10 @@ def _release_project() -> None:
     """
 
     try:
+        from gismap_mcp.qgis_worker import turbo
         from qgis.core import QgsProject
 
+        turbo.set_loaded_project_sig(None)
         QgsProject.instance().clear()
     except Exception:
         pass
@@ -436,12 +441,14 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 result = _dispatch(state, action, params)
             except BaseException as exc:  # noqa: BLE001 - never kill the worker loop
+                _release_project()
                 fail(request_id, exc)
                 continue
             finally:
-                # PIT-002 + long-lived worker: never carry project layers from
-                # one MCP call into the next (raster calculator, overlays, ...).
-                _release_project()
+                # Keep live project snapshot only across create_map_layout -> export_map;
+                # every other action releases QgsProject.instance() immediately.
+                if action not in ("create_map_layout", "export_map"):
+                    _release_project()
 
             protocol.send(
                 {

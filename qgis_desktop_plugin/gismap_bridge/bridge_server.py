@@ -409,4 +409,10 @@ class BridgeHTTPServer:
             try:
                 self._remove_state()
             finally:
+                close_router = getattr(self.router, "close", None)
+                if callable(close_router):
+                    try:
+                        close_router()
+                    except Exception:
+                        LOGGER.debug("Ignoring error closing bridge router", exc_info=True)
                 LOGGER.info("Desktop bridge stopped")

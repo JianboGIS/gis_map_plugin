@@ -54,7 +54,9 @@ class GISMapBridgePlugin:
             if invoker is None:
                 qt_invoker = invoker = QtMainThreadInvoker()
             config = BridgeConfig(qgis_version=_qgis_version())
-            server = BridgeHTTPServer(config, DesktopActionRouter(self.iface), invoker)
+            server = BridgeHTTPServer(
+                config, DesktopActionRouter(self.iface, reuse_isolated_worker=True), invoker
+            )
             server.start()
         except Exception as exc:
             if qt_invoker is not None:

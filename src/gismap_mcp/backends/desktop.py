@@ -420,6 +420,17 @@ class DesktopBridgeBackend(QGISBackend):
 
         with self._lock:
             self._raise_if_closed()
+            if (
+                self.auto_discover
+                and not self._host_locked
+                and not self._port_locked
+                and not self._token_locked
+                and not self.state_file.exists()
+            ):
+                raise self._unavailable_error(
+                    f"http://{_format_host_for_url(self._host)}:{self._port}/health",
+                    f"Bridge discovery file not found: {self.state_file}",
+                )
             self._refresh_from_discovery()
             try:
                 status, body = self._http_request(
@@ -485,6 +496,17 @@ class DesktopBridgeBackend(QGISBackend):
 
         with self._lock:
             self._raise_if_closed()
+            if (
+                self.auto_discover
+                and not self._host_locked
+                and not self._port_locked
+                and not self._token_locked
+                and not self.state_file.exists()
+            ):
+                raise self._unavailable_error(
+                    f"http://{_format_host_for_url(self._host)}:{self._port}/health",
+                    f"Bridge discovery file not found: {self.state_file}",
+                )
             self._refresh_from_discovery()
             request_id = uuid.uuid4().hex
             request = build_rpc_request(request_id, action, params)
@@ -662,6 +684,23 @@ class HybridQGISBackend(QGISBackend):
             return False
         return payload.get("ok") is True
 
+    def prewarm(self) -> None:
+        """Warm the fallback headless worker when the desktop bridge is offline."""
+
+        with self._lock:
+            if self._closed:
+                return
+            desktop = self._ensure_desktop()
+            try:
+                if self._desktop_healthy(desktop):
+                    return
+            except Exception:
+                return
+            backend = self._ensure_headless()
+        starter = getattr(backend, "start", None)
+        if callable(starter):
+            starter()
+
     def execute(self, action: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         if not action or not isinstance(action, str):
             raise BackendError("action must be a non-empty string", code="INVALID_ACTION")
@@ -670,6 +709,7 @@ class HybridQGISBackend(QGISBackend):
         if not isinstance(params, dict):
             raise BackendError("params must be a dict", code="INVALID_PARAMS")
 
+        backend: QGISBackend | None = None
         with self._lock:
             self._raise_if_closed()
             desktop = self._ensure_desktop()
@@ -691,13 +731,17 @@ class HybridQGISBackend(QGISBackend):
                     return result
 
             backend = self._ensure_headless()
-            result = backend.execute(action, params)
-            if action == "check_environment":
-                payload = dict(result)
-                payload["backend_mode"] = "headless"
-                payload.setdefault("desktop_bridge_available", False)
-                return payload
-            return result
+
+        # Execute headless outside the hybrid lock so concurrent callers use
+        # HeadlessWorkerBackend's multi-worker pool without serializing.
+        assert backend is not None
+        result = backend.execute(action, params)
+        if action == "check_environment":
+            payload = dict(result)
+            payload["backend_mode"] = "headless"
+            payload.setdefault("desktop_bridge_available", False)
+            return payload
+        return result
 
     def close(self) -> None:
         """Close the desktop and headless backends if they were created."""

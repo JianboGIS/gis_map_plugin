@@ -194,3 +194,14 @@ def test_layer_stem_and_suffix_mapping():
     assert proc.output_kind_for_suffix(".GPKG") == "vector"
     assert proc.output_kind_for_suffix(".TIF") == "raster"
     assert proc.output_kind_for_suffix(".docx") is None
+
+
+def test_normalize_raster_expression_rewrites_exp_calls():
+    assert proc.normalize_raster_expression("100 * exp(-dist@1 / 2200)") == (
+        "100 * (2.718281828459045 ^ (-dist@1 / 2200))"
+    )
+    assert proc.normalize_raster_expression("exp(-(a@1 + b@1) / 2)") == (
+        "(2.718281828459045 ^ (-(a@1 + b@1) / 2))"
+    )
+    # Must not rewrite identifiers ending in 'exp('
+    assert proc.normalize_raster_expression("myexp(1)") == "myexp(1)"

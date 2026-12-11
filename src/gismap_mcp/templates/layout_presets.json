@@ -2113,6 +2113,375 @@
         "min_width_mm": 8,
         "offset_mm": 2.2
       }
+    },
+    "cn_journal_double_portrait": {
+      "label": "Chinese core journal double column portrait (165 x 220 mm)",
+      "category": "china",
+      "page": {
+        "width_mm": 165,
+        "height_mm": 220,
+        "orientation": "portrait"
+      },
+      "margins_mm": {
+        "top": 4,
+        "right": 4,
+        "bottom": 4,
+        "left": 4
+      },
+      "dpi": 300,
+      "dpi_options": [
+        300,
+        600
+      ],
+      "fonts": {
+        "title_pt": 10.0,
+        "subtitle_pt": 7.5,
+        "legend_pt": 7.5,
+        "label_pt": 7.5,
+        "grid_pt": 6.0,
+        "scale_bar_pt": 6.5
+      },
+      "columns": 1,
+      "rows": 1,
+      "map_gap_mm": 3,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 8.0,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 5.0,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 157,
+        "min_height_mm": 32,
+        "map_index": 0,
+        "columns": 2,
+        "filter_by_map": true,
+        "split_layer": false,
+        "symbol_height_mm": 2.8,
+        "symbol_width_mm": 4.2,
+        "box_space_mm": 0.7,
+        "column_space_mm": 2.0
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 9.5,
+        "anchor": "top-right",
+        "margin_mm": 2.5
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto",
+        "background_alpha": 220,
+        "bottom_clearance_mm": 2.2,
+        "height_mm": 2.0,
+        "label_bar_space_mm": 0.9,
+        "box_content_space_mm": 0.35,
+        "background_color": "#ffffff",
+        "margin_mm": 2.0
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.5,
+        "frame_pen_mm": 0.12,
+        "annotation_margin_mm": 4.2,
+        "cross_length_mm": 0.0,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "cut": false,
+        "annotation_sides": [
+          "top",
+          "bottom",
+          "left",
+          "right"
+        ]
+      },
+      "footer": {
+        "visible": true,
+        "text": null,
+        "height_mm": 5.0,
+        "align": "right"
+      },
+      "map": {
+        "extent_padding": 0.02
+      }
+    },
+    "cn_journal_compare_2x1_portrait": {
+      "label": "Chinese core journal two-panel portrait cells (165 x 148 mm)",
+      "category": "china",
+      "page": {
+        "width_mm": 165,
+        "height_mm": 148,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 4,
+        "right": 4,
+        "bottom": 4,
+        "left": 4
+      },
+      "dpi": 300,
+      "dpi_options": [
+        300,
+        600
+      ],
+      "fonts": {
+        "title_pt": 9.5,
+        "subtitle_pt": 7.5,
+        "legend_pt": 7.5,
+        "label_pt": 7.5,
+        "grid_pt": 5.5,
+        "scale_bar_pt": 6.0
+      },
+      "columns": 2,
+      "rows": 1,
+      "map_gap_mm": 3,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        },
+        {
+          "row": 0,
+          "col": 1,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 8.0,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 5.0,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 157,
+        "min_height_mm": 26,
+        "map_index": 0,
+        "columns": 2,
+        "filter_by_map": false,
+        "split_layer": false,
+        "symbol_height_mm": 2.6,
+        "symbol_width_mm": 4.0,
+        "box_space_mm": 0.6,
+        "column_space_mm": 2.0
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 7.5,
+        "anchor": "bottom-right",
+        "margin_mm": 2.0
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto",
+        "background_alpha": 220,
+        "bottom_clearance_mm": 2.0,
+        "height_mm": 1.8,
+        "label_bar_space_mm": 0.8,
+        "box_content_space_mm": 0.3,
+        "background_color": "#ffffff",
+        "margin_mm": 1.8
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.5,
+        "frame_pen_mm": 0.12,
+        "annotation_margin_mm": 4.0,
+        "cross_length_mm": 0.0,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "cut": false,
+        "annotation_sides": [
+          "top",
+          "bottom"
+        ]
+      },
+      "footer": {
+        "visible": true,
+        "text": null,
+        "height_mm": 4.5,
+        "align": "right"
+      },
+      "map": {
+        "extent_padding": 0.02
+      },
+      "panel_labels": [
+        "(a)",
+        "(b)"
+      ],
+      "panel_label_pt": 8.5,
+      "panel_label_style": {
+        "background_alpha": 170,
+        "height_mm": 5.4,
+        "min_width_mm": 8,
+        "offset_mm": 2.2
+      }
+    },
+    "elsevier_compare_2x1_portrait": {
+      "label": "Elsevier two-panel portrait cells (190 x 168 mm)",
+      "category": "elsevier",
+      "page": {
+        "width_mm": 190,
+        "height_mm": 168,
+        "orientation": "landscape"
+      },
+      "margins_mm": {
+        "top": 5,
+        "right": 5,
+        "bottom": 5,
+        "left": 5
+      },
+      "dpi": 300,
+      "dpi_options": [
+        300,
+        500
+      ],
+      "fonts": {
+        "title_pt": 10.0,
+        "subtitle_pt": 8.0,
+        "legend_pt": 7.8,
+        "label_pt": 7.8,
+        "grid_pt": 6.0,
+        "scale_bar_pt": 6.5
+      },
+      "columns": 2,
+      "rows": 1,
+      "map_gap_mm": 3.5,
+      "map_cells": [
+        {
+          "row": 0,
+          "col": 0,
+          "row_span": 1,
+          "col_span": 1
+        },
+        {
+          "row": 0,
+          "col": 1,
+          "row_span": 1,
+          "col_span": 1
+        }
+      ],
+      "title": {
+        "visible": true,
+        "text": null,
+        "height_mm": 8.5,
+        "align": "center"
+      },
+      "subtitle": {
+        "visible": true,
+        "text": null,
+        "height_mm": 5.5,
+        "align": "center"
+      },
+      "legend": {
+        "visible": true,
+        "position": "bottom",
+        "width_mm": 180,
+        "min_height_mm": 36,
+        "map_index": 0,
+        "columns": 2,
+        "filter_by_map": false,
+        "split_layer": false,
+        "symbol_height_mm": 2.8,
+        "symbol_width_mm": 4.2,
+        "box_space_mm": 0.7,
+        "column_space_mm": 2.5
+      },
+      "north_arrow": {
+        "visible": true,
+        "size_mm": 8.0,
+        "anchor": "bottom-right",
+        "margin_mm": 2.2
+      },
+      "scale_bar": {
+        "visible": true,
+        "anchor": "bottom-left",
+        "segments": 2,
+        "units": "auto",
+        "background_alpha": 220,
+        "bottom_clearance_mm": 2.0,
+        "height_mm": 1.8,
+        "label_bar_space_mm": 0.9,
+        "box_content_space_mm": 0.35,
+        "background_color": "#ffffff",
+        "margin_mm": 2.0
+      },
+      "grid": {
+        "visible": true,
+        "interval_deg": null,
+        "annotations": true,
+        "annotation_format": "custom",
+        "frame": "line",
+        "style": "cross",
+        "frame_width_mm": 0.5,
+        "frame_pen_mm": 0.12,
+        "annotation_margin_mm": 4.2,
+        "cross_length_mm": 0.0,
+        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "cut": false,
+        "annotation_sides": [
+          "top",
+          "bottom"
+        ]
+      },
+      "footer": {
+        "visible": true,
+        "text": null,
+        "height_mm": 4.5,
+        "align": "right"
+      },
+      "map": {
+        "extent_padding": 0.02
+      },
+      "panel_labels": [
+        "a",
+        "b"
+      ],
+      "panel_label_pt": 9.0,
+      "panel_label_style": {
+        "background_alpha": 170,
+        "height_mm": 5.5,
+        "min_width_mm": 7,
+        "offset_mm": 2.2
+      }
     }
   }
 }

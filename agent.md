@@ -507,6 +507,25 @@
 - **解决方案**：在 `pyproject.toml` `[project.optional-dependencies] dev` 中补充 `"pillow>=10.0"`，保持运行时核心 `dependencies`（`mcp>=1.0,<2`）极简不变。
 - **防复发规则**：集成测试引入的第三方辅助库必须同步声明在 `dev` 可选依赖中，确保 `pip install -e ".[dev]"` 洁净环境可直接跑通。
 
+### [ISSUE-057] 投影坐标系（如 CGCS2000 `EPSG:4526`）出图时地图框错用 WGS84 经纬度 `bbox` 导致画框留白与 `0–2 m` 比例尺 (2026-12-10)
+- **发生阶段**：实际长株潭 CGCS2000（`EPSG:4526`）专题制图多模态视觉检查
+- **问题现象**：`create_map_layout` 传入 `EPSG:4526` 图层后，`export_map` 自动化诊断返回 `ok=True`，但打开导出的 PNG 发现地图框完全空白，比例尺显示 `0 — 1 — 2 m`。
+- **根因分析**：
+  1. `create_map_layout` 把用于中国合规判定的 `bbox_wgs84`（经纬度 `111.89..114.26`）误传给 `build_layout(..., bbox=...)` 及 `_bind_layout_layers`；
+  2. `build_layout` 先按经纬度设置 `map_item.setExtent`，随后才 `map_item.setCrs(EPSG:4526)`，导致地图缩放至赤道附近 `111 m × 26 m` 极小窗口；且 `build_project` 未设定 `project.setCrs`，`_combined_extent` 未统一跨 CRS 图层范围，`_add_grid` 用米制跨度计算经纬度格网间距。
+- **解决方案**：在 [layout.py](file:///F:/AI/Projects/gis_map_plugin/src/gismap_mcp/qgis_worker/layout.py) 分离 `bbox_project`（地图布局）与 `bbox_wgs84`（合规判定与 `EPSG:4326` 格网间距换算）；`build_project` 与 `build_layout` / `_bind_layout_layers` 先设 CRS 再设 Extent，并在 `_combined_extent` 中统一投影变换；在 `tests/test_cartography_helpers.py` 与 `tests/test_cartography_integration.py` 补充投影出图回归测试。
+- **防复发规则**：所有涉及中国 CGCS2000 投影图层的 `create_map_layout` 测试均需验证地图框中心区像素非空白且比例尺单位为 `km`。
+
+### [ISSUE-058] QGIS `native:rastercalc` 拒认 `exp(...)` 表达式及 `style_layer` 缺乏离散栅格分类标签能力 (2026-12-10)
+- **发生阶段**：MCP 桥梁能力补强与端到端 MCDA 适宜性分析实战
+- **问题现象**：通过 MCP `raster_calculator` 执行 `100 * exp(-dist@1 / 2200)` 触发 `Error parsing formula`；`style_layer` 仅支持 `singleband_pseudocolor` 数值刻度，无法给离散分级栅格（`0..5`）配置中文类别名称；竖向（南北跨度大）区域使用 `cn_journal_double` 会出现大面积左右白边。
+- **根因分析**：QGIS `native:rastercalc` 与 `qgis:rastercalculator` 支持 `ln()` 与 `^` 而不内置 `exp()`；`styling.apply_raster_style()` 未接入 `QgsPalettedRasterRenderer`。
+- **解决方案**：
+  1. 在 [processing.py](file:///F:/AI/Projects/gis_map_plugin/src/gismap_mcp/qgis_worker/processing.py) 新增 `normalize_raster_expression()`，安全改写 `exp(x)` 为 `(2.718281828459045 ^ (x))`；
+  2. 在 [styling.py](file:///F:/AI/Projects/gis_map_plugin/src/gismap_mcp/qgis_worker/styling.py) 新增 `renderer="paletted"`（基于 `QgsPalettedRasterRenderer`），并支持矢量透明填充 `transparent` 与线宽 `stroke_width`；
+  3. 在 [layout_presets.json](file:///F:/AI/Projects/gis_map_plugin/src/gismap_mcp/templates/layout_presets.json) 新增 `cn_journal_double_portrait`、`cn_journal_compare_2x1_portrait`、`elsevier_compare_2x1_portrait` 三个内置竖版/高面板模板。
+- **防复发规则**：适宜性建模中的离散分区与指数衰减标准化必须优先通过上述原生 MCP 工具接口直接完成并经 `pytest` 回归覆盖。
+
 ## 6. Phase 2.2 Cross-Platform & CI verification snapshot (2026-12-10)
 
 - Cross-platform runtime (`src/gismap_mcp/qgis_env.py`, `styling.py`, `runner.py`, `backends/headless.py`):

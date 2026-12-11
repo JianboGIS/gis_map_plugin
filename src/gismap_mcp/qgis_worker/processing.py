@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from gismap_mcp.qgis_worker import turbo
 from gismap_mcp.qgis_worker.loader import classify_extension
 from gismap_mcp.utils.crs import recommend_for_bbox
 
@@ -283,6 +284,7 @@ def prepare_output_path(
                 details={"path": str(path)},
             )
         _remove_dataset(path)
+    turbo.STORE.invalidate_path(path)
     return path
 
 
@@ -593,10 +595,12 @@ def run_algorithm(algorithm_id: str, parameters: Mapping[str, Any]) -> Algorithm
 
     import processing
 
+    turbo.configure_gdal_speed_options()
     feedback = _capture_feedback_class()()
     started = time.perf_counter()
     try:
-        result = processing.run(algorithm_id, dict(parameters), feedback=feedback)
+        with turbo.QT_SINGLETON_LOCK:
+            result = processing.run(algorithm_id, dict(parameters), feedback=feedback)
         if not isinstance(result, dict):
             raise ProcessingError(
                 f"{algorithm_id} returned a non-object result",
@@ -791,6 +795,14 @@ def _ensure_created(path: str | os.PathLike[str], algorithm_id: str) -> Path:
 
 
 def _invalid_geometry_count(path: str | os.PathLike[str]) -> int:
+    if not turbo.is_mem_uri(path) and Path(path).suffix.lower() != ".shp":
+        fast = turbo.fast_invalid_geometry_count(path)
+        if fast is not None:
+            return fast
+    elif turbo.is_mem_uri(path):
+        fast = turbo.fast_invalid_geometry_count(path)
+        if fast is not None:
+            return fast
     layer = _open_vector(path)
     invalid = 0
     try:
@@ -1094,18 +1106,82 @@ def _json_safe(value: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 
+def _resolve_input_ref(value: Any, field_name: str) -> tuple[str | Path, str]:
+    if turbo.is_mem_uri(value):
+        uri = str(value)
+        obj = turbo.STORE.get_mem(uri)
+        if obj is None:
+            raise ProcessingError(
+                f"{field_name} virtual layer not found in memory: {uri}",
+                code="LAYER_NOT_FOUND",
+                details={"path": uri},
+            )
+        kind = "raster" if isinstance(obj, turbo.MemRaster) else "vector"
+        return uri, kind
+    resolved = _path(value, field_name)
+    return resolved, classify_extension(resolved)
+
+
+def _prepare_output_ref(
+    output_path: Any,
+    *,
+    input_paths: Sequence[str | os.PathLike[str] | None] = (),
+    default_dir: str | os.PathLike[str] | None = None,
+    default_stem: str | None = None,
+    default_suffix: str = VECTOR_OUTPUT_SUFFIX,
+    kind: str = "vector",
+) -> str | Path:
+    if turbo.is_mem_uri(output_path):
+        uri = str(output_path)
+        assert_output_not_input(uri, input_paths)
+        turbo.STORE.invalidate_path(uri)
+        return uri
+    return prepare_output_path(
+        output_path,
+        input_paths=input_paths,
+        default_dir=default_dir,
+        default_stem=default_stem,
+        default_suffix=default_suffix,
+        kind=kind,
+    )
+
+
 def reproject_layer(params: Mapping[str, Any]) -> dict[str, Any]:
-    input_path = _path(params.get("input_path"), "input_path")
-    kind = classify_extension(input_path)
+    input_ref, kind = _resolve_input_ref(params.get("input_path"), "input_path")
     target = str(params.get("target_crs") or "auto_cgcs2000").strip()
 
     auto_selected = None
+    source_crs_info: dict[str, Any] | None = None
     if target.lower() == "auto_cgcs2000":
-        layer = _open_vector(input_path) if kind == "vector" else _open_raster(input_path)
-        try:
-            lonlat_bbox = _extent_in_lonlat(layer)
-        finally:
-            del layer
+        if kind == "vector" and not turbo.is_mem_uri(input_ref) and Path(input_ref).suffix.lower() != ".shp" and turbo.turbo_enabled() and turbo.has_vector_turbo():
+            mem_vec = turbo.load_mem_vector(input_ref)
+            gdf = mem_vec.gdf
+            if gdf.crs is None:
+                lonlat_bbox = mem_vec.bbox
+            elif gdf.crs.is_geographic:
+                lonlat_bbox = mem_vec.bbox
+            else:
+                b = gdf.to_crs("EPSG:4326").total_bounds
+                lonlat_bbox = [float(b[0]), float(b[1]), float(b[2]), float(b[3])] if all(math.isfinite(float(v)) for v in b) else None
+            source_crs_info = turbo._crs_meta_from_gdf(gdf, mem_vec.authid)
+        elif turbo.is_mem_uri(input_ref) and kind == "vector":
+            mem_vec = turbo.load_mem_vector(input_ref)
+            gdf = mem_vec.gdf
+            if gdf.crs is not None and not gdf.crs.is_geographic:
+                b = gdf.to_crs("EPSG:4326").total_bounds
+                lonlat_bbox = [float(b[0]), float(b[1]), float(b[2]), float(b[3])]
+            else:
+                lonlat_bbox = mem_vec.bbox
+            source_crs_info = turbo._crs_meta_from_gdf(gdf, mem_vec.authid)
+        else:
+            with _temporary_workdir() as tmp_w:
+                disk_in = turbo.materialize_to_disk(input_ref, tmp_w, "in", kind=kind)
+                layer = _open_vector(disk_in) if kind == "vector" else _open_raster(disk_in)
+                try:
+                    lonlat_bbox = _extent_in_lonlat(layer)
+                    source_crs_info = _crs_info(layer.crs())
+                finally:
+                    del layer
         recommendation = recommend_projected_crs(
             lonlat_bbox,
             zone_width=int(params.get("zone_width", 3)),
@@ -1116,7 +1192,7 @@ def reproject_layer(params: Mapping[str, Any]) -> dict[str, Any]:
                 "auto_cgcs2000 could not determine a projection from the dataset "
                 "extent. Provide target_crs explicitly.",
                 code="AUTOMATIC_CRS_UNAVAILABLE",
-                details={"path": str(input_path), "bbox_lonlat": lonlat_bbox},
+                details={"path": str(input_ref), "bbox_lonlat": lonlat_bbox},
             )
         target_crs = recommendation["authid"]
         auto_selected = recommendation
@@ -1124,47 +1200,67 @@ def reproject_layer(params: Mapping[str, Any]) -> dict[str, Any]:
         target_crs = _target_crs(target).authid() or target
 
     suffix = VECTOR_OUTPUT_SUFFIX if kind == "vector" else RASTER_OUTPUT_SUFFIX
-    output = prepare_output_path(
+    default_dir = Path(input_ref).parent if not turbo.is_mem_uri(input_ref) else None
+    default_stem = layer_stem(input_ref, "reprojected") if not turbo.is_mem_uri(input_ref) else "reprojected"
+    output = _prepare_output_ref(
         params.get("output_path"),
-        input_paths=[input_path],
-        default_dir=input_path.parent,
-        default_stem=layer_stem(input_path, "reprojected"),
+        input_paths=[input_ref],
+        default_dir=default_dir,
+        default_stem=default_stem,
         default_suffix=suffix,
         kind=kind,
     )
 
-    if kind == "vector":
-        run = run_algorithm(
-            "native:reprojectlayer",
-            {
-                "INPUT": str(input_path),
-                "TARGET_CRS": target_crs,
-                "OUTPUT": str(output),
-            },
+    if kind == "vector" and (turbo.is_mem_uri(input_ref) or Path(input_ref).suffix.lower() != ".shp"):
+        fast = turbo.fast_reproject_vector(
+            input_ref, target_crs, output, auto_selected=auto_selected
         )
-        _ensure_created(output, "native:reprojectlayer")
-        info = _vector_info(output)
-    else:
-        resampling = enum_index(
-            RESAMPLING, params.get("resampling", "nearest"), field="resampling"
-        )
-        run = run_algorithm(
-            "gdal:warpreproject",
-            {
-                "INPUT": str(input_path),
-                "TARGET_CRS": target_crs,
-                "RESAMPLING": resampling,
-                "OUTPUT": str(output),
-            },
-        )
-        _ensure_created(output, "gdal:warpreproject")
-        info = _raster_info(output)
+        if fast is not None:
+            return fast
+
+    with _temporary_workdir() as workdir:
+        disk_in = turbo.materialize_to_disk(input_ref, workdir, "reproj_in", kind=kind)
+        disk_out = workdir / f"reproj_out{suffix}" if turbo.is_mem_uri(output) else Path(output)
+        if kind == "vector":
+            run = run_algorithm(
+                "native:reprojectlayer",
+                {
+                    "INPUT": str(disk_in),
+                    "TARGET_CRS": target_crs,
+                    "OUTPUT": str(disk_out),
+                },
+            )
+            _ensure_created(disk_out, "native:reprojectlayer")
+            if turbo.is_mem_uri(output):
+                info = turbo.write_vector_mem_or_disk(turbo.load_mem_vector(disk_out, cache_file=False), output)
+            else:
+                info = _vector_info(disk_out)
+        else:
+            resampling = enum_index(
+                RESAMPLING, params.get("resampling", "nearest"), field="resampling"
+            )
+            run = run_algorithm(
+                "gdal:warpreproject",
+                {
+                    "INPUT": str(disk_in),
+                    "TARGET_CRS": target_crs,
+                    "RESAMPLING": resampling,
+                    "OUTPUT": str(disk_out),
+                },
+            )
+            _ensure_created(disk_out, "gdal:warpreproject")
+            if turbo.is_mem_uri(output):
+                info = turbo.write_raster_mem_or_disk(turbo.load_mem_raster(disk_out, cache_file=False), output)
+            else:
+                info = _raster_info(disk_out)
+        if source_crs_info is None:
+            source_crs_info = _crs_info(_crs_from_path(disk_in))
 
     return {
         **info,
         "output_path": str(output),
-        "source_path": str(input_path),
-        "source_crs": _crs_info(_crs_from_path(input_path)),
+        "source_path": str(input_ref),
+        "source_crs": source_crs_info,
         "target_crs": target_crs,
         "auto_selected": auto_selected,
         "algorithm": run.meta(),
@@ -1209,12 +1305,12 @@ def fix_geometries(params: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def buffer_layer(params: Mapping[str, Any]) -> dict[str, Any]:
-    input_path = _path(params.get("input_path"), "input_path")
-    if classify_extension(input_path) != "vector":
+    input_ref, kind = _resolve_input_ref(params.get("input_path"), "input_path")
+    if kind != "vector":
         raise ProcessingError(
             "buffer_layer requires a vector layer",
             code="WRONG_LAYER_TYPE",
-            details={"path": str(input_path)},
+            details={"path": str(input_ref)},
         )
     try:
         distance = float(params.get("distance_m", params.get("distance", 1000.0)))
@@ -1240,18 +1336,34 @@ def buffer_layer(params: Mapping[str, Any]) -> dict[str, Any]:
         JOIN_STYLES, params.get("join_style", "round"), field="join_style"
     )
 
-    output = prepare_output_path(
+    output = _prepare_output_ref(
         params.get("output_path"),
-        input_paths=[input_path],
-        default_dir=input_path.parent,
-        default_stem=layer_stem(input_path, "buffer"),
+        input_paths=[input_ref],
+        default_dir=Path(input_ref).parent if not turbo.is_mem_uri(input_ref) else None,
+        default_stem=layer_stem(input_ref, "buffer") if not turbo.is_mem_uri(input_ref) else "buffer",
         default_suffix=VECTOR_OUTPUT_SUFFIX,
         kind="vector",
     )
 
+    if end_cap == 0 and join_style == 0 and (turbo.is_mem_uri(input_ref) or Path(input_ref).suffix.lower() != ".shp"):
+        fast = turbo.fast_buffer_vector(
+            input_ref,
+            distance,
+            output,
+            segments=segments,
+            dissolve=dissolve,
+            auto_reproject=auto_reproject,
+            zone_width=int(params.get("zone_width", 3)),
+            easting_convention=str(params.get("easting_convention", "zone")),
+        )
+        if fast is not None:
+            return fast
+
     with _temporary_workdir() as workdir:
+        disk_in = turbo.materialize_to_disk(input_ref, workdir, "buf_in", kind="vector")
+        disk_out = workdir / "buf_out.gpkg" if turbo.is_mem_uri(output) else Path(output)
         working, guard, _temporary = _guard_projected(
-            input_path,
+            disk_in,
             action="buffer",
             auto_reproject=auto_reproject,
             workdir=workdir,
@@ -1267,17 +1379,20 @@ def buffer_layer(params: Mapping[str, Any]) -> dict[str, Any]:
                 "END_CAP_STYLE": end_cap,
                 "JOIN_STYLE": join_style,
                 "DISSOLVE": dissolve,
-                "OUTPUT": str(output),
+                "OUTPUT": str(disk_out),
             },
         )
-        _ensure_created(output, "native:buffer")
-        info = _vector_info(output)
-        area = _sum_area(output)
+        _ensure_created(disk_out, "native:buffer")
+        area = _sum_area(disk_out)
+        if turbo.is_mem_uri(output):
+            info = turbo.write_vector_mem_or_disk(turbo.load_mem_vector(disk_out, cache_file=False), output)
+        else:
+            info = _vector_info(disk_out)
 
     return {
         **info,
         "output_path": str(output),
-        "source_path": str(input_path),
+        "source_path": str(input_ref),
         "distance_m": distance,
         "segments": segments,
         "dissolve": dissolve,
@@ -1289,66 +1404,84 @@ def buffer_layer(params: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def clip_layer(params: Mapping[str, Any]) -> dict[str, Any]:
-    input_path = _path(params.get("input_path"), "input_path")
-    mask_path = _path(params.get("mask_path", params.get("overlay_path")), "mask_path")
-    if classify_extension(mask_path) != "vector":
+    input_ref, input_kind = _resolve_input_ref(params.get("input_path"), "input_path")
+    mask_ref, mask_kind = _resolve_input_ref(
+        params.get("mask_path", params.get("overlay_path")), "mask_path"
+    )
+    if mask_kind != "vector":
         raise ProcessingError(
             "clip mask must be a vector layer",
             code="WRONG_LAYER_TYPE",
-            details={"path": str(mask_path)},
+            details={"path": str(mask_ref)},
         )
-    input_kind = classify_extension(input_path)
     auto_fix = bool(params.get("auto_fix_geometries", True))
 
     suffix = RASTER_OUTPUT_SUFFIX if input_kind == "raster" else VECTOR_OUTPUT_SUFFIX
-    output = prepare_output_path(
+    output = _prepare_output_ref(
         params.get("output_path"),
-        input_paths=[input_path, mask_path],
-        default_dir=input_path.parent,
-        default_stem=layer_stem(input_path, "clip"),
+        input_paths=[input_ref, mask_ref],
+        default_dir=Path(input_ref).parent if not turbo.is_mem_uri(input_ref) else None,
+        default_stem=layer_stem(input_ref, "clip") if not turbo.is_mem_uri(input_ref) else "clip",
         default_suffix=suffix,
         kind=input_kind,
     )
 
+    if input_kind == "vector" and (
+        (turbo.is_mem_uri(input_ref) or Path(input_ref).suffix.lower() != ".shp")
+        and (turbo.is_mem_uri(mask_ref) or Path(mask_ref).suffix.lower() != ".shp")
+    ):
+        fast = turbo.fast_clip_vector(input_ref, mask_ref, output, auto_fix=auto_fix)
+        if fast is not None:
+            return fast
+
     with _temporary_workdir() as workdir:
-        source_crs = _crs_from_path(input_path)
+        disk_in = turbo.materialize_to_disk(input_ref, workdir, "clip_in", kind=input_kind)
+        disk_mask = turbo.materialize_to_disk(mask_ref, workdir, "clip_mask_in", kind="vector")
+        disk_out = workdir / f"clip_out{suffix}" if turbo.is_mem_uri(output) else Path(output)
+        source_crs = _crs_from_path(disk_in)
         aligned_mask, alignment, _temp_mask = _align_vector(
-            mask_path, source_crs, workdir=workdir, label="clip_mask"
+            disk_mask, source_crs, workdir=workdir, label="clip_mask"
         )
         fixed_mask, mask_report, _temp_fixed = _fix_if_needed(
             aligned_mask, auto_fix=auto_fix, workdir=workdir, label="clip_mask"
         )
         input_report: dict[str, Any] | None = None
-        source_for_clip = str(input_path)
+        source_for_clip = str(disk_in)
         if input_kind == "vector":
             source_for_clip, input_report, _temp_input = _fix_if_needed(
-                input_path, auto_fix=auto_fix, workdir=workdir, label="clip_input"
+                disk_in, auto_fix=auto_fix, workdir=workdir, label="clip_input"
             )
             algorithm_id = "native:clip"
             run = run_algorithm(
                 algorithm_id,
-                {"INPUT": source_for_clip, "OVERLAY": fixed_mask, "OUTPUT": str(output)},
+                {"INPUT": source_for_clip, "OVERLAY": fixed_mask, "OUTPUT": str(disk_out)},
             )
         else:
             algorithm_id = "gdal:cliprasterbymasklayer"
             run = run_algorithm(
                 algorithm_id,
                 {
-                    "INPUT": str(input_path),
+                    "INPUT": str(disk_in),
                     "MASK": fixed_mask,
                     "CROP_TO_CUTLINE": True,
                     "KEEP_RESOLUTION": True,
-                    "OUTPUT": str(output),
+                    "OUTPUT": str(disk_out),
                 },
             )
 
-    _ensure_created(output, algorithm_id)
-    info = _vector_info(output) if input_kind == "vector" else _raster_info(output)
+        _ensure_created(disk_out, algorithm_id)
+        if turbo.is_mem_uri(output):
+            if input_kind == "vector":
+                info = turbo.write_vector_mem_or_disk(turbo.load_mem_vector(disk_out, cache_file=False), output)
+            else:
+                info = turbo.write_raster_mem_or_disk(turbo.load_mem_raster(disk_out, cache_file=False), output)
+        else:
+            info = _vector_info(disk_out) if input_kind == "vector" else _raster_info(disk_out)
     return {
         **info,
         "output_path": str(output),
-        "source_path": str(input_path),
-        "mask_path": str(mask_path),
+        "source_path": str(input_ref),
+        "mask_path": str(mask_ref),
         "input_type": input_kind,
         "mask_alignment": alignment,
         "mask_geometry_report": mask_report,
@@ -1576,12 +1709,12 @@ def spatial_join(params: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def kernel_density(params: Mapping[str, Any]) -> dict[str, Any]:
-    input_path = _path(params.get("input_path"), "input_path")
-    if classify_extension(input_path) != "vector":
+    input_ref, in_kind = _resolve_input_ref(params.get("input_path"), "input_path")
+    if in_kind != "vector":
         raise ProcessingError(
             "kernel_density requires a vector point layer",
             code="WRONG_LAYER_TYPE",
-            details={"path": str(input_path)},
+            details={"path": str(input_ref)},
         )
     try:
         radius = float(params.get("radius", params.get("radius_m", 1000.0)))
@@ -1606,24 +1739,122 @@ def kernel_density(params: Mapping[str, Any]) -> dict[str, Any]:
         OUTPUT_VALUES, params.get("output_value", "raw"), field="output_value"
     )
     weight_field = params.get("weight_field")
+    extent = normalise_extent(params.get("extent"))
+    fill_nodata = bool(params.get("fill_nodata", False))
 
-    output = prepare_output_path(
+    output = _prepare_output_ref(
         params.get("output_path"),
-        input_paths=[input_path],
-        default_dir=input_path.parent,
-        default_stem=layer_stem(input_path, "kde"),
+        input_paths=[input_ref],
+        default_dir=Path(input_ref).parent if not turbo.is_mem_uri(input_ref) else None,
+        default_stem=layer_stem(input_ref, "kde") if not turbo.is_mem_uri(input_ref) else "kde",
         default_suffix=RASTER_OUTPUT_SUFFIX,
         kind="raster",
     )
 
+    zone_width = int(params.get("zone_width", 3))
+    easting_convention = str(params.get("easting_convention", "zone"))
+    if turbo.turbo_enabled() and turbo.has_vector_turbo() and turbo.has_scipy() and (
+        turbo.is_mem_uri(input_ref) or Path(input_ref).suffix.lower() != ".shp"
+    ):
+        try:
+            mem_in = turbo.load_mem_vector(input_ref)
+            gdf = mem_in.gdf
+            if gdf.crs is not None and gdf.crs.isValid() if hasattr(gdf.crs, "isValid") else gdf.crs is not None:
+                is_geo = bool(gdf.crs.is_geographic)
+                bbox_ll = mem_in.bbox
+                plan = geographic_guard_plan(
+                    is_geo,
+                    bbox_ll,
+                    auto_reproject=auto_reproject,
+                    zone_width=zone_width,
+                    easting_convention=easting_convention,
+                )
+                orig_crs = turbo._crs_meta_from_gdf(gdf, mem_in.authid)
+                guard = {
+                    "action": "kde",
+                    "was_geographic": plan.get("was_geographic"),
+                    "auto_reprojected": False,
+                    "original_crs": orig_crs,
+                    "recommendation": plan.get("recommended"),
+                }
+                if plan["action"] == "error":
+                    raise ProcessingError(
+                        plan["message"],
+                        code=plan.get("code", "GEOGRAPHIC_CRS_REQUIRES_PROJECTION"),
+                        details={
+                            **guard,
+                            "recommended_authid": (plan.get("recommended") or {}).get("authid"),
+                            "suggestion": "Use reproject_layer with target_crs='auto_cgcs2000' or set auto_reproject=True.",
+                        },
+                    )
+                kde_in_ref: str | Path = input_ref
+                temp_mem_uri: str | None = None
+                if plan["action"] == "reproject":
+                    target_auth = plan["recommended"]["authid"]
+                    proj_gdf = gdf.to_crs(target_auth)
+                    temp_mem_uri = f"{turbo.MEM_PREFIX}kde_guard_{id(proj_gdf)}"
+                    turbo.STORE.put_mem(
+                        temp_mem_uri,
+                        turbo.MemVector(gdf=proj_gdf, authid=target_auth, geometry_type=mem_in.geometry_type),
+                    )
+                    kde_in_ref = temp_mem_uri
+                    guard["auto_reprojected"] = True
+                    guard["applied_crs"] = turbo._crs_meta_from_gdf(proj_gdf, target_auth)
+                    avail_fields = set(proj_gdf.columns)
+                else:
+                    guard["applied_crs"] = orig_crs
+                    avail_fields = set(gdf.columns)
+                if weight_field and str(weight_field) not in avail_fields:
+                    if temp_mem_uri:
+                        turbo.STORE.delete_mem(temp_mem_uri)
+                    raise ProcessingError(
+                        f"weight_field '{weight_field}' is not present in the layer",
+                        code="INVALID_FIELD",
+                        details={
+                            "field": str(weight_field),
+                            "available": sorted(avail_fields),
+                        },
+                    )
+                try:
+                    fast = turbo.fast_kernel_density(
+                        kde_in_ref,
+                        output,
+                        radius=radius,
+                        pixel_size=pixel_size,
+                        kernel_index=kernel,
+                        output_value_index=output_value,
+                        weight_field=str(weight_field) if weight_field else None,
+                        extent=extent,
+                        fill_nodata=fill_nodata,
+                    )
+                finally:
+                    if temp_mem_uri:
+                        turbo.STORE.delete_mem(temp_mem_uri)
+                if fast is not None:
+                    return {
+                        **fast,
+                        "source_path": str(input_ref),
+                        "weight_field": weight_field,
+                        "kernel": params.get("kernel", "quartic"),
+                        "output_value": params.get("output_value", "raw"),
+                        "distance_unit": (fast.get("crs") or {}).get("map_units"),
+                        "crs_guard": guard,
+                    }
+        except ProcessingError:
+            raise
+        except Exception:
+            pass
+
     with _temporary_workdir() as workdir:
+        disk_in = turbo.materialize_to_disk(input_ref, workdir, "kde_in", kind="vector")
+        disk_out = workdir / "kde_out.tif" if turbo.is_mem_uri(output) else Path(output)
         working, guard, _temp = _guard_projected(
-            input_path,
+            disk_in,
             action="kde",
             auto_reproject=auto_reproject,
             workdir=workdir,
-            zone_width=int(params.get("zone_width", 3)),
-            easting_convention=str(params.get("easting_convention", "zone")),
+            zone_width=zone_width,
+            easting_convention=easting_convention,
         )
         if weight_field:
             layer = _open_vector(working)
@@ -1646,18 +1877,21 @@ def kernel_density(params: Mapping[str, Any]) -> dict[str, Any]:
             "PIXEL_SIZE": pixel_size,
             "KERNEL": kernel,
             "OUTPUT_VALUE": output_value,
-            "OUTPUT": str(output),
+            "OUTPUT": str(disk_out),
         }
         if weight_field:
             algorithm_params["WEIGHT_FIELD"] = str(weight_field)
         run = run_algorithm("qgis:heatmapkerneldensityestimation", algorithm_params)
 
-    _ensure_created(output, "qgis:heatmapkerneldensityestimation")
-    info = _raster_info(output)
+        _ensure_created(disk_out, "qgis:heatmapkerneldensityestimation")
+        if turbo.is_mem_uri(output):
+            info = turbo.write_raster_mem_or_disk(turbo.load_mem_raster(disk_out, cache_file=False), output)
+        else:
+            info = _raster_info(disk_out)
     return {
         **info,
         "output_path": str(output),
-        "source_path": str(input_path),
+        "source_path": str(input_ref),
         "radius": radius,
         "pixel_size": pixel_size,
         "weight_field": weight_field,
@@ -1670,15 +1904,15 @@ def kernel_density(params: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def zonal_statistics(params: Mapping[str, Any]) -> dict[str, Any]:
-    polygon_path = _path(
+    polygon_ref, poly_kind = _resolve_input_ref(
         params.get("polygon_path", params.get("input_path")), "polygon_path"
     )
-    raster_path = _path(params.get("raster_path"), "raster_path")
-    if classify_extension(polygon_path) != "vector":
+    raster_ref, ras_kind = _resolve_input_ref(params.get("raster_path"), "raster_path")
+    if poly_kind != "vector":
         raise ProcessingError(
             "polygon_path must be a vector layer", code="WRONG_LAYER_TYPE"
         )
-    if classify_extension(raster_path) != "raster":
+    if ras_kind != "raster":
         raise ProcessingError(
             "raster_path must be a raster layer", code="WRONG_LAYER_TYPE"
         )
@@ -1695,53 +1929,68 @@ def zonal_statistics(params: Mapping[str, Any]) -> dict[str, Any]:
     labels = statistics_labels(requested_statistics)
     prefix = str(params.get("column_prefix", "z_"))
 
-    output = prepare_output_path(
+    output = _prepare_output_ref(
         params.get("output_path"),
-        input_paths=[polygon_path, raster_path],
-        default_dir=polygon_path.parent,
-        default_stem=layer_stem(polygon_path, "zonal"),
+        input_paths=[polygon_ref, raster_ref],
+        default_dir=Path(polygon_ref).parent if not turbo.is_mem_uri(polygon_ref) else None,
+        default_stem=layer_stem(polygon_ref, "zonal") if not turbo.is_mem_uri(polygon_ref) else "zonal",
         default_suffix=VECTOR_OUTPUT_SUFFIX,
         kind="vector",
     )
 
-    raster_layer = _open_raster(raster_path)
-    try:
-        band_count = int(raster_layer.bandCount())
-    finally:
-        del raster_layer
+    if turbo.is_mem_uri(raster_ref):
+        band_count = 1
+    else:
+        raster_layer = _open_raster(raster_ref)
+        try:
+            band_count = int(raster_layer.bandCount())
+        finally:
+            del raster_layer
     if band > band_count:
         raise ProcessingError(
             f"band {band} does not exist (raster has {band_count} band(s))",
             code="INVALID_BAND",
-            details={"band": band, "band_count": band_count, "raster_path": str(raster_path)},
+            details={"band": band, "band_count": band_count, "raster_path": str(raster_ref)},
         )
 
-    polygon_crs = _crs_from_path(polygon_path)
+    if band == 1 and (turbo.is_mem_uri(polygon_ref) or Path(polygon_ref).suffix.lower() != ".shp"):
+        fast = turbo.fast_zonal_statistics(
+            polygon_ref, raster_ref, output, statistics=labels, prefix=prefix
+        )
+        if fast is not None:
+            return fast
+
     with _temporary_workdir() as workdir:
+        disk_poly = turbo.materialize_to_disk(polygon_ref, workdir, "zonal_poly", kind="vector")
+        disk_ras = turbo.materialize_to_disk(raster_ref, workdir, "zonal_ras", kind="raster")
+        disk_out = workdir / "zonal_out.gpkg" if turbo.is_mem_uri(output) else Path(output)
+        polygon_crs = _crs_from_path(disk_poly)
         aligned_raster, alignment, _temp = _align_raster(
-            raster_path, polygon_crs, workdir=workdir, label="zonal_raster"
+            disk_ras, polygon_crs, workdir=workdir, label="zonal_raster"
         )
         run = run_algorithm(
             "native:zonalstatisticsfb",
             {
-                "INPUT": str(polygon_path),
+                "INPUT": str(disk_poly),
                 "INPUT_RASTER": aligned_raster,
                 "RASTER_BAND": band,
                 "COLUMN_PREFIX": prefix,
                 "STATISTICS": stats,
-                "OUTPUT": str(output),
+                "OUTPUT": str(disk_out),
             },
         )
-
-    _ensure_created(output, "native:zonalstatisticsfb")
-    info = _vector_info(output)
+        _ensure_created(disk_out, "native:zonalstatisticsfb")
+        if turbo.is_mem_uri(output):
+            info = turbo.write_vector_mem_or_disk(turbo.load_mem_vector(disk_out, cache_file=False), output)
+        else:
+            info = _vector_info(disk_out)
     available = set(info.get("fields") or [])
     columns = [f"{prefix}{label}" for label in labels]
     return {
         **info,
         "output_path": str(output),
-        "polygon_path": str(polygon_path),
-        "raster_path": str(raster_path),
+        "polygon_path": str(polygon_ref),
+        "raster_path": str(raster_ref),
         "band": band,
         "statistics": labels,
         "column_prefix": prefix,
@@ -1752,20 +2001,73 @@ def zonal_statistics(params: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _resolve_raster_layers(raw_layers: Any) -> list[tuple[str, Path]]:
+def _resolve_raster_layers(raw_layers: Any) -> list[tuple[str, str | Path]]:
     if isinstance(raw_layers, Mapping):
-        return [
-            (str(key), _path(value, f"layers[{key}]"))
-            for key, value in raw_layers.items()
-        ]
+        resolved: list[tuple[str, str | Path]] = []
+        for key, value in raw_layers.items():
+            ref, kind = _resolve_input_ref(value, f"layers[{key}]")
+            if kind != "raster":
+                raise ProcessingError(
+                    f"layers[{key}] is not a raster",
+                    code="WRONG_LAYER_TYPE",
+                    details={"path": str(ref)},
+                )
+            resolved.append((str(key), ref))
+        return resolved
     if isinstance(raw_layers, (list, tuple)) and raw_layers:
-        return [
-            (Path(str(value)).stem, _path(value, "layers")) for value in raw_layers
-        ]
+        resolved_list: list[tuple[str, str | Path]] = []
+        for value in raw_layers:
+            ref, kind = _resolve_input_ref(value, "layers")
+            if kind != "raster":
+                raise ProcessingError(
+                    f"layers entry is not a raster: {ref}",
+                    code="WRONG_LAYER_TYPE",
+                    details={"path": str(ref)},
+                )
+            name = str(value).rsplit("/", 1)[-1] if turbo.is_mem_uri(value) else Path(str(value)).stem
+            resolved_list.append((name, ref))
+        return resolved_list
     raise ProcessingError(
         "layers must be a non-empty list of raster paths or a name->path mapping",
         code="MISSING_PARAMETER",
     )
+
+
+def normalize_raster_expression(expression: str) -> str:
+    """Rewrite common math functions into QGIS raster calculator operators.
+
+    QGIS 3.44 ``native:rastercalc`` and ``qgis:rastercalculator`` reject
+    ``exp(x)`` with a parse error even though ``ln(x)`` and ``^`` work
+    natively.  Convert balanced ``exp(...)`` calls to Euler's power syntax.
+    """
+
+    result = str(expression)
+    lower = result.lower()
+    idx = 0
+    while True:
+        pos = lower.find("exp(", idx)
+        if pos < 0:
+            break
+        if pos > 0 and (lower[pos - 1].isalnum() or lower[pos - 1] in "_@"):
+            idx = pos + 4
+            continue
+        depth = 1
+        cursor = pos + 4
+        while cursor < len(result) and depth > 0:
+            ch = result[cursor]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            cursor += 1
+        if depth != 0:
+            break
+        inner = result[pos + 4 : cursor - 1]
+        replacement = f"(2.718281828459045 ^ ({inner}))"
+        result = result[:pos] + replacement + result[cursor:]
+        lower = result.lower()
+        idx = pos + len(replacement)
+    return result
 
 
 def quote_expression_for_native(expression: str, aliases: Iterable[str]) -> str:
@@ -1813,20 +2115,14 @@ def raster_calculator(params: Mapping[str, Any]) -> dict[str, Any]:
     expression = params.get("expression")
     if not expression or not str(expression).strip():
         raise ProcessingError("expression is required", code="MISSING_PARAMETER")
-    expression = str(expression)
+    raw_expression = str(expression)
+    expression = normalize_raster_expression(raw_expression)
 
-    for label, path in ordered:
-        if classify_extension(path) != "raster":
-            raise ProcessingError(
-                f"layers[{label}] is not a raster",
-                code="WRONG_LAYER_TYPE",
-                details={"path": str(path)},
-            )
-
-    output = prepare_output_path(
+    first_ref = ordered[0][1]
+    output = _prepare_output_ref(
         params.get("output_path"),
         input_paths=[path for _, path in ordered],
-        default_dir=ordered[0][1].parent,
+        default_dir=Path(first_ref).parent if not turbo.is_mem_uri(first_ref) else None,
         default_stem="raster_calculator",
         default_suffix=RASTER_OUTPUT_SUFFIX,
         kind="raster",
@@ -1847,84 +2143,101 @@ def raster_calculator(params: Mapping[str, Any]) -> dict[str, Any]:
             params.get("crs")
         )
 
+    fast = turbo.fast_raster_calculator(
+        ordered,
+        raw_expression,
+        output,
+        extent=extent,
+        cell_size=cell_size,
+        crs_authid=crs_authid,
+    )
+    if fast is not None:
+        return fast
+
     from qgis.core import QgsProject, QgsRasterLayer
 
-    project = QgsProject.instance()
-    added: list[str] = []
-    layer_objects = []
-    try:
-        for alias, path in ordered:
-            layer = QgsRasterLayer(str(path), alias, "gdal")
-            if not layer.isValid():
-                raise ProcessingError(
-                    f"Could not load raster layer: {path}",
-                    code="LAYER_LOAD_ERROR",
-                    details={"path": str(path)},
-                )
-            project.addMapLayer(layer)
-            added.append(layer.id())
-            layer_objects.append(layer)
-
-        extent_value = _extent_argument(extent)
-        native_expression = quote_expression_for_native(
-            expression, [alias for alias, _ in ordered]
-        )
-        algorithm_id = "native:rastercalc"
-        algorithm_params: dict[str, Any] = {
-            "LAYERS": layer_objects,
-            "EXPRESSION": native_expression,
-            "OUTPUT": str(output),
-        }
-        if extent_value is not None:
-            algorithm_params["EXTENT"] = extent_value
-        if cell_size is not None:
-            algorithm_params["CELL_SIZE"] = cell_size
-        if crs_authid:
-            algorithm_params["CRS"] = crs_authid
-        try:
-            run = run_algorithm(algorithm_id, algorithm_params)
-        except ProcessingError:
-            # QGIS' Python calculator is more forgiving about expression syntax
-            # but requires an explicit cell size.
-            fallback_size = cell_size
-            if fallback_size is None:
-                try:
-                    fallback_size = float(layer_objects[0].rasterUnitsPerPixelX())
-                except Exception:
-                    fallback_size = 1.0
-            # qgis:rastercalculator resolves refs from the data source basename,
-            # so rewrite caller aliases to file stems for the fallback path.
-            fallback_expression = expression
-            for alias, path in ordered:
-                stem = Path(path).stem
-                if alias != stem:
-                    fallback_expression = fallback_expression.replace(
-                        f"{alias}@", f"{stem}@"
-                    )
-            _remove_dataset(output)
-            algorithm_id = "qgis:rastercalculator"
-            fallback_params: dict[str, Any] = {
-                "LAYERS": layer_objects,
-                "EXPRESSION": fallback_expression,
-                "CELLSIZE": fallback_size,
-                "OUTPUT": str(output),
-            }
-            if extent_value is not None:
-                fallback_params["EXTENT"] = extent_value
-            if crs_authid:
-                fallback_params["CRS"] = crs_authid
-            run = run_algorithm(algorithm_id, fallback_params)
-    finally:
-        for layer_id in added:
+    with _temporary_workdir() as workdir:
+        disk_ordered = [
+            (alias, turbo.materialize_to_disk(ref, workdir, f"rc_{idx}", kind="raster"))
+            for idx, (alias, ref) in enumerate(ordered)
+        ]
+        disk_out = workdir / "rc_out.tif" if turbo.is_mem_uri(output) else Path(output)
+        with turbo.QT_SINGLETON_LOCK:
+            project = QgsProject.instance()
+            added: list[str] = []
+            layer_objects = []
             try:
-                project.removeMapLayer(layer_id)
-            except Exception:
-                pass
-        for layer in layer_objects:
-            del layer
+                for alias, path in disk_ordered:
+                    layer = QgsRasterLayer(str(path), alias, "gdal")
+                    if not layer.isValid():
+                        raise ProcessingError(
+                            f"Could not load raster layer: {path}",
+                            code="LAYER_LOAD_ERROR",
+                            details={"path": str(path)},
+                        )
+                    project.addMapLayer(layer)
+                    added.append(layer.id())
+                    layer_objects.append(layer)
 
-    _ensure_created(output, algorithm_id)
-    info = _raster_info(output)
+                extent_value = _extent_argument(extent)
+                native_expression = quote_expression_for_native(
+                    expression, [alias for alias, _ in disk_ordered]
+                )
+                algorithm_id = "native:rastercalc"
+                algorithm_params: dict[str, Any] = {
+                    "LAYERS": layer_objects,
+                    "EXPRESSION": native_expression,
+                    "OUTPUT": str(disk_out),
+                }
+                if extent_value is not None:
+                    algorithm_params["EXTENT"] = extent_value
+                if cell_size is not None:
+                    algorithm_params["CELL_SIZE"] = cell_size
+                if crs_authid:
+                    algorithm_params["CRS"] = crs_authid
+                try:
+                    run = run_algorithm(algorithm_id, algorithm_params)
+                except ProcessingError:
+                    fallback_size = cell_size
+                    if fallback_size is None:
+                        try:
+                            fallback_size = float(layer_objects[0].rasterUnitsPerPixelX())
+                        except Exception:
+                            fallback_size = 1.0
+                    fallback_expression = expression
+                    for alias, path in disk_ordered:
+                        stem = Path(path).stem
+                        if alias != stem:
+                            fallback_expression = fallback_expression.replace(
+                                f"{alias}@", f"{stem}@"
+                            )
+                    _remove_dataset(disk_out)
+                    algorithm_id = "qgis:rastercalculator"
+                    fallback_params: dict[str, Any] = {
+                        "LAYERS": layer_objects,
+                        "EXPRESSION": fallback_expression,
+                        "CELLSIZE": fallback_size,
+                        "OUTPUT": str(disk_out),
+                    }
+                    if extent_value is not None:
+                        fallback_params["EXTENT"] = extent_value
+                    if crs_authid:
+                        fallback_params["CRS"] = crs_authid
+                    run = run_algorithm(algorithm_id, fallback_params)
+            finally:
+                for layer_id in added:
+                    try:
+                        project.removeMapLayer(layer_id)
+                    except Exception:
+                        pass
+                for layer in layer_objects:
+                    del layer
+
+        _ensure_created(disk_out, algorithm_id)
+        if turbo.is_mem_uri(output):
+            info = turbo.write_raster_mem_or_disk(turbo.load_mem_raster(disk_out, cache_file=False), output)
+        else:
+            info = _raster_info(disk_out)
     return {
         **info,
         "output_path": str(output),
@@ -2035,6 +2348,7 @@ def _match_score(algorithm, keyword: str) -> int:
 
 
 def search_qgis_algorithms(params: Mapping[str, Any]) -> dict[str, Any]:
+    from gismap_mcp.qgis_worker import workflow
     from qgis.core import QgsApplication
 
     registry = QgsApplication.processingRegistry()
@@ -2051,16 +2365,27 @@ def search_qgis_algorithms(params: Mapping[str, Any]) -> dict[str, Any]:
         raise ProcessingError("limit must be an integer", code="INVALID_PARAMETER") from exc
     limit = max(1, min(limit, 200))
 
+    synthetic = workflow.synthetic_algorithm_summaries(include_parameters=include_parameters)
+    synthetic_by_id = {entry["id"]: entry for entry in synthetic}
+
     if algorithm_id:
-        algorithm = registry.algorithmById(str(algorithm_id))
+        aid = str(algorithm_id)
+        if aid in synthetic_by_id:
+            return {
+                "query": {"algorithm_id": aid},
+                "total_matched": 1,
+                "count": 1,
+                "algorithms": [synthetic_by_id[aid]],
+            }
+        algorithm = registry.algorithmById(aid)
         if algorithm is None:
             raise ProcessingError(
                 f"Unknown QGIS algorithm: {algorithm_id}",
                 code="ALGORITHM_NOT_FOUND",
-                details={"algorithm_id": str(algorithm_id)},
+                details={"algorithm_id": aid},
             )
         return {
-            "query": {"algorithm_id": str(algorithm_id)},
+            "query": {"algorithm_id": aid},
             "total_matched": 1,
             "count": 1,
             "algorithms": [_algorithm_summary(algorithm, include_parameters=True)],
@@ -2068,7 +2393,16 @@ def search_qgis_algorithms(params: Mapping[str, Any]) -> dict[str, Any]:
 
     keyword = str(params.get("keyword") or "").strip()
     provider_filter = str(params.get("provider") or "").strip().lower()
-    matches: list[tuple[int, Any]] = []
+    matches: list[tuple[int, dict[str, Any] | None, Any | None, str]] = []
+
+    if not provider_filter or provider_filter in {"gismap", "gismap turbo"}:
+        terms = [t for t in keyword.lower().split() if t]
+        for entry in synthetic:
+            hay = " ".join([entry["id"], entry["display_name"], entry["short_description"], entry["group"]]).lower()
+            if not terms or all(t in hay for t in terms):
+                score = 200 if keyword and keyword.lower() in entry["id"] else 5
+                matches.append((score, entry, None, entry["id"]))
+
     for algorithm in registry.algorithms():
         provider = algorithm.provider()
         provider_id = provider.id().lower() if provider is not None else ""
@@ -2077,9 +2411,9 @@ def search_qgis_algorithms(params: Mapping[str, Any]) -> dict[str, Any]:
             continue
         score = _match_score(algorithm, keyword)
         if score:
-            matches.append((score, algorithm))
+            matches.append((score, None, algorithm, algorithm.id()))
 
-    matches.sort(key=lambda item: (-item[0], item[1].id()))
+    matches.sort(key=lambda item: (-item[0], item[3]))
     selected = matches[:limit]
     return {
         "query": {
@@ -2090,8 +2424,8 @@ def search_qgis_algorithms(params: Mapping[str, Any]) -> dict[str, Any]:
         "total_matched": len(matches),
         "count": len(selected),
         "algorithms": [
-            _algorithm_summary(algorithm, include_parameters=include_parameters)
-            for _, algorithm in selected
+            premade if premade is not None else _algorithm_summary(algo, include_parameters=include_parameters)
+            for _, premade, algo, _ in selected
         ],
     }
 
@@ -2211,6 +2545,133 @@ def _summarize_output_value(value: Any) -> Any:
     return _json_safe(value)
 
 
+def _parse_qgis_extent_string(raw: Any) -> list[float] | None:
+    """Parse QGIS Processing ``xmin,xmax,ymin,ymax [CRS]`` string into ``[xmin, ymin, xmax, ymax]``."""
+
+    if not isinstance(raw, str):
+        return None
+    head = raw.split("[", 1)[0].strip()
+    parts = [p.strip() for p in head.split(",") if p.strip()]
+    if len(parts) != 4:
+        return None
+    try:
+        xmin, xmax, ymin, ymax = (float(p) for p in parts)
+    except ValueError:
+        return None
+    if xmin < xmax and ymin < ymax:
+        return [xmin, ymin, xmax, ymax]
+    return None
+
+
+def _try_fast_qgis_algorithm(
+    algorithm_id: str,
+    parameters: Mapping[str, Any],
+    assigned_output: str | None,
+    algorithm_display_name: str,
+    provider_id: str | None,
+) -> dict[str, Any] | None:
+    if not turbo.turbo_enabled():
+        return None
+    out_val = parameters.get("OUTPUT")
+    if not isinstance(out_val, str) or not out_val:
+        return None
+
+    fast_res: dict[str, Any] | None = None
+    aid = algorithm_id.lower()
+    if aid == "gdal:proximity":
+        if (
+            int(parameters.get("BAND", 1)) == 1
+            and int(parameters.get("UNITS", 0)) in (0, 1)
+            and int(parameters.get("DATA_TYPE", 5)) in (5, 6)
+        ):
+            fast_res = turbo.fast_proximity(
+                parameters.get("INPUT", ""),
+                out_val,
+                values=str(parameters.get("VALUES", "1")),
+                units=int(parameters.get("UNITS", 0)),
+                max_distance=float(parameters.get("MAX_DISTANCE", 0.0) or 0.0),
+            )
+    elif aid == "native:fillnodata":
+        if int(parameters.get("BAND", 1)) == 1 and parameters.get("FILL_VALUE") is not None:
+            fast_res = turbo.fast_fillnodata(
+                parameters.get("INPUT", ""),
+                out_val,
+                fill_value=float(parameters.get("FILL_VALUE", 0.0)),
+            )
+    elif aid == "native:countpointsinpolygon":
+        if not parameters.get("WEIGHT") and not parameters.get("CLASSFIELD"):
+            fast_res = turbo.fast_count_points_in_polygon(
+                parameters.get("POLYGONS", ""),
+                parameters.get("POINTS", ""),
+                out_val,
+                field_name=str(parameters.get("FIELD", "NUMPOINTS") or "NUMPOINTS"),
+            )
+    elif aid == "gdal:rasterize":
+        ext = _parse_qgis_extent_string(parameters.get("EXTENT"))
+        burn = parameters.get("BURN")
+        if (
+            ext is not None
+            and burn is not None
+            and not parameters.get("FIELD")
+            and int(parameters.get("UNITS", 0)) == 1
+            and parameters.get("WIDTH")
+            and parameters.get("WIDTH") == parameters.get("HEIGHT")
+        ):
+            fast_res = turbo.fast_rasterize_vector(
+                parameters.get("INPUT", ""),
+                out_val,
+                extent=ext,
+                pixel_size=float(parameters["WIDTH"]),
+                burn=float(burn),
+                init=float(parameters.get("INIT", 0.0) or 0.0),
+                nodata=float(parameters.get("NODATA", 255.0) if parameters.get("NODATA") is not None else 255.0),
+                data_type=int(parameters.get("DATA_TYPE", 0)),
+            )
+    elif aid == "gdal:cliprasterbymasklayer":
+        if not bool(parameters.get("CROP_TO_CUTLINE", False)):
+            nd = parameters.get("NODATA")
+            fast_res = turbo.fast_clip_raster(
+                parameters.get("INPUT", ""),
+                parameters.get("MASK", ""),
+                out_val,
+                nodata=float(nd) if nd is not None else turbo.DEFAULT_RASTER_NODATA,
+                crop_to_cutline=False,
+            )
+    elif aid == "gdal:warpreproject":
+        ext = _parse_qgis_extent_string(parameters.get("TARGET_EXTENT"))
+        fast_res = turbo.fast_warp_raster(
+            parameters.get("INPUT", ""),
+            out_val,
+            source_crs=parameters.get("SOURCE_CRS"),
+            target_crs=parameters.get("TARGET_CRS"),
+            resampling=int(parameters.get("RESAMPLING", 0) or 0),
+            nodata=float(parameters["NODATA"]) if parameters.get("NODATA") is not None else None,
+            target_resolution=float(parameters["TARGET_RESOLUTION"]) if parameters.get("TARGET_RESOLUTION") is not None else None,
+            target_extent=ext,
+            data_type=int(parameters.get("DATA_TYPE", 0) or 0),
+        )
+    elif aid == "native:slope":
+        fast_res = turbo.fast_slope(
+            parameters.get("INPUT", ""),
+            out_val,
+            z_factor=float(parameters.get("Z_FACTOR", 1.0) or 1.0),
+        )
+
+    if fast_res is None:
+        return None
+    out_summary = fast_res.get("outputs", {}).get("OUTPUT") or fast_res
+    return {
+        "algorithm_id": algorithm_id,
+        "display_name": algorithm_display_name,
+        "provider": provider_id,
+        "outputs": {"OUTPUT": out_summary},
+        "output_paths": [str(out_val)],
+        "assigned_output_parameter": assigned_output,
+        "parameters_used": {key: _json_safe(value) for key, value in parameters.items()},
+        "algorithm": fast_res["algorithm"],
+    }
+
+
 def run_qgis_algorithm(params: Mapping[str, Any]) -> dict[str, Any]:
     algorithm_id = str(params.get("algorithm_id") or "").strip()
     if not algorithm_id:
@@ -2218,6 +2679,16 @@ def run_qgis_algorithm(params: Mapping[str, Any]) -> dict[str, Any]:
     raw_parameters = params.get("parameters") or {}
     if not isinstance(raw_parameters, Mapping):
         raise ProcessingError("parameters must be a JSON object", code="INVALID_PARAMETER")
+
+    if algorithm_id == "gismap:workflow":
+        from gismap_mcp.qgis_worker import workflow
+
+        return workflow.run_workflow(raw_parameters)
+    if algorithm_id == "gismap:batch":
+        from gismap_mcp.qgis_worker import workflow
+
+        return workflow.run_batch(raw_parameters)
+
     parameters = {str(key): value for key, value in raw_parameters.items()}
 
     from qgis.core import QgsApplication
@@ -2296,6 +2767,7 @@ def run_qgis_algorithm(params: Mapping[str, Any]) -> dict[str, Any]:
             )
 
     prepared_outputs: list[str] = []
+    mem_outputs: dict[str, tuple[str, str]] = {}
     for parameter in destination_params:
         name = parameter.name()
         value = parameters.get(name)
@@ -2307,12 +2779,19 @@ def run_qgis_algorithm(params: Mapping[str, Any]) -> dict[str, Any]:
                 code="INVALID_PARAMETER",
             )
         text = str(value)
+        if turbo.is_mem_uri(text):
+            assert_output_not_input(text, input_paths)
+            turbo.STORE.invalidate_path(text)
+            suffix = _destination_suffix(parameter)
+            kind = output_kind_for_suffix(suffix) or "vector"
+            mem_outputs[name] = (text, kind)
+            prepared_outputs.append(text)
+            continue
         if text.startswith("memory:") or "|" in text:
             continue
         suffix = _destination_suffix(parameter)
         kind = output_kind_for_suffix(Path(text).suffix) or output_kind_for_suffix(suffix)
         if kind is None:
-            # Non-spatial destination (CSV/PDF/...): protect inputs, create dirs.
             assert_output_not_input(text, input_paths)
             prepared = Path(text).expanduser().resolve()
             prepared.parent.mkdir(parents=True, exist_ok=True)
@@ -2328,17 +2807,48 @@ def run_qgis_algorithm(params: Mapping[str, Any]) -> dict[str, Any]:
         parameters[name] = str(prepared)
         prepared_outputs.append(str(prepared))
 
-    run = run_algorithm(algorithm_id, parameters)
-    for path in prepared_outputs:
-        _ensure_created(path, algorithm_id)
-
     provider = algorithm.provider()
+    provider_id = provider.id() if provider is not None else None
+    fast = _try_fast_qgis_algorithm(
+        algorithm_id, parameters, assigned_output, algorithm.displayName(), provider_id
+    )
+    if fast is not None:
+        return fast
+
+    with _temporary_workdir() as workdir:
+        qgis_params = dict(parameters)
+        for key, val in list(qgis_params.items()):
+            if key not in destination_names and isinstance(val, str) and turbo.is_mem_uri(val):
+                obj = turbo.STORE.get_mem(val)
+                if obj is None:
+                    raise ProcessingError(f"Virtual layer not found: {val}", code="LAYER_NOT_FOUND")
+                k = "raster" if isinstance(obj, turbo.MemRaster) else "vector"
+                qgis_params[key] = str(turbo.materialize_to_disk(val, workdir, f"arg_{key}", kind=k))
+        temp_out_map: dict[str, tuple[str, str, Path]] = {}
+        for name, (mem_uri, kind) in mem_outputs.items():
+            ext = RASTER_OUTPUT_SUFFIX if kind == "raster" else VECTOR_OUTPUT_SUFFIX
+            disk_tmp = workdir / f"out_{name}{ext}"
+            qgis_params[name] = str(disk_tmp)
+            temp_out_map[name] = (mem_uri, kind, disk_tmp)
+
+        run = run_algorithm(algorithm_id, qgis_params)
+        for name, (mem_uri, kind, disk_tmp) in temp_out_map.items():
+            _ensure_created(disk_tmp, algorithm_id)
+            if kind == "raster":
+                info = turbo.write_raster_mem_or_disk(turbo.load_mem_raster(disk_tmp, cache_file=False), mem_uri)
+            else:
+                info = turbo.write_vector_mem_or_disk(turbo.load_mem_vector(disk_tmp, cache_file=False), mem_uri)
+            run.result[name] = info
+        for path in prepared_outputs:
+            if not turbo.is_mem_uri(path):
+                _ensure_created(path, algorithm_id)
+
     return {
         "algorithm_id": algorithm_id,
         "display_name": algorithm.displayName(),
-        "provider": provider.id() if provider is not None else None,
+        "provider": provider_id,
         "outputs": {
-            name: _summarize_output_value(value)
+            name: _summarize_output_value(value) if not isinstance(value, dict) else value
             for name, value in run.result.items()
         },
         "output_paths": prepared_outputs,

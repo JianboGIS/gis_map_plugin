@@ -1032,3 +1032,145 @@ def test_hidden_layer_is_excluded_from_legend(backend, sample_data, tmp_path):
         "export_map", {"project_path": created["project_path"], "formats": ["png"], "dpi": 200}
     )
     assert exported["ok"] is True
+
+
+def test_projected_cgcs2000_layout_uses_projected_extent_and_degree_grid(
+    backend, tmp_path
+):
+    """Projected CGCS2000 layers must zoom to metres while keeping degree grids (ISSUE-057)."""
+
+    poly = _write_geojson(
+        tmp_path / "src" / "hunan_box.geojson",
+        [
+            {
+                "type": "Feature",
+                "properties": {"name": "\u957f\u682a\u6f6d"},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[112.6, 27.6], [113.6, 27.6], [113.6, 28.5], [112.6, 28.5], [112.6, 27.6]]],
+                },
+            }
+        ],
+    )
+    projected = tmp_path / "proj" / "regions_4526.gpkg"
+    backend.execute(
+        "reproject_layer",
+        {
+            "input_path": str(poly),
+            "target_crs": "EPSG:4526",
+            "output_path": str(projected),
+        },
+    )
+    project = tmp_path / "proj_layout" / "map.qgz"
+    created = backend.execute(
+        "create_map_layout",
+        {
+            "layers": [
+                {
+                    "path": str(projected),
+                    "name": "Regions",
+                    "style": {"renderer": "single", "color": "#2C7FB8", "stroke_color": "#0F172A"},
+                }
+            ],
+            "project_path": str(project),
+            "preset": "cn_journal_double",
+            "title": TITLE,
+        },
+    )
+    assert created["compliance_notice"]["code"] == "CHINA_MAP_COMPLIANCE"
+    map_report = created["layout"]["maps"][0]
+    assert map_report["extent"][0] > 1_000_000.0
+    assert map_report["grid"]["interval_deg"] <= 5.0
+    assert map_report["scale_bar"]["units"] == "km"
+
+    exported = backend.execute(
+        "export_map", {"project_path": str(project), "formats": ["png"], "dpi": 150}
+    )
+    assert exported["ok"] is True
+    png_path = Path(exported["exports"][0]["path"])
+
+    from PIL import Image
+
+    with Image.open(png_path) as image:
+        rgb = image.convert("RGB")
+        w, h = rgb.size
+        # Sample inside the map frame center (not legend/title) to verify rendered polygons.
+        non_white = 0
+        for y in range(int(h * 0.18), int(h * 0.58), 6):
+            for x in range(int(w * 0.15), int(w * 0.85), 6):
+                r, g, b = rgb.getpixel((x, y))
+                if r < 245 or g < 245 or b < 245:
+                    non_white += 1
+        assert non_white > 100
+    assert backend.stray_stdout() == []
+
+
+def test_raster_calculator_exp_and_paletted_portrait_layout(
+    backend, sample_data, tmp_path
+):
+    """Bridge hardening: exp() in raster_calculator + paletted raster labels + portrait preset."""
+
+    if sample_data["raster"] is None:
+        pytest.skip("gdal_rasterize unavailable to build test raster")
+
+    decay = tmp_path / "rasters" / "decay.tif"
+    calc = backend.execute(
+        "raster_calculator",
+        {
+            "layers": {"dem": str(sample_data["raster"])},
+            "expression": "100 * exp(-dem@1 / 20)",
+            "output_path": str(decay),
+        },
+    )
+    assert Path(calc["output_path"]).is_file()
+
+    # Reclassify decay into discrete integer classes 0 and 1 via raster_calculator
+    classes_tif = tmp_path / "rasters" / "classes.tif"
+    backend.execute(
+        "raster_calculator",
+        {
+            "layers": {"d": str(decay)},
+            "expression": "(d@1 >= 50) * 1",
+            "output_path": str(classes_tif),
+        },
+    )
+
+    project = tmp_path / "paletted" / "map.qgz"
+    created = backend.execute(
+        "create_map_layout",
+        {
+            "layers": [
+                {
+                    "path": str(sample_data["points"]),
+                    "name": "Cities",
+                    "style": {"renderer": "single", "color": "transparent", "stroke_color": "#0F172A", "stroke_width": 0.4},
+                },
+                {
+                    "path": str(classes_tif),
+                    "name": "Classified Zone",
+                    "style": {
+                        "renderer": "paletted",
+                        "classes": [
+                            {"value": 0, "color": "#CBD5E1", "label": "Zone Low"},
+                            {"value": 1, "color": "#1E3A8A", "label": "Zone High"},
+                        ],
+                    },
+                },
+            ],
+            "project_path": str(project),
+            "preset": "cn_journal_double_portrait",
+            "title": TITLE,
+        },
+    )
+    assert created["preset"] == "cn_journal_double_portrait"
+    assert created["layers"][1]["style"]["renderer"] == "paletted"
+    assert [c["label"] for c in created["layers"][1]["style"]["classes"]] == ["Zone Low", "Zone High"]
+    assert created["layout"]["all_items_within_page"] is True
+
+    exported = backend.execute(
+        "export_map",
+        {"project_path": str(project), "formats": ["png"], "dpi": 150},
+    )
+    assert exported["ok"] is True
+    assert exported["raster_checks_ok"] is True
+    assert backend.stray_stdout() == []

@@ -182,6 +182,25 @@ class BackendManager:
                 self._backend = self._factory()
             return self._backend
 
+    def prewarm(self) -> None:
+        """Start warming the backend on a daemon thread without blocking callers."""
+
+        def _warm() -> None:
+            try:
+                backend = self.get()
+                prewarm_fn = getattr(backend, "prewarm", None)
+                if callable(prewarm_fn):
+                    prewarm_fn()
+                else:
+                    start_fn = getattr(backend, "start", None)
+                    if callable(start_fn):
+                        start_fn()
+            except Exception:
+                LOGGER.debug("Background backend prewarm failed", exc_info=True)
+
+        thread = threading.Thread(target=_warm, name="gismap-prewarm", daemon=True)
+        thread.start()
+
     def close(self) -> None:
         with self._lock:
             if self._closed:
@@ -736,7 +755,8 @@ def create_server(
         description=(
             "Raster calculator (native:rastercalc with qgis:rastercalculator "
             "fallback). layers is a list of raster paths or a name->path map; "
-            "use those names in the expression, e.g. \"dem@1 * 0.1\"."
+            "use those names in the expression, e.g. \"dem@1 * 0.1\" or "
+            "\"100 * exp(-dist@1 / 2200)\"."
         ),
     )
     def raster_calculator(
@@ -794,7 +814,8 @@ def create_server(
         name="search_qgis_algorithms",
         description=(
             "Search the local QGIS Processing registry by keyword and/or "
-            "provider. Pass algorithm_id (or include_parameters=True) to return "
+            "provider (including 'gismap:workflow' and 'gismap:batch' parallel DAG/batch runners). "
+            "Pass algorithm_id (or include_parameters=True) to return "
             "the full parameter schema before calling run_qgis_algorithm."
         ),
     )
@@ -819,10 +840,11 @@ def create_server(
     @server.tool(
         name="run_qgis_algorithm",
         description=(
-            "Generic fallback: run any QGIS Processing algorithm by id with a "
-            "parameters object. Inputs are protected from overwrite; output "
-            "destinations default to GeoPackage/TIFF and parent directories are "
-            "created automatically."
+            "Generic fallback and high-speed batch/DAG runner: run any QGIS "
+            "Processing algorithm by id, or use 'gismap:workflow' (parallel DAG "
+            "with $step_id.output_path refs and persist=false zero-disk RAM chaining) "
+            "and 'gismap:batch' (parallel batch execution across cores). "
+            "Inputs are protected from overwrite and parent directories are created automatically."
         ),
     )
     def run_qgis_algorithm(
@@ -899,10 +921,12 @@ def create_server(
         name="style_layer",
         description=(
             "Style a vector layer (single, categorized, graduated with "
-            "jenks/equal_interval/quantile/pretty/custom breaks, heatmap) or a "
-            "raster layer (singleband_pseudocolor). Optional Chinese labels with "
-            "a runtime CJK font fallback, white halo and collision avoidance. "
-            "Writes a reusable .qml style; the input dataset is never modified."
+            "jenks/equal_interval/quantile/pretty/custom breaks, heatmap; "
+            "supports transparent fills and stroke_width) or a raster layer "
+            "(singleband_pseudocolor, paletted with labeled classes). Optional "
+            "Chinese labels with a runtime CJK font fallback, white halo and "
+            "collision avoidance. Writes a reusable .qml style; the input "
+            "dataset is never modified."
         ),
     )
     def style_layer(
@@ -1148,6 +1172,7 @@ def create_server(
             params["filename"] = str(filename)
         return _execute("export_map", params)
 
+    server._gismap_manager = manager  # type: ignore[attr-defined]
     return server
 
 
@@ -1172,6 +1197,10 @@ def main(argv: list[str] | None = None) -> None:
 
     configure_logging()
     LOGGER.info("Starting gismap-mcp (stdio transport)")
+    if os.environ.get("GISMAP_PREWARM", "1").strip().lower() not in {"0", "false", "no", "off"}:
+        manager = getattr(server, "_gismap_manager", None)
+        if manager is not None:
+            manager.prewarm()
     # FastMCP.run() is synchronous and reads stdin/writes stdout exclusively for
     # JSON-RPC.  No direct stdout writes are permitted anywhere in this process.
     server.run(transport="stdio")

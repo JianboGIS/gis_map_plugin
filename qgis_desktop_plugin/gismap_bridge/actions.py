@@ -157,9 +157,11 @@ def _desktop_environment():
 
 
 class DesktopActionRouter:
-    def __init__(self, iface=None, worker_actions=None):
+    def __init__(self, iface=None, worker_actions=None, *, reuse_isolated_worker=False):
         self.iface = iface
         self.worker_actions = {} if worker_actions is None else worker_actions
+        self._reuse_isolated_worker = bool(reuse_isolated_worker)
+        self._isolated_worker = None
         self._desktop_actions = {
             "ping": self._ping,
             "check_environment": self._check_environment,
@@ -373,6 +375,26 @@ class DesktopActionRouter:
         canvas.refresh()
         return {"loaded": True, "project_path": project.fileName()}
 
+    def close(self):
+        worker, self._isolated_worker = self._isolated_worker, None
+        if worker is not None:
+            try:
+                worker.close()
+            except Exception:
+                pass
+
+    @staticmethod
+    def _is_isolated_workflow(action, params):
+        if action != "run_qgis_algorithm":
+            return False
+        if params.get("algorithm_id") != "gismap:workflow":
+            return False
+        steps = (params.get("parameters") or {}).get("steps") or []
+        return any(
+            isinstance(st, dict) and st.get("action") in ISOLATED_ACTIONS
+            for st in steps
+        )
+
     def _delegate(self, action, params):
         sync = _flag(params, "sync_to_canvas")
         worker_params = {key: value for key, value in params.items() if key != "sync_to_canvas"}
@@ -381,7 +403,10 @@ class DesktopActionRouter:
             result = handler(worker_params)
         else:
             try:
-                result = self._run_worker_action(action, worker_params)
+                if action in ISOLATED_ACTIONS or self._is_isolated_workflow(action, worker_params):
+                    result = self._run_isolated_action(action, worker_params)
+                else:
+                    result = self._run_worker_action(action, worker_params)
             except ImportError as exc:
                 raise _failed(f"GISMap worker modules are unavailable: {exc}") from exc
         if not sync:
@@ -389,7 +414,7 @@ class DesktopActionRouter:
         paths = {}
         if path := result.get("output_path"):
             paths[path] = None
-        for path in result.get("output_paths", {}).values():
+        for path in result.get("output_paths", {}).values() if isinstance(result.get("output_paths"), dict) else []:
             paths[path] = None
         if action == "style_layer" and (style_path := result.get("qml_path")):
             paths[result["input_path"]] = style_path
@@ -400,6 +425,15 @@ class DesktopActionRouter:
                 layer_params["style_path"] = style
             layers.append(self._sync_layer(layer_params))
         return {**result, "synced_layers": layers}
+
+    def _run_isolated_action(self, action, params):
+        if not self._reuse_isolated_worker:
+            return self._run_worker_action(action, params)
+        from gismap_mcp.backends.headless import HeadlessWorkerBackend
+
+        if self._isolated_worker is None:
+            self._isolated_worker = HeadlessWorkerBackend(autostart=False)
+        return self._isolated_worker.execute(action, params)
 
     @staticmethod
     def _run_worker_action(action, params):
