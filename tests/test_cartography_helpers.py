@@ -13,6 +13,81 @@ from gismap_mcp.qgis_worker import styling
 from gismap_mcp.utils.presets import load_presets
 
 
+@pytest.mark.parametrize("count", [2, 3, 4, 6])
+def test_series_picks_outer_coordinates(count):
+    from gismap_mcp.qgis_worker.quality_loop import plan
+    args = {"quality_loop": {"purpose": "series"}, "layers": ["x.gpkg"], "panel_layers": [[0]] * count}
+    preset = load_presets(user_dir="").layout(plan(args)["preset"])
+    assert preset.map_count == count and preset.map["shared_extent"]
+    sides = [layout._grid_annotation_sides(preset, i, count) for i in range(count)]
+    for edge in ("top", "bottom", "left", "right"):
+        assert sum(edge in s for s in sides) == (preset.columns if edge in ("top", "bottom") else preset.rows)
+
+
+def test_visual_feedback_respects_override_and_reports_missing_items():
+    from gismap_mcp.qgis_worker.quality_loop import plan
+    from gismap_mcp.qgis_worker.visual_review import mismatches, suggest
+    sample = {"clear_fraction": {"top-left": .64, "top-right": .4},
+              "positions": {"north_arrow": "top-left"}}
+    assert mismatches(sample, suggest(sample, {})) == ["legend"]
+    assert suggest(sample, {"north_arrow": "top-right"})["north_arrow"] == "top-right"
+    assert mismatches({}, {"legend": "bottom-left"}) == ["legend"]
+    for options in ({"visual_feedback": {"legend": "center"}},
+                    {"purpose": "comparison", "visual_feedback": {"north_arrow": "top-left"}}):
+        with pytest.raises(layout.LayoutError):
+            plan({"quality_loop": options, "layers": ["x.gpkg"]})
+
+
+def test_quality_loop_prioritizes_valid_clean_layouts():
+    from gismap_mcp.qgis_worker.quality_loop import rank, plan, _repair
+    rows = [
+        dict(export_ok=False, labels=99, warnings={}, penalties={}),
+        dict(export_ok=True, labels=20, warnings={"layout_overlap": 1}, penalties={"warnings": 20}),
+        dict(export_ok=True, labels=18, warnings={}, penalties={"unused_page": 22}),
+    ]
+    assert rank(rows) is rows[2]
+    assert rows[0]["score"] is None and rows[2]["penalties"]["lost_labels"] == 2
+    with pytest.raises(layout.LayoutError):
+        rank(rows[:1])
+    args = {"quality_loop": {}, "layers": ["x.gpkg"], "panel_labels": "A,B,C"}
+    assert plan(args)["preset"] == "journal_series_3"
+    assert plan(dict(args, panel_labels=[], map_statistics={"layer": 0}))["preset"] == "journal_statistics"
+    assert plan(dict(args, preset="custom"))["preset"] == "custom"
+    with pytest.raises(layout.LayoutError):
+        plan(dict(args, quality_loop={"dpi": -1}))
+    title = "Regional comparison of terrain and water"
+    repair = _repair([dict(warnings={"text_overflow": 1})], title)
+    assert repair["wrap"].replace("\n", " ") == title
+
+
+def test_detail_leader_avoids_labels_and_prior_segments():
+    box = (0, 10, 10, 20)
+    target = {"x_mm": 70, "y_mm": 5, "height_mm": 20}
+    assert layout._leader_segment(box, target, [], []) == [(10, 15), (70, 15)]
+    line = layout._leader_segment(box, target, [(25, 13, 35, 17)], [])
+    assert line and line[0][1] != 15
+    assert layout._leader_segment(box, target, [(25, 0, 35, 30)], []) is None
+    assert layout._leader_segment(box, target, [], [[(10, 0), (70, 35)]]) is None
+
+
+def test_auto_layout_selects_panel_geometry_and_preserves_styles():
+    library = load_presets(user_dir="")
+    preset, _ = layout._resolve_preset({"preset": "auto"}, library)
+    assert preset.map_count == 1
+    for ratio in (0.85, 1.8):
+        fitted = layout._fit_auto_page(preset, {"title": "Map"}, [0, 0, ratio, 1])
+        cell = layout.map_cell_rects(fitted)[0]
+        assert cell["width_mm"] / cell["height_mm"] == pytest.approx(ratio, abs=.001)
+    assert layout._auto_preset_name({"layers": [{"panel": 1}]}) == "cn_journal_compare_2x1_portrait"
+    assert layout._auto_preset_name({"panel_labels": "a,b,c,d"}) == "atlas_compare_2x2"
+    assert layout._auto_preset_name({"panel_extents": [None, [0, 0, 1, 1], [1, 1, 2, 2]]}) == "atlas_detail_2"
+    with pytest.raises(layout.LayoutError):
+        layout._auto_preset_name({"panel_layers": [[0], [1], [2]]})
+    assert layout._auto_style({"style": {"renderer": "graduated"}})["style"]["palette"] == "crameri_batlow"
+    explicit = {"style": {"renderer": "categorized", "palette": ["#cc2233", "#004455"]}}
+    assert layout._auto_style(explicit) == explicit
+
+
 # --- palettes / colors ------------------------------------------------------
 def test_hex_to_rgb_accepts_short_and_long_forms():
     assert styling.hex_to_rgb("#FFF") == (255, 255, 255)
@@ -300,6 +375,15 @@ def test_mm_to_pixels_matches_dpi_math():
 def test_expected_pixel_size_for_nature_single():
     assert layout.expected_pixel_size(89, 120, 300) == (1051, 1417)
     assert layout.expected_pixel_size(89, 120, 600) == (2102, 2835)
+
+
+@pytest.mark.parametrize("box", [None, [1, 2, 3], [1, 2, 1, 4], [1, 2, math.inf, 4], [8, 1, 10, 9]])
+def test_linked_details_reject_invalid_or_overflowing_extents(box):
+    preset = load_presets(user_dir="").layout("atlas_detail_2")
+    with pytest.raises(layout.LayoutError) as error:
+        layout.resolve_panel_extents(preset, layout.map_cell_rects(preset), [0, 0, 10, 10],
+                                     [None, box, [2, 2, 3, 3]])
+    assert error.value.code == "INVALID_PARAMETER"
 
 
 def test_compare_presets_produce_expected_map_counts():

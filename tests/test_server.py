@@ -808,6 +808,34 @@ def test_export_map_normalises_formats_and_dpi(server_and_backend, tmp_path):
     params = backend.calls[0][1]
     assert params["formats"] == ["png", "tiff", "pdf"]
     assert params["dpi"] == 600
+    assert result["map_deliverables"] == [{
+        "project_path": str(project.resolve()),
+        "layout_name": None,
+        "export_paths": [entry["path"] for entry in result["exports"]],
+    }]
+
+
+@pytest.mark.parametrize("algorithm", ["gismap:workflow", "gismap:batch"])
+def test_each_map_keeps_its_project_and_exports(server_and_backend, monkeypatch, algorithm):
+    server, backend = server_and_backend
+    maps = [
+        {"project_path": f"{name}.qgz", "layout_name": name,
+         "export": {"exports": [{"path": f"{name}.png"}]}}
+        for name in ("urban", "eco")
+    ]
+    if algorithm == "gismap:workflow":
+        payload = {"steps": {
+            item["layout_name"]: {"action": "create_map_layout", "result": item}
+            for item in maps
+        }}
+    else:
+        payload = {"action": "create_map_layout", "results": maps}
+    monkeypatch.setattr(backend, "execute", lambda action, params: {"algorithm_id": algorithm, **payload})
+    result = tool(server, "run_qgis_algorithm").fn(algorithm_id=algorithm, parameters={})
+    assert result["map_deliverables"] == [
+        {"project_path": f"{name}.qgz", "layout_name": name, "export_paths": [f"{name}.png"]}
+        for name in ("urban", "eco")
+    ]
 
 
 def test_export_map_accepts_comma_separated_formats(server_and_backend, tmp_path):

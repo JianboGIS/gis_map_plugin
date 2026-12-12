@@ -183,6 +183,12 @@
         "#CC79A7"
       ]
     },
+    "journal_relief": {
+      "label": "Hypsometric tint · low plains to uplands",
+      "kind": "sequential",
+      "colorblind_friendly": false,
+      "colors": ["#87b4a4", "#bed2ac", "#e0dfb7", "#ead5a3", "#ddba84", "#c69769", "#aa7855", "#84543f", "#573630"]
+    },
     "terrain_dem": {
       "label": "Terrain / DEM",
       "kind": "sequential",

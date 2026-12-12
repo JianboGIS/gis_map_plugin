@@ -481,7 +481,16 @@ def load_presets(
 
     layouts: dict[str, LayoutPreset] = {}
     if builtin_layouts.is_file():
-        for name, raw in _layout_entries(_read_json(builtin_layouts)).items():
+        entries = _layout_entries(_read_json(builtin_layouts))
+        for name, raw in entries.items():
+            # Journal variants reuse a single built-in geometry. Lists replace
+            # whole lists, while a partial section inherits unspecified fields.
+            if isinstance(raw, dict) and raw.get("base"):
+                base_layout = entries[raw["base"]]
+                raw = {**base_layout, **{
+                    key: {**base_layout.get(key, {}), **value} if isinstance(value, dict) else value
+                    for key, value in raw.items() if key != "base"
+                }}
             layouts[name] = _normalise_layout(name, raw, "builtin")
 
     qpt_templates = _discover_qpt(base)

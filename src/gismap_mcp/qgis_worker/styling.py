@@ -131,6 +131,7 @@ DEFAULT_PALETTE = "viridis"
 DEFAULT_CLASSES = 5
 
 _LABEL_PLACEMENT = {
+    "ordered_points": "OrderedPositionsAroundPoint",
     "around_point": "AroundPoint",
     "over_point": "OverPoint",
     "above_point": "AbovePoint",
@@ -1097,8 +1098,34 @@ def _apply_single(layer, style: Mapping[str, Any], library: PresetLibrary) -> di
         stroke_width=stroke_width,
         line_style=style.get("line_style"),
     )
+    report = {"renderer": "single", "color": str(color)}
+    labels = style.get("labels")
+    shape = style.get("marker_shape")
+    if shape is None and isinstance(labels, Mapping) and labels.get("role") == "peak" and int(layer.geometryType()) == 0:
+        shape = "triangle"
+    if shape is not None:
+        from qgis.core import QgsSimpleMarkerSymbolLayer
+
+        names = {"triangle": QgsSimpleMarkerSymbolLayer.Triangle, "circle": QgsSimpleMarkerSymbolLayer.Circle,
+                 "square": QgsSimpleMarkerSymbolLayer.Square, "diamond": QgsSimpleMarkerSymbolLayer.Diamond}
+        if int(layer.geometryType()) != 0 or str(shape) not in names:
+            raise StylingError("marker_shape needs points and triangle, circle, square or diamond",
+                               code="INVALID_PARAMETER")
+        symbol.symbolLayer(0).setShape(names[shape])
+        report["marker_shape"] = shape
+    if "casing_mm" in style:
+        casing = style["casing_mm"]
+        if (int(layer.geometryType()) != 1 or type(casing) not in (int, float)
+                or not math.isfinite(casing) or casing <= 0):
+            raise StylingError("casing_mm requires a positive line casing width", code="INVALID_PARAMETER")
+        inner = symbol.symbolLayer(0).clone()
+        outer = symbol.symbolLayer(0)
+        outer.setColor(_qcolor(style.get("casing_color", "#ffffff")))
+        outer.setWidth(inner.width() + 2 * casing)
+        symbol.appendSymbolLayer(inner)
+        report["casing_mm"] = casing
     layer.setRenderer(QgsSingleSymbolRenderer(symbol))
-    return {"renderer": "single", "color": str(color)}
+    return report
 
 
 def _apply_categorized(
@@ -1301,10 +1328,15 @@ def _apply_raster_pseudocolor(
     palette = resolve_palette(style.get("palette") or "terrain_dem", library)
     classes = max(2, min(int(style.get("classes") or 10), 32))
     discrete = bool(style.get("discrete", False))
+    gamma = style.get("gamma")
+    if gamma is not None and (discrete or isinstance(gamma, bool) or not isinstance(gamma, (int, float))
+                              or not math.isfinite(gamma) or not 0.1 <= gamma <= 10):
+        raise StylingError("gamma requires a continuous ramp and a number from 0.1 to 10",
+                           code="INVALID_PARAMETER")
     colors = (
         categorical_colors(palette.colors, classes)
         if discrete
-        else interpolate_palette(palette.colors, classes)
+        else interpolate_palette(palette.colors, classes + (1 if gamma is not None else 0))
     )
     shader = QgsColorRampShader(float(minimum), float(maximum))
     shader.setColorRampType(
@@ -1313,8 +1345,11 @@ def _apply_raster_pseudocolor(
     step = (maximum - minimum) / classes
     custom_labels = style.get("labels")
     items = []
-    for index, color in enumerate(colors):
+    for index, color in enumerate(colors[:classes]):
         val = minimum + step * index
+        if gamma is not None:
+            # Invert the display transfer function to locate stops in source units.
+            val = minimum + (maximum - minimum) * (index / classes) ** (1 / gamma)
         text = format_number(val)
         if isinstance(custom_labels, Mapping):
             text = str(custom_labels.get(str(index), custom_labels.get(index, text)))
@@ -1342,6 +1377,7 @@ def _apply_raster_pseudocolor(
         "minimum": minimum,
         "maximum": maximum,
         "stretch": stretch,
+        "gamma": gamma,
         "palette": palette.name,
         "classes": classes,
         "discrete": discrete,
@@ -1468,11 +1504,110 @@ def apply_vector_style(
             details={"supported": list(VECTOR_RENDERER_TYPES)},
         )
     labels = style.get("labels")
-    if isinstance(labels, Mapping) and (labels.get("field") or labels.get("expression")):
+    if isinstance(labels, Mapping) and (labels.get("field") or labels.get("expression") or labels.get("role")):
         result["labeling"] = apply_labeling(layer, style)
     result.update(apply_layer_compositing(layer, style))
     layer.triggerRepaint()
     return result
+
+
+_GEOGRAPHIC_LABELS = {
+    "city": dict(font_size=9, bold=True, priority=10, color="#142437", halo_size=0.65),
+    "district": dict(font_size=7, priority=6, color="#273442", halo_size=0.42, min_feature_mm=9),
+    "river": dict(font_size=7, priority=7, color="#005387", halo_size=0.45,
+                  placement="curved", italic=True, min_feature_mm=14),
+    "tributary": dict(font_size=6.5, priority=5, color="#195e84", halo_size=0.35,
+                      placement="curved", min_feature_mm=12, line_side="either", distance_mm=.55),
+    "peak": dict(font_size=6.5, priority=4, color="#573b23", halo_size=0.42, distance_mm=1.3),
+}
+
+
+def _geographic_labels(layer, labels):
+    role = labels["role"]
+    if not isinstance(role, str) or role not in _GEOGRAPHIC_LABELS:
+        raise StylingError("Unknown geographic label role", code="INVALID_PARAMETER")
+    placement = {0: "around_point", 1: "curved", 2: "horizontal"}.get(int(layer.geometryType()))
+    resolved = {"placement": placement, **_GEOGRAPHIC_LABELS[role], **labels}
+    if not resolved.get("field") and not resolved.get("expression"):
+        fields = {name.casefold(): name for name in layer.fields().names()}
+        for candidate in ("name:zh", "name_zh", "中文名", "名称", "地名", "name", role + "_name"):
+            if candidate in fields:
+                resolved["field"] = fields[candidate]
+                break
+        else:
+            raise StylingError("Specify a label field for this layer", code="UNKNOWN_FIELD")
+    return resolved
+
+
+def _ranked_label_ids(layer, labels, field):
+    from qgis.core import NULL, QgsFeatureRequest
+
+    limit = labels["limit"]
+    if type(limit) is not int or limit < 1 or not field or labels.get("expression"):
+        raise StylingError("A positive label limit requires a name field", code="INVALID_PARAMETER")
+    rank = labels.get("rank_field")
+    if rank and (not isinstance(rank, str) or layer.fields().indexOf(rank) < 0):
+        raise StylingError(f"Unknown rank field: {rank}", code="UNKNOWN_FIELD")
+    request = QgsFeatureRequest()
+    if labels.get("filter"):
+        request.setFilterExpression(str(labels["filter"]))
+    group = labels.get("group_field")
+    if group is not None and (not isinstance(group, str) or layer.fields().indexOf(group) < 0):
+        raise StylingError(f"Unknown group field: {group}", code="UNKNOWN_FIELD")
+    best = {}
+    for feature in layer.getFeatures(request):
+        if not feature.hasGeometry() or feature[field] == NULL:
+            continue
+        name = str(feature[field]).strip()
+        if not name:
+            continue
+        if rank:
+            try:
+                score = float(feature[rank])
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(score):
+                continue
+        else:
+            geometry = feature.geometry()
+            score = geometry.area() if int(layer.geometryType()) == 2 else geometry.length()
+        key = (-score, feature.id())
+        identity = (str(feature[group]) if group else "", name)
+        if identity not in best or key < best[identity]:
+            best[identity] = key
+    # Each parent receives its first choice before a second is considered.
+    counts = {}
+    candidates = []
+    for (parent, _), key in sorted(best.items(), key=lambda pair: pair[1]):
+        position = counts.get(parent, 0)
+        candidates.append((position, key))
+        counts[parent] = position + 1
+    return [fid for _, (_, fid) in sorted(candidates)[:limit]]
+
+
+def _spread_point_order(layer):
+    """Prefer the side away from the nearest city, with alternatives for PAL."""
+    from qgis.core import QgsSpatialIndex, QgsFeatureRequest
+
+    request = QgsFeatureRequest().setNoAttributes()
+    index = QgsSpatialIndex(layer.getFeatures(request))
+    points = {f.id(): f.geometry().centroid().asPoint() for f in layer.getFeatures(request)
+              if f.hasGeometry() and not f.geometry().isEmpty()}
+    orders = {}
+    for fid, point in points.items():
+        other = next((points[i] for i in index.nearestNeighbor(point, 2) if i != fid and i in points), None)
+        if other is None:
+            continue
+        dx, dy = point.x() - other.x(), point.y() - other.y()
+        if abs(dx) >= abs(dy):
+            order = "L,TL,BL,T,B,TR,BR,R" if dx < 0 else "R,TR,BR,T,B,TL,BL,L"
+        else:
+            order = "TR,TL,T,R,L,BR,BL,B" if dy >= 0 else "BR,BL,B,R,L,TR,TL,T"
+        orders.setdefault(order, []).append(str(fid))
+    if not orders:
+        return None
+    cases = " ".join(f"WHEN $id IN ({','.join(ids)}) THEN '{order}'" for order, ids in orders.items())
+    return f"CASE {cases} ELSE 'TR,TL,BR,BL,R,L' END"
 
 
 def apply_labeling(layer, style: Mapping[str, Any]) -> dict[str, Any]:
@@ -1490,6 +1625,13 @@ def apply_labeling(layer, style: Mapping[str, Any]) -> dict[str, Any]:
     labels = style.get("labels")
     if not isinstance(labels, Mapping):
         labels = {}
+    if labels.get("role"):
+        labels = _geographic_labels(layer, labels)
+    spread = labels.get("spread_points", False)
+    if spread:
+        if int(layer.geometryType()) != 0:
+            raise StylingError("spread_points requires point geometry", code="INVALID_PARAMETER")
+        labels = {**labels, "placement": "ordered_points"}
     field = str(labels.get("field") or style.get("label_field") or "").strip()
     expression = labels.get("expression")
     if not field and not expression:
@@ -1497,6 +1639,38 @@ def apply_labeling(layer, style: Mapping[str, Any]) -> dict[str, Any]:
             "labels require a field or expression", code="INVALID_PARAMETER"
         )
     settings = QgsPalLayerSettings()
+    if labels.get("role"):
+        settings.displayAll = False
+        settings.minFeatureSize = float(labels.get("min_feature_mm", 0))
+        if int(layer.geometryType()) == 0:
+            settings.dist = float(labels.get("distance_mm", 1.2))
+            settings.distUnits = QgsUnitTypes.RenderMillimeters
+    if labels.get("group_field") is not None and labels.get("limit") is None:
+        raise StylingError("group_field requires a label limit", code="INVALID_PARAMETER")
+    configure_line = labels.get("role") in ("river", "tributary") or "line_side" in labels or "repeat_mm" in labels
+    if configure_line:
+        from qgis.core import Qgis
+
+        if int(layer.geometryType()) != 1:
+            raise StylingError("River and line label settings require line geometry", code="INVALID_PARAMETER")
+        line = settings.lineSettings()
+        line.setMergeLines(bool(labels.get("merge_lines", True)))
+        side = labels.get("line_side", "on")
+        flags = {"on": QgsPalLayerSettings.OnLine, "above": QgsPalLayerSettings.AboveLine,
+                 "below": QgsPalLayerSettings.BelowLine,
+                 "either": QgsPalLayerSettings.AboveLine | QgsPalLayerSettings.BelowLine}
+        if str(side) not in flags:
+            raise StylingError("line_side must be on, above, below or either", code="INVALID_PARAMETER")
+        line.setPlacementFlags(Qgis.LabelLinePlacementFlags(flags[side]))
+        settings.setLineSettings(line)
+        distance = labels.get("distance_mm", 0 if side == "on" else .65)
+        repeat = labels.get("repeat_mm", 0)
+        if any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in (distance, repeat)):
+            raise StylingError("Line distances must be non-negative millimeters", code="INVALID_PARAMETER")
+        settings.dist = distance
+        settings.distUnits = QgsUnitTypes.RenderMillimeters
+        settings.repeatDistance = repeat
+        settings.repeatDistanceUnit = QgsUnitTypes.RenderMillimeters
     if expression:
         settings.fieldName = str(expression)
         settings.isExpression = True
@@ -1594,9 +1768,18 @@ def apply_labeling(layer, style: Mapping[str, Any]) -> dict[str, Any]:
             return False
         return True
 
+    if spread:
+        order = _spread_point_order(layer)
+        if order and not _set_data_defined("PredefinedPositionOrder", QgsProperty.fromExpression(order)):
+            raise StylingError("Cannot apply point position priorities", code="UNSUPPORTED_FEATURE")
+
     filter_text: str | None = None
-    if labels.get("filter") not in (None, ""):
+    if labels.get("limit") is not None:
+        ids = _ranked_label_ids(layer, labels, field)
+        filter_text = "$id IN (" + ",".join(map(str, ids)) + ")" if ids else "FALSE"
+    elif labels.get("filter") not in (None, ""):
         filter_text = str(labels.get("filter"))
+    if filter_text:
         if not _set_data_defined("Show", QgsProperty.fromExpression(filter_text)):
             raise StylingError(
                 "This QGIS build does not support label filter expressions",
@@ -1619,6 +1802,7 @@ def apply_labeling(layer, style: Mapping[str, Any]) -> dict[str, Any]:
                 code="INVALID_PARAMETER",
                 details={"value": labels["priority"]},
             )
+        settings.priority = int(priority)
         _set_data_defined("Priority", QgsProperty.fromValue(priority))
 
     def _scale_denominator(name: str) -> float | None:
@@ -1689,6 +1873,15 @@ def apply_labeling(layer, style: Mapping[str, Any]) -> dict[str, Any]:
         report["halo_alpha"] = halo_alpha_value
     if letter_spacing is not None:
         report["letter_spacing"] = letter_spacing
+    if labels.get("role"):
+        report["role"] = labels["role"]
+        report["min_feature_mm"] = settings.minFeatureSize
+    if labels.get("group_field"):
+        report["group_field"] = labels["group_field"]
+    if spread:
+        report["spread_points"] = True
+    if configure_line:
+        report.update(line_side=side, distance_mm=distance, repeat_mm=repeat)
     if filter_text is not None:
         report["filter"] = filter_text
     if priority is not None:
@@ -1742,6 +1935,7 @@ def style_layer(params: Mapping[str, Any]) -> dict[str, Any]:
         and bool(
             style_spec["labels"].get("field")
             or style_spec["labels"].get("expression")
+            or style_spec["labels"].get("role")
         )
     )
     if labeling_only:

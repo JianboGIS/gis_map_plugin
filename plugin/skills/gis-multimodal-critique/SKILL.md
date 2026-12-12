@@ -10,11 +10,31 @@ catch ugly maps. This skill adds a human-style visual review loop.
 
 ## 1. Export a review image
 
+When a user marks up a screenshot, read the arrows and notes visually.
+For a regional or terrain map, pass the supported preferences to
+`create_map_layout` in `quality_loop`, for example
+`{"column":"single","visual_feedback":{"north_arrow":"top-left","legend":"bottom-left"}}`.
+Omit unspecified keys. The arrow also accepts `top-right`. The worker reads
+the rendered PNG and layout geometry locally. It does not interpret the markup.
+Open the selected PNG and compare it with the original screenshot and candidate
+previews. Check the scale bar, all legend entries, map labels and title.
+If `quality_loop.final.unmet_preferences` is nonempty, inspect the obstruction,
+try a suitable preset in a new project when safe and report unresolved requests.
+Keep the source data and class breaks fixed. The loop already exports both formats.
+
 Call `export_map(project_path=..., formats=["png","pdf"], dpi=300,
 output_dir="outputs/review")`. Use 300 DPI for review and the journal DPI for
 delivery. Confirm `ok`, `layout_ok`, `raster_checks_ok` and that the PNG is not
 blank before looking at it. If the project needs rebuilding after a change,
 re-run `create_map_layout` with the same layers and preset, then export again.
+
+Read `review_required` and each `exports[].review` before delivery. Check
+text and legend overflow, overlapping items, label footprints, and adjacent
+palette colors. RGB distance and sampled white space are screening signals.
+Verify them visually, especially on continuous ramps and sparse point maps.
+A null label count means the export supplied no usable label results.
+Check `layout.adjustments` after creation for font reductions or arrow moves.
+Re-exporting an existing project leaves its layout unchanged.
 
 ## 2. Inspect with vision
 
@@ -68,7 +88,8 @@ Record the final parameter set so the result is reproducible.
 ## 5. Report
 
 Return a compact table of the seven criteria with pass/fail and evidence, the
-number of iterations, the final export paths, and any remaining limitation
+number of iterations, the final export paths, a link to each corresponding
+editable `.qgz` project by default, and any remaining limitation
 (e.g. "legend uses 2 columns to fit 12 classes at 190 mm").
 
 ## 6. Customisation

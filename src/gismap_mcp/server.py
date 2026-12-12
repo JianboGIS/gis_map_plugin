@@ -292,6 +292,26 @@ def _error_payload(exc: BackendError) -> dict[str, Any]:
     return {"ok": False, "error": exc.to_dict()}
 
 
+def _map_deliverables(action: str, result: dict[str, Any]) -> list[dict[str, Any]]:
+    if action in ("create_map_layout", "export_map") and result.get("project_path"):
+        export = result.get("export") or result
+        return [{
+            "project_path": result["project_path"],
+            "layout_name": result.get("layout_name"),
+            "export_paths": [item["path"] for item in export.get("exports", [])],
+        }]
+    if action != "run_qgis_algorithm":
+        return []
+    maps = []
+    if result.get("algorithm_id") == "gismap:workflow":
+        for step in result["steps"].values():
+            maps.extend(_map_deliverables(step["action"], step["result"]))
+    elif result.get("algorithm_id") == "gismap:batch":
+        for item in result["results"]:
+            maps.extend(_map_deliverables(result["action"], item))
+    return maps
+
+
 def create_server(
     *,
     backend_factory: Callable[[], QGISBackend] | None = None,
@@ -314,7 +334,9 @@ def create_server(
             "path and never overwrite an input dataset. Distance/area/KDE "
             "operations reject geographic CRS inputs unless auto_reproject=True. "
             "Cartography tools produce .qml styles, .qgz projects, .qpt layout "
-            "templates and publication PNG/TIFF/PDF/SVG exports."
+            "templates and publication PNG/TIFF/PDF/SVG exports. By default, "
+            "include a clickable link to each final editable .qgz project beside "
+            "its map exports in the reply. Use map_deliverables for every figure."
         ),
     )
 
@@ -378,6 +400,9 @@ def create_server(
 
         try:
             result = manager.get().execute(action, params)
+            maps = _map_deliverables(action, result)
+            if maps:
+                result = {**result, "map_deliverables": maps}
         except BackendError as exc:
             LOGGER.warning("%s failed: %s", action, exc)
             return _error_payload(exc)
@@ -844,6 +869,7 @@ def create_server(
             "Processing algorithm by id, or use 'gismap:workflow' (parallel DAG "
             "with $step_id.output_path refs and persist=false zero-disk RAM chaining) "
             "and 'gismap:batch' (parallel batch execution across cores). "
+            "Deliver each map with its editable project link from map_deliverables. "
             "Inputs are protected from overwrite and parent directories are created automatically."
         ),
     )
@@ -907,6 +933,7 @@ def create_server(
         description=(
             "List publication palettes, layout presets (A4 / comparison grids / "
             "Nature / Science / IEEE column widths) and .qpt templates. "
+            "Use category='journal' for study area, linked details, series or statistics. "
             "User overrides are merged from GISMAP_PRESETS_DIR or "
             "~/.gismap/presets; same-name user entries win."
         ),
@@ -974,24 +1001,44 @@ def create_server(
         name="create_map_layout",
         description=(
             "Build a .qgz QGIS project (relative paths) plus a .qpt print "
-            "layout. layers is an ordered list of paths or "
+            "layout. Include the .qgz link with the final map by default. "
+            "layers is an ordered list of paths or "
             "{path, name, style, visible} objects; style may be an inline style "
-            "object or a .qml path. Select a preset from layout_presets.json "
-            "(standard_a4_landscape, compare_2x1, nature_single, ...) or pass a "
+            "object or a .qml path. Vector labels accept role (city, district, "
+            "river, tributary, peak), limit, rank_field, group_field, spread_points "
+            "for centers and line_side, distance_mm, repeat_mm for rivers. Single symbols "
+            "support marker_shape on points or casing_mm and casing_color on lines. A paletted layer may set "
+            "generalize={min_pixels:3,protected_values:[0]} for a separate display "
+            "raster. Statistics use original cells. For one projected metre map set scale_adaptive=true "
+            "to adapt inline symbols and geographic labels. Per-layer generalize accepts tolerance_mm "
+            "on vectors. quality_loop={purpose:'auto',dpi:600} compares up to four rendered candidates, "
+            "supports visual_feedback={north_arrow:'top-left',legend:'bottom-left'} within quality_loop for regional/terrain maps, "
+            "saves an audit and rechecks the winning QGZ with PNG and PDF. For 2/3/4/6 same-metric panels "
+            "use quality_loop={purpose:'series'} with panel_layers, common breaks and shared label layers. Use min_area_mm2 "
+            "with protected_values and max_changed_fraction for classes. "
+            "Select a preset from layout_presets.json "
+            "(standard_a4_landscape, compare_2x1, nature_single, ...). Use preset='auto' "
+            "for responsive Chinese journal layouts with 1, 2 or 4 panels or an overview "
+            "with two detail extents. Explicit palettes and charts take precedence. Or pass a "
             "custom template_path. Adds title, filtered legend, north arrow, "
             "smart scale bar and a coordinate graticule, and attaches a China "
-            "map-compliance notice when the extent intersects China. Multi-panel "
-            "presets render bold top-left panel badges (a/b/c/d); override with "
+            "map-compliance notice when the extent intersects China. Chinese journal "
+            "presets place legends in clear space and center panel_labels below maps. "
+            "Use full captions there and omit redundant subtitles. Other presets use badges. Set "
             "panel_labels=['A','B'] or panel_labels='A,B'. Multi-panel presets "
             "isolate layers per panel: tag a layer object with panel=0/'a' (or a "
             "list), or pass panel_layers=[[0],[1]] for exact per-panel layer "
-            "indices/names."
+            "indices/names. panel_extents sets one [xmin,ymin,xmax,ymax] per map in "
+            "the first layer CRS, null for full extent. atlas_detail_2 needs "
+            "[null, detailA, detailB]. atlas_compare_2x2 uses a shared legend. "
+            "Single-map smart layouts support map_statistics={layer: 0, values: [4,5], "
+            "label: 'IV-V', charts: ['donut','marginals']} for a paletted raster in metres."
         ),
     )
     def create_map_layout(
         layers: list[Any],
         project_path: str,
-        preset: str = "standard_a4_landscape",
+        preset: str | None = None,
         template_path: str | None = None,
         layout_name: str | None = None,
         title: str | None = None,
@@ -1000,6 +1047,10 @@ def create_server(
         legend_title: str | None = None,
         panel_labels: list[str] | str | None = None,
         panel_layers: list[Any] | None = None,
+        panel_extents: list[list[float] | None] | None = None,
+        map_statistics: dict[str, Any] | None = None,
+        scale_adaptive: bool = False,
+        quality_loop: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
             if not isinstance(layers, list) or not layers:
@@ -1057,8 +1108,10 @@ def create_server(
             params: dict[str, Any] = {
                 "layers": resolved_layers,
                 "project_path": str(target.resolve()),
-                "preset": str(preset),
+                "preset": preset or ("auto" if quality_loop is not None else "standard_a4_landscape"),
             }
+            if quality_loop is not None:
+                params["quality_loop"] = quality_loop
             if template_path:
                 params["template_path"] = str(Path(template_path).expanduser())
             if layout_name:
@@ -1086,6 +1139,12 @@ def create_server(
                         code="INVALID_PARAMETER",
                     )
                 params["panel_labels"] = normalised
+            if scale_adaptive:
+                params["scale_adaptive"] = True
+            if map_statistics is not None:
+                params["map_statistics"] = map_statistics
+            if panel_extents is not None:
+                params["panel_extents"] = panel_extents
             if panel_layers is not None:
                 if not isinstance(panel_layers, (list, tuple)):
                     raise BackendError(
@@ -1104,7 +1163,9 @@ def create_server(
             "requested DPI (300/600). PDF text stays selectable with embedded fonts "
             "by default. Runs automated checks (non-empty file, "
             "pixel size matches mm x DPI, image is not blank, items stay within "
-            "the page) and returns structured diagnostics plus file paths."
+            "the page) and returns structured diagnostics plus file paths. "
+            "Check review_required and exports[].review.warnings for visual issues even when ok is true. "
+            "Link the editable project_path alongside its exports by default."
         ),
     )
     def export_map(

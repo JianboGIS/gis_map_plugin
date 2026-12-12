@@ -17,6 +17,16 @@ from gismap_mcp.utils.presets import (
 
 
 BUILTIN_LAYOUTS = {
+    "journal_compact",
+    "journal_study_area",
+    "journal_detail_pair",
+    "journal_series_2",
+    "journal_series_3",
+    "journal_series_4",
+    "journal_series_6",
+    "journal_statistics",
+    "atlas_detail_2",
+    "atlas_compare_2x2",
     "standard_a4_landscape",
     "standard_a4_portrait",
     "compare_2x1",

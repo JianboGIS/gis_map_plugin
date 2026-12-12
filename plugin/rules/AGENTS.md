@@ -17,7 +17,8 @@ These rules apply to every GISMap task, regardless of which skill is loaded.
    export destination. Keep `.qgz` datasources relative.
 5. **Verify every result.** After processing, inspect the output (feature count,
    CRS, bbox, non-empty). After cartography, call `export_map` and check
-   `ok`, `layout_ok`, `raster_checks_ok` and every diagnostic.
+   `ok`, `layout_ok`, `raster_checks_ok` and every diagnostic. Inspect
+   `review_required` and `exports[].review.warnings` even when export succeeds.
 6. **Always visually inspect exported PNGs when multimodal capability is
    available.** Open the PNG and apply the seven-criteria critique from
    `gis-multimodal-critique`; iterate parameters and re-export until all seven
@@ -31,3 +32,16 @@ These rules apply to every GISMap task, regardless of which skill is loaded.
 9. **Use only the 17 documented MCP tools.** Long-tail QGIS operations and
    multi-step parallel pipelines go through `search_qgis_algorithms` +
    `run_qgis_algorithm` (`gismap:workflow`, `gismap:batch`), not new tools.
+10. **Deliver the editable QGIS project by default.** For each final map,
+    link its saved `.qgz` alongside the requested exports, including revisions,
+    workflows and batches. Use `map_deliverables` or the final `project_path`.
+    Check that the project and referenced data exist. Keep shared projects
+    in place and identify the layout for each figure. Honor explicit opt-outs.
+11. **Choose the layout from the comparison.** Prefer `atlas_detail_2` for
+    a region with two known focus areas and `atlas_compare_2x2` for paired
+    sites and scenarios. Derive focus boxes from the supplied geography.
+    Match the colour scale across comparable panels and check the saved
+    overview links against the fitted extents.
+12. For requests about mapped class shares or directional area distributions,
+    use `map_statistics` on a classified projected raster. Verify the selected
+    values, units and NoData handling, and report the area denominator.
