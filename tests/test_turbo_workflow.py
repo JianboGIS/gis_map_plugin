@@ -5,6 +5,7 @@ parallel worker pools, prewarming, and persistent desktop isolated workers.
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 from pathlib import Path
@@ -17,7 +18,7 @@ from gismap_mcp.backends.base import BackendError, QGISBackend
 from gismap_mcp.backends.desktop import DesktopBridgeBackend, HybridQGISBackend
 from gismap_mcp.backends.headless import HeadlessWorkerBackend
 from gismap_mcp.qgis_env import QGISEnvironmentError, find_qgis
-from gismap_mcp.qgis_worker import turbo, workflow
+from gismap_mcp.qgis_worker import styling, turbo, workflow
 from gismap_mcp.qgis_worker.processing import ProcessingError
 from gismap_mcp.server import BackendManager, create_server
 from gismap_mcp.utils.presets import load_presets
@@ -244,6 +245,90 @@ def test_batch_executor_preserves_order():
     )
     assert res["count"] == 5
     assert [r["path"] for r in res["results"]] == [f"layer_{i}.gpkg" for i in range(5)]
+
+
+# ---------------------------------------------------------------------------
+# Cartography compositing & rich labeling helpers (pure Python, no PyQGIS)
+# ---------------------------------------------------------------------------
+
+
+def test_normalize_opacity_accepts_fraction_percentage_and_none():
+    assert styling.normalize_opacity(None) == 1.0
+    assert styling.normalize_opacity(0) == 0.0
+    assert styling.normalize_opacity(0.75) == pytest.approx(0.75)
+    assert styling.normalize_opacity(1) == 1.0
+    assert styling.normalize_opacity(40) == pytest.approx(0.4)
+    assert styling.normalize_opacity("75") == pytest.approx(0.75)
+
+
+def test_normalize_opacity_rejects_invalid_values():
+    for bad in (-0.5, 101, 1e9, float("nan"), float("inf"), "opaque", True):
+        with pytest.raises(styling.StylingError) as excinfo:
+            styling.normalize_opacity(bad)
+        assert excinfo.value.code == "INVALID_PARAMETER"
+
+
+def test_resolve_blend_mode_maps_supported_names():
+    expected = {
+        "normal": "SourceOver",
+        "multiply": "Multiply",
+        "screen": "Screen",
+        "overlay": "Overlay",
+        "darken": "Darken",
+        "lighten": "Lighten",
+        "soft_light": "SoftLight",
+        "hard_light": "HardLight",
+    }
+    for name, suffix in expected.items():
+        canonical, mode = styling.resolve_blend_mode(name)
+        assert canonical == name
+        if mode is not None:  # Qt is absent in the plain server .venv
+            assert suffix.lower() in str(mode).lower()
+    assert styling.resolve_blend_mode(None)[0] == "normal"
+    assert styling.resolve_blend_mode("SOFT-LIGHT")[0] == "soft_light"
+
+
+def test_resolve_blend_mode_rejects_unknown_modes():
+    with pytest.raises(styling.StylingError) as excinfo:
+        styling.resolve_blend_mode("dissolve")
+    assert excinfo.value.code == "INVALID_PARAMETER"
+
+
+def test_label_placement_supports_rich_vector_placements():
+    expected = {
+        "centroid": "Horizontal",
+        "over_polygon": "Horizontal",
+        "above_polygon": "Horizontal",
+        "offset": "OffsetFromPoint",
+        "point": "OverPoint",
+    }
+    for key, enum_name in expected.items():
+        assert styling._LABEL_PLACEMENT[key] == enum_name
+    assert {
+        "OverPoint",
+        "AroundPoint",
+        "Horizontal",
+        "Curved",
+        "Line",
+        "Free",
+        "PerimeterCurved",
+    }.issubset(set(styling._LABEL_PLACEMENT.values()))
+
+
+def test_hillshade_algorithms_skip_the_qt_singleton_lock():
+    for algorithm_id in ("gdal:hillshade", "native:hillshade", "native:slope"):
+        assert (
+            workflow._needs_qt_lock(
+                "run_qgis_algorithm", {"algorithm_id": algorithm_id}
+            )
+            is False
+        )
+    assert (
+        workflow._needs_qt_lock(
+            "run_qgis_algorithm", {"algorithm_id": "native:buffer"}
+        )
+        is True
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -561,5 +646,285 @@ def test_real_qgis_workflow_search_parity_and_mem_execution(tmp_path):
         # Intermediate steps ran cleanly in RAM via mem:// URIs!
         assert res["steps"]["proj_pts"]["output_path"].startswith("mem://wf_")
         assert res["steps"]["kde"]["output_path"].startswith("mem://wf_")
+    finally:
+        backend.close()
+
+
+# ---------------------------------------------------------------------------
+# Real PyQGIS integration: fast hillshade, opacity/blend modes, rich labels
+# ---------------------------------------------------------------------------
+
+
+def _write_ascii_dem(
+    path: Path,
+    *,
+    ncols: int = 20,
+    nrows: int = 16,
+    cellsize: float = 30.0,
+) -> Path:
+    """Write a smooth synthetic ESRI ASCII DEM (readable by GDAL/PyQGIS)."""
+
+    lines = [
+        f"ncols {ncols}",
+        f"nrows {nrows}",
+        "xllcorner 500000",
+        "yllcorner 3000000",
+        f"cellsize {cellsize}",
+        "NODATA_value -9999",
+    ]
+    for row in range(nrows):
+        values = []
+        for col in range(ncols):
+            elevation = (
+                650
+                + 90 * math.sin(col / 3.0)
+                + 60 * math.cos(row / 4.0)
+                + 4 * col
+                - 3 * row
+            )
+            values.append(str(int(round(elevation))))
+        lines.append(" ".join(values))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="ascii")
+    return path
+
+
+def _write_polygons(path: Path) -> Path:
+    features = [
+        {
+            "type": "Feature",
+            "properties": {"name": f"Region {index}", "pop": float(10 - index)},
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [
+                    [
+                        [112.8 + index * 0.2, 28.0],
+                        [113.0 + index * 0.2, 28.0],
+                        [113.0 + index * 0.2, 28.2],
+                        [112.8 + index * 0.2, 28.2],
+                        [112.8 + index * 0.2, 28.0],
+                    ]
+                ],
+            },
+        }
+        for index in range(4)
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "type": "FeatureCollection",
+                "crs": {"type": "name", "properties": {"name": "EPSG:4326"}},
+                "features": features,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_real_qgis_hillshade_fast_path_returns_valid_byte_raster(tmp_path):
+    inst = _require_qgis()
+    dem = _write_ascii_dem(tmp_path / "dem.asc")
+    backend = HeadlessWorkerBackend(
+        installation=inst, timeout=300.0, startup_timeout=300.0, pool_size=1
+    )
+    try:
+        gdal_out = tmp_path / "hillshade_gdal.tif"
+        gdal_result = backend.execute(
+            "run_qgis_algorithm",
+            {
+                "algorithm_id": "gdal:hillshade",
+                "parameters": {
+                    "INPUT": str(dem),
+                    "AZIMUTH": 315.0,
+                    "ALTITUDE": 45.0,
+                    "Z_FACTOR": 1.0,
+                    "SCALE": 1.0,
+                    "MULTIDIRECTIONAL": False,
+                    "OUTPUT": str(gdal_out),
+                },
+            },
+        )
+        assert gdal_result["algorithm_used"] == "gismap:numpy_hillshade"
+        gdal_output = gdal_result["outputs"]["OUTPUT"]
+        assert gdal_output["algorithm_used"] == "gismap:numpy_hillshade"
+        assert gdal_output["multidirectional"] is False
+        assert gdal_output["width"] > 0 and gdal_output["height"] > 0
+        assert gdal_out.is_file() and gdal_out.stat().st_size > 200
+
+        inspected = backend.execute("inspect_layer", {"path": str(gdal_out)})
+        assert inspected["band_count"] == 1
+        band = inspected["bands"][0]
+        assert band["data_type"] == "Byte"
+        assert band["no_data_value"] == 0.0
+        # A freshly written GeoTIFF has no cached statistics; pseudocolor
+        # styling forces QGIS to read the band and report its real min/max,
+        # proving the hillshade contains non-empty relief instead of a flat 0.
+        gdal_probe = backend.execute(
+            "style_layer",
+            {
+                "input_path": str(gdal_out),
+                "style": {
+                    "renderer": "singleband_pseudocolor",
+                    "palette": "terrain_dem",
+                    "classes": 8,
+                },
+            },
+        )
+        assert gdal_probe["style"]["maximum"] > 1
+        assert gdal_probe["style"]["minimum"] < gdal_probe["style"]["maximum"]
+
+        native_out = tmp_path / "hillshade_native.tif"
+        native_result = backend.execute(
+            "run_qgis_algorithm",
+            {
+                "algorithm_id": "native:hillshade",
+                "parameters": {
+                    "INPUT": str(dem),
+                    "AZIMUTH": 300.0,
+                    "V_ANGLE": 40.0,
+                    "Z_FACTOR": 2.0,
+                    "MULTIDIRECTIONAL": True,
+                    "OUTPUT": str(native_out),
+                },
+            },
+        )
+        assert native_result["algorithm_used"] == "gismap:numpy_hillshade"
+        native_output = native_result["outputs"]["OUTPUT"]
+        assert native_output["multidirectional"] is True
+        assert native_output["azimuth"] == pytest.approx(300.0)
+        assert native_output["altitude"] == pytest.approx(40.0)
+        assert native_output["z_factor"] == pytest.approx(2.0)
+        assert native_out.is_file() and native_out.stat().st_size > 200
+        native_band = backend.execute("inspect_layer", {"path": str(native_out)})[
+            "bands"
+        ][0]
+        assert native_band["data_type"] == "Byte"
+        native_probe = backend.execute(
+            "style_layer",
+            {
+                "input_path": str(native_out),
+                "style": {
+                    "renderer": "singleband_pseudocolor",
+                    "palette": "terrain_dem",
+                    "classes": 8,
+                },
+            },
+        )
+        assert native_probe["style"]["maximum"] > 1
+
+        mem_result = backend.execute(
+            "run_qgis_algorithm",
+            {
+                "algorithm_id": "native:hillshade",
+                "parameters": {
+                    "INPUT": str(dem),
+                    "V_ANGLE": 45.0,
+                    "MULTIDIRECTIONAL": True,
+                    "OUTPUT": "mem://test_hillshade_multi",
+                },
+            },
+        )
+        assert mem_result["algorithm_used"] == "gismap:numpy_hillshade"
+        assert mem_result["output_paths"] == ["mem://test_hillshade_multi"]
+        assert mem_result["outputs"]["OUTPUT"]["multidirectional"] is True
+        assert mem_result["outputs"]["OUTPUT"]["width"] > 0
+        assert backend.stray_stdout() == []
+    finally:
+        backend.close()
+
+
+def test_real_qgis_style_layer_opacity_blend_and_rich_labels(tmp_path):
+    inst = _require_qgis()
+    dem = _write_ascii_dem(tmp_path / "dem.asc")
+    polygons = _write_polygons(tmp_path / "regions.geojson")
+    backend = HeadlessWorkerBackend(
+        installation=inst, timeout=300.0, startup_timeout=300.0, pool_size=1
+    )
+    try:
+        hillshade = tmp_path / "hillshade.tif"
+        backend.execute(
+            "run_qgis_algorithm",
+            {
+                "algorithm_id": "gdal:hillshade",
+                "parameters": {
+                    "INPUT": str(dem),
+                    "MULTIDIRECTIONAL": True,
+                    "OUTPUT": str(hillshade),
+                },
+            },
+        )
+        assert hillshade.is_file()
+
+        raster_qml = tmp_path / "hillshade.qml"
+        raster_style = backend.execute(
+            "style_layer",
+            {
+                "input_path": str(hillshade),
+                "style": {
+                    "renderer": "singleband_pseudocolor",
+                    "palette": "terrain_dem",
+                    "classes": 8,
+                    "opacity": 0.75,
+                    "blend_mode": "multiply",
+                },
+                "style_path": str(raster_qml),
+            },
+        )
+        assert raster_style["style"]["opacity"] == pytest.approx(0.75)
+        assert raster_style["style"]["blend_mode"] == "multiply"
+        assert raster_style["style"]["renderer"] == "singleband_pseudocolor"
+        assert raster_qml.is_file() and raster_qml.stat().st_size > 0
+
+        vector_qml = tmp_path / "regions.qml"
+        vector_style = backend.execute(
+            "style_layer",
+            {
+                "input_path": str(polygons),
+                "style": {
+                    "renderer": "single",
+                    "color": "#2c7fb8",
+                    "stroke_color": "#0f172a",
+                    "line_style": "dash",
+                    "opacity": 80,
+                    "blend_mode": "screen",
+                    "labels": {
+                        "expression": '"name"',
+                        "filter": '"pop" > 5',
+                        "priority": 8.0,
+                        "italic": True,
+                        "letter_spacing": 0.5,
+                        "halo_alpha": 0.6,
+                        "placement": "centroid",
+                        "is_obstacle": True,
+                        "obstacle_factor": 0.5,
+                        "min_scale": 5000,
+                        "max_scale": 4000000,
+                    },
+                },
+                "style_path": str(vector_qml),
+            },
+        )
+        style = vector_style["style"]
+        assert style["opacity"] == pytest.approx(0.8)
+        assert style["blend_mode"] == "screen"
+        labeling = style["labeling"]
+        assert labeling["expression"] == '"name"'
+        assert labeling["filter"] == '"pop" > 5'
+        assert labeling["priority"] == pytest.approx(8.0)
+        assert labeling["italic"] is True
+        assert labeling["letter_spacing"] == pytest.approx(0.5)
+        assert labeling["halo_alpha"] == 153
+        assert labeling["placement"] == "centroid"
+        assert labeling["is_obstacle"] is True
+        assert labeling["obstacle_factor"] == pytest.approx(0.5)
+        assert labeling["scale_visibility"] is True
+        assert labeling["min_scale"] == pytest.approx(5000)
+        assert labeling["max_scale"] == pytest.approx(4000000)
+        qml_text = vector_qml.read_text(encoding="utf-8")
+        assert "<labeling" in qml_text
+        assert "dash" in qml_text.lower()
+        assert backend.stray_stdout() == []
     finally:
         backend.close()

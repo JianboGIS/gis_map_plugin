@@ -270,6 +270,8 @@ def _needs_qt_lock(action: str, params: Mapping[str, Any]) -> bool:
             "gdal:cliprasterbymasklayer",
             "gdal:warpreproject",
             "native:slope",
+            "gdal:hillshade",
+            "native:hillshade",
         } and turbo.turbo_enabled():
             return False
     return True

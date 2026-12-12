@@ -2079,6 +2079,276 @@ def fast_slope(
     }
 
 
+def _hillshade_illumination(
+    elevation: Any,
+    valid: Any,
+    *,
+    azimuth: float,
+    altitude: float,
+    z_factor: float,
+    scale: float,
+    multidirectional: bool,
+    x_resolution: float = 1.0,
+    y_resolution: float = 1.0,
+) -> Any:
+    """Return a float32 ``0..1`` hillshade illumination grid.
+
+    Gradients come from 3x3 Horn weighted finite differences over an
+    edge-replicated copy of the elevation grid (``np.pad(..., mode="edge")``),
+    so the outermost rows/columns keep real relief instead of a hard border.
+    The per-pixel Horn difference is divided by the cell size and scaled by
+    ``z_factor / scale``, matching ``gdaldem hillshade`` (``-z``/``-s``).
+    """
+
+    import numpy as np
+
+    safe_scale = float(scale)
+    if not math.isfinite(safe_scale) or abs(safe_scale) <= 1e-12:
+        safe_scale = 1.0
+    safe_x = float(x_resolution)
+    safe_y = float(y_resolution)
+    if not math.isfinite(safe_x) or abs(safe_x) <= 1e-12:
+        safe_x = 1.0
+    if not math.isfinite(safe_y) or abs(safe_y) <= 1e-12:
+        safe_y = 1.0
+    exaggeration = float(z_factor) / safe_scale
+
+    # Nodata holes have no gradient: fill them with the mean of the valid cells
+    # so the Horn window never propagates NaN/inf; the mask is re-applied later.
+    if bool(valid.any()):
+        fill_value = float(np.mean(elevation[valid]))
+        filled = np.where(valid, elevation, fill_value).astype(np.float32, copy=False)
+    else:
+        filled = np.zeros(elevation.shape, dtype=np.float32)
+    padded = np.pad(filled, 1, mode="edge")
+    a = padded[:-2, :-2]
+    b = padded[:-2, 1:-1]
+    c = padded[:-2, 2:]
+    d = padded[1:-1, :-2]
+    f = padded[1:-1, 2:]
+    g = padded[2:, :-2]
+    h = padded[2:, 1:-1]
+    i = padded[2:, 2:]
+    # Horn: weighted 3x3 finite differences (rows run north -> south).
+    dz_east = (
+        (((c + 2.0 * f + i) - (a + 2.0 * d + g)) / 8.0)
+        / safe_x
+        * exaggeration
+    )
+    dz_north = (
+        (((a + 2.0 * b + c) - (g + 2.0 * h + i)) / 8.0)
+        / safe_y
+        * exaggeration
+    )
+    normal_norm = np.sqrt(1.0 + dz_east * dz_east + dz_north * dz_north)
+    slope = np.arctan(np.hypot(dz_east, dz_north))
+    alt_rad = math.radians(min(max(float(altitude), 0.0), 90.0))
+    cos_alt = math.cos(alt_rad)
+    sin_alt = math.sin(alt_rad)
+
+    def _illumination(azimuth_deg: float) -> Any:
+        az_rad = math.radians(float(azimuth_deg) % 360.0)
+        return (
+            -dz_east * math.sin(az_rad) * cos_alt
+            - dz_north * math.cos(az_rad) * cos_alt
+            + sin_alt
+        ) / normal_norm
+
+    if not multidirectional:
+        return np.clip(_illumination(azimuth), 0.0, 1.0)
+
+    # Zehner et al. (2009) style multi-azimuth blend: each light direction is
+    # weighted by how much it actually illuminates the local relief, which
+    # removes the harsh NW-lit / SE-flat contrast of a single-azimuth shade.
+    # The downhill compass aspect is atan2(-dz_east, -dz_north).
+    aspect = np.arctan2(-dz_east, -dz_north)
+    sin_slope = np.sin(slope)
+    cos_slope = np.cos(slope)
+    total = np.zeros(elevation.shape, dtype=np.float32)
+    total_weight = np.zeros(elevation.shape, dtype=np.float32)
+    shades: list[Any] = []
+    for direction in (225.0, 270.0, 315.0, 360.0):
+        shade = _illumination(direction)
+        shades.append(shade)
+        az_rad = math.radians(direction % 360.0)
+        weight = sin_alt * cos_slope + cos_alt * sin_slope * np.cos(az_rad - aspect)
+        weight = np.clip(weight, 0.0, None).astype(np.float32, copy=False)
+        total += weight * shade.astype(np.float32, copy=False)
+        total_weight += weight
+    fallback = np.mean(np.stack(shades), axis=0)
+    blended = np.where(total_weight > 1e-8, total / np.maximum(total_weight, 1e-8), fallback)
+    return np.clip(blended, 0.0, 1.0)
+
+
+def _write_uint8_hillshade(mem: MemRaster, output: str | Path) -> dict[str, Any]:
+    """Persist a Byte hillshade to the in-worker store or a LZW GeoTIFF."""
+
+    if is_mem_uri(output):
+        STORE.put_mem(str(output), mem)
+        height, width = mem.shape
+        return {
+            "path": str(output),
+            "output_path": str(output),
+            "layer_type": "raster",
+            "memory_layer": True,
+            "band_count": 1,
+            "dimensions": {"width": width, "height": height},
+            "crs": _crs_meta_dict(mem.authid, mem.wkt, is_geo=None),
+            "bbox": mem.bbox,
+            "pixel_size": {
+                "x": abs(float(mem.geotransform[1])),
+                "y": abs(float(mem.geotransform[5])),
+            },
+        }
+
+    import numpy as np
+    from osgeo import gdal
+
+    configure_gdal_speed_options()
+    out_path = Path(output).expanduser().resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    STORE.invalidate_path(out_path)
+    height, width = mem.shape
+    with GDAL_IO_LOCK:
+        gdal.UseExceptions()
+        drv = gdal.GetDriverByName("GTiff")
+        ds = drv.Create(
+            str(out_path),
+            width,
+            height,
+            1,
+            gdal.GDT_Byte,
+            options=["COMPRESS=LZW", "TILED=YES"],
+        )
+        if ds is None:
+            raise RuntimeError(f"Could not create hillshade GeoTIFF: {out_path}")
+        try:
+            ds.SetGeoTransform(mem.geotransform)
+            if mem.wkt:
+                ds.SetProjection(mem.wkt)
+            band = ds.GetRasterBand(1)
+            band.SetNoDataValue(0.0)
+            band.WriteArray(np.ascontiguousarray(mem.array, dtype=np.uint8))
+            band.FlushCache()
+        finally:
+            ds = None
+
+    if mem.array.nbytes <= 64 * 1024 * 1024:
+        STORE.put_cached_file(out_path, mem)
+    return {
+        "path": str(out_path),
+        "output_path": str(out_path),
+        "layer_type": "raster",
+        "band_count": 1,
+        "dimensions": {"width": width, "height": height},
+        "crs": _crs_meta_dict(mem.authid, mem.wkt, is_geo=None),
+        "bbox": mem.bbox,
+        "pixel_size": {
+            "x": abs(float(mem.geotransform[1])),
+            "y": abs(float(mem.geotransform[5])),
+        },
+    }
+
+
+def fast_hillshade(
+    dem_path: str,
+    *,
+    azimuth: float = 315.0,
+    altitude: float = 45.0,
+    z_factor: float = 1.0,
+    scale: float = 1.0,
+    multidirectional: bool = False,
+    output_path: str | None = None,
+) -> dict[str, Any] | None:
+    """Vectorized NumPy Horn/multidirectional hillshade (``gdal:hillshade``).
+
+    Returns ``None`` when turbo NumPy/GDAL support is unavailable so the caller
+    can fall back to the native Processing algorithm.  Valid cells are written
+    as ``uint8`` values in ``1..255`` via ``int(round(254 * shade)) + 1`` and
+    nodata cells become ``0`` (the output band's nodata value), i.e. the same
+    transparent mask ``gdaldem hillshade`` expects downstream.
+    """
+
+    if not turbo_enabled() or not has_numpy_gdal():
+        return None
+    import numpy as np
+
+    started = time.perf_counter()
+    try:
+        if not all(
+            math.isfinite(float(value))
+            for value in (azimuth, altitude, z_factor, scale)
+        ):
+            return None
+        if abs(float(scale)) <= 1e-12:
+            return None
+        src = load_mem_raster(dem_path)
+        elevation = np.asarray(src.array, dtype=np.float64)
+        valid = np.isfinite(elevation)
+        if src.nodata is not None:
+            valid &= elevation != float(src.nodata)
+        if not bool(valid.any()):
+            return None
+
+        shade = _hillshade_illumination(
+            elevation,
+            valid,
+            azimuth=float(azimuth),
+            altitude=float(altitude),
+            z_factor=float(z_factor),
+            scale=float(scale),
+            multidirectional=bool(multidirectional),
+            x_resolution=abs(float(src.geotransform[1])),
+            y_resolution=abs(float(src.geotransform[5])),
+        )
+        out_array = np.zeros(elevation.shape, dtype=np.uint8)
+        scaled = np.rint(254.0 * np.clip(shade[valid], 0.0, 1.0)).astype(np.int32) + 1
+        out_array[valid] = np.clip(scaled, 1, 255).astype(np.uint8)
+
+        out_mem = MemRaster(
+            array=out_array,
+            geotransform=src.geotransform,
+            wkt=src.wkt,
+            authid=src.authid,
+            nodata=0.0,
+            dtype_name="Byte",
+        )
+        target = str(output_path) if output_path else f"{MEM_PREFIX}hillshade_{uuid.uuid4().hex}"
+        info = _write_uint8_hillshade(out_mem, target)
+    except Exception:
+        return None
+
+    height, width = out_mem.shape
+    elapsed = round(time.perf_counter() - started, 4)
+    metadata = {
+        **info,
+        "output_path": info["output_path"],
+        "algorithm_used": "gismap:numpy_hillshade",
+        "azimuth": float(azimuth),
+        "altitude": float(altitude),
+        "z_factor": float(z_factor),
+        "scale": float(scale),
+        "multidirectional": bool(multidirectional),
+        "crs": info["crs"],
+        "width": width,
+        "height": height,
+        "nodata": 0.0,
+        "data_type": "Byte",
+    }
+    return {
+        **metadata,
+        "outputs": {"OUTPUT": metadata},
+        "output_paths": [str(info["output_path"])],
+        "algorithm": {
+            "id": "gismap:numpy_hillshade",
+            "elapsed_seconds": elapsed,
+            "messages": [],
+            "warnings": [],
+            "errors": [],
+        },
+    }
+
+
 # ---------------------------------------------------------------------------
 # Fast PNG diagnostics (replaces pure-Python 32,400 pixelColor calls)
 # ---------------------------------------------------------------------------

@@ -2563,6 +2563,26 @@ def _parse_qgis_extent_string(raw: Any) -> list[float] | None:
     return None
 
 
+def _numeric_parameter(
+    parameters: Mapping[str, Any], *names: str, default: float
+) -> float:
+    """Return the first present numeric parameter value, falling back cleanly."""
+
+    for name in names:
+        value = parameters.get(name)
+        if value is None or value == "":
+            continue
+        try:
+            return float(value)
+        except (TypeError, ValueError) as exc:
+            raise ProcessingError(
+                f"{name} must be a number",
+                code="INVALID_PARAMETER",
+                details={"parameter": name, "value": value},
+            ) from exc
+    return default
+
+
 def _try_fast_qgis_algorithm(
     algorithm_id: str,
     parameters: Mapping[str, Any],
@@ -2656,6 +2676,26 @@ def _try_fast_qgis_algorithm(
             out_val,
             z_factor=float(parameters.get("Z_FACTOR", 1.0) or 1.0),
         )
+    elif aid in {"gdal:hillshade", "native:hillshade"}:
+        # gdal:hillshade exposes ALTITUDE/SCALE; native:hillshade calls the
+        # same knob V_ANGLE, has no scale parameter and its own defaults.
+        if aid == "native:hillshade":
+            default_azimuth, default_altitude = 300.0, 40.0
+        else:
+            default_azimuth, default_altitude = 315.0, 45.0
+        fast_res = turbo.fast_hillshade(
+            parameters.get("INPUT", ""),
+            azimuth=_numeric_parameter(
+                parameters, "AZIMUTH", default=default_azimuth
+            ),
+            altitude=_numeric_parameter(
+                parameters, "ALTITUDE", "V_ANGLE", default=default_altitude
+            ),
+            z_factor=_numeric_parameter(parameters, "Z_FACTOR", default=1.0),
+            scale=_numeric_parameter(parameters, "SCALE", default=1.0),
+            multidirectional=bool(parameters.get("MULTIDIRECTIONAL", False)),
+            output_path=out_val,
+        )
 
     if fast_res is None:
         return None
@@ -2669,6 +2709,8 @@ def _try_fast_qgis_algorithm(
         "assigned_output_parameter": assigned_output,
         "parameters_used": {key: _json_safe(value) for key, value in parameters.items()},
         "algorithm": fast_res["algorithm"],
+        "algorithm_used": fast_res.get("algorithm_used")
+        or fast_res.get("algorithm", {}).get("id"),
     }
 
 

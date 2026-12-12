@@ -135,11 +135,49 @@ _LABEL_PLACEMENT = {
     "over_point": "OverPoint",
     "above_point": "AbovePoint",
     "offset_from_point": "OffsetFromPoint",
+    "offset": "OffsetFromPoint",
+    "point": "OverPoint",
+    "centroid": "Horizontal",
+    "over_polygon": "Horizontal",
+    "above_polygon": "Horizontal",
     "line": "Line",
     "curved": "Curved",
     "horizontal": "Horizontal",
     "free": "Free",
     "perimeter_curved": "PerimeterCurved",
+}
+
+#: Supported layer blend modes and the matching ``QPainter.CompositionMode_*``
+#: suffix.  ``normal`` maps to ``SourceOver``, which is Qt's default.
+BLEND_MODE_ENUM_SUFFIXES = {
+    "normal": "SourceOver",
+    "multiply": "Multiply",
+    "screen": "Screen",
+    "overlay": "Overlay",
+    "darken": "Darken",
+    "lighten": "Lighten",
+    "soft_light": "SoftLight",
+    "hard_light": "HardLight",
+}
+
+_BLEND_MODE_ALIASES = {
+    "source_over": "normal",
+    "src_over": "normal",
+    "default": "normal",
+    "softlight": "soft_light",
+    "hardlight": "hard_light",
+}
+
+#: Qt pen style names for the vector ``line_style`` dash patterns.
+LINE_STYLE_NAMES = {
+    "solid": "SolidLine",
+    "dash": "DashLine",
+    "dashed": "DashLine",
+    "dot": "DotLine",
+    "dotted": "DotLine",
+    "dash_dot": "DashDotLine",
+    "dashdot": "DashDotLine",
+    "dash_dot_dot": "DashDotDotLine",
 }
 
 
@@ -161,6 +199,145 @@ class StylingError(RuntimeError):
 # ---------------------------------------------------------------------------
 # Pure helpers (unit-testable without QGIS)
 # ---------------------------------------------------------------------------
+def normalize_opacity(value: Any) -> float:
+    """Normalize an opacity given as ``0..1`` or as a percentage ``1..100``.
+
+    ``None`` means fully opaque (``1.0``); booleans and anything outside the two
+    supported ranges raise a structured ``INVALID_PARAMETER`` error.
+    """
+
+    if value is None:
+        return 1.0
+    if isinstance(value, bool):
+        raise StylingError(
+            "opacity must be a number, not a boolean",
+            code="INVALID_PARAMETER",
+            details={"value": value},
+        )
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise StylingError(
+            f"opacity must be a number: {value!r}",
+            code="INVALID_PARAMETER",
+            details={"value": value},
+        ) from exc
+    if not math.isfinite(number):
+        raise StylingError(
+            f"opacity must be finite: {value!r}",
+            code="INVALID_PARAMETER",
+            details={"value": value},
+        )
+    if 0.0 <= number <= 1.0:
+        return number
+    if 1.0 < number <= 100.0:
+        return number / 100.0
+    raise StylingError(
+        f"opacity must be between 0 and 1 (or a 0-100 percentage): {value!r}",
+        code="INVALID_PARAMETER",
+        details={"value": value},
+    )
+
+
+def _normalize_halo_alpha(value: Any) -> int:
+    """Normalize a halo alpha given as ``0..1`` float or ``0..255`` integer."""
+
+    if isinstance(value, bool):
+        raise StylingError(
+            "halo_alpha must be a number, not a boolean",
+            code="INVALID_PARAMETER",
+            details={"value": value},
+        )
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise StylingError(
+            f"halo_alpha must be a number: {value!r}",
+            code="INVALID_PARAMETER",
+            details={"value": value},
+        ) from exc
+    if not math.isfinite(number):
+        raise StylingError(
+            f"halo_alpha must be finite: {value!r}",
+            code="INVALID_PARAMETER",
+            details={"value": value},
+        )
+    if 0.0 <= number <= 1.0:
+        return int(round(number * 255.0))
+    if 1.0 < number <= 255.0:
+        return int(round(number))
+    raise StylingError(
+        f"halo_alpha must be between 0 and 1 (or 0-255): {value!r}",
+        code="INVALID_PARAMETER",
+        details={"value": value},
+    )
+
+
+def _composition_mode(name: str) -> Any:
+    """Resolve a canonical blend mode to a ``QPainter.CompositionMode_*`` enum.
+
+    Returns ``None`` when PyQGIS/Qt is unavailable so the helper stays usable in
+    the plain server virtualenv (unit tests import this module without QGIS).
+    """
+
+    suffix = BLEND_MODE_ENUM_SUFFIXES.get(name)
+    if suffix is None:
+        return None
+    try:
+        from qgis.PyQt.QtGui import QPainter
+    except Exception:
+        return None
+    mode = getattr(QPainter, f"CompositionMode_{suffix}", None)
+    if mode is None:
+        # Qt6 bindings expose the enum on QPainter.CompositionMode.
+        enum = getattr(QPainter, "CompositionMode", None)
+        mode = getattr(enum, suffix, None) if enum is not None else None
+    return mode
+
+
+def resolve_blend_mode(name: Any) -> tuple[str, Any]:
+    """Validate a blend-mode name and return ``(canonical_name, Qt mode)``.
+
+    The mode is ``None`` when Qt is not importable, so callers must guard the
+    ``layer.setBlendMode()`` call (all PyQGIS code paths always have Qt).
+    """
+
+    key = str(name if name is not None else "normal").strip().lower()
+    key = key.replace("-", "_").replace(" ", "_")
+    key = _BLEND_MODE_ALIASES.get(key, key)
+    if key not in BLEND_MODE_ENUM_SUFFIXES:
+        raise StylingError(
+            f"Unsupported blend_mode: {name!r}. Supported: "
+            f"{sorted(BLEND_MODE_ENUM_SUFFIXES)}",
+            code="INVALID_PARAMETER",
+            details={"value": name, "supported": sorted(BLEND_MODE_ENUM_SUFFIXES)},
+        )
+    return key, _composition_mode(key)
+
+
+def _qt_pen_style(name: Any) -> Any:
+    """Resolve a dash-pattern name to a Qt ``PenStyle`` value."""
+
+    key = str(name).strip().lower().replace("-", "_").replace(" ", "_")
+    attribute = LINE_STYLE_NAMES.get(key)
+    if attribute is None:
+        raise StylingError(
+            f"Unsupported line_style: {name!r}. Supported: "
+            f"{sorted(LINE_STYLE_NAMES)}",
+            code="INVALID_PARAMETER",
+            details={"value": name, "supported": sorted(LINE_STYLE_NAMES)},
+        )
+    try:
+        from qgis.PyQt.QtCore import Qt
+    except Exception:
+        return None
+    pen_style = getattr(Qt, attribute, None)
+    if pen_style is None:
+        enum = getattr(Qt, "PenStyle", None)
+        pen_style = getattr(enum, attribute, None) if enum is not None else None
+    return pen_style
+
+
 def hex_to_rgb(color: str) -> tuple[int, int, int]:
     text = str(color).strip().lstrip("#")
     if len(text) == 3:
@@ -724,6 +901,7 @@ def _symbol_for(
     stroke: str | None = None,
     size: float | None = None,
     stroke_width: float | None = None,
+    line_style: str | None = None,
 ):
     from qgis.core import QgsSymbol
 
@@ -761,7 +939,31 @@ def _symbol_for(
                 method(_qcolor(value) if setter.endswith("Color") else float(value))
             except Exception:
                 pass
+        if line_style is not None:
+            _apply_line_style(symbol, line_style)
+    elif line_style is not None:
+        # Validate the name even for symbols with no configurable layers.
+        _qt_pen_style(line_style)
     return symbol
+
+
+def _apply_line_style(symbol, line_style: str) -> None:
+    """Apply a Qt dash pattern to polygon outlines or line symbols."""
+
+    pen_style = _qt_pen_style(line_style)
+    if pen_style is None:
+        return
+    for index in range(symbol.symbolLayerCount()):
+        symbol_layer = symbol.symbolLayer(index)
+        for setter_name in ("setStrokeStyle", "setPenStyle"):
+            setter = getattr(symbol_layer, setter_name, None)
+            if setter is None:
+                continue
+            try:
+                setter(pen_style)
+                break
+            except Exception:
+                continue
 
 
 def normalize_paletted_classes(
@@ -893,6 +1095,7 @@ def _apply_single(layer, style: Mapping[str, Any], library: PresetLibrary) -> di
         stroke=style.get("stroke_color"),
         size=style.get("size"),
         stroke_width=stroke_width,
+        line_style=style.get("line_style"),
     )
     layer.setRenderer(QgsSingleSymbolRenderer(symbol))
     return {"renderer": "single", "color": str(color)}
@@ -943,6 +1146,7 @@ def _apply_categorized(
             stroke=style.get("stroke_color"),
             size=style.get("size"),
             stroke_width=stroke_width,
+            line_style=style.get("line_style"),
         )
         categories.append(QgsRendererCategory(value, symbol, value))
     layer.setRenderer(QgsCategorizedSymbolRenderer(field, categories))
@@ -979,6 +1183,7 @@ def _apply_graduated(
             stroke=style.get("stroke_color"),
             size=style.get("size"),
             stroke_width=stroke_width,
+            line_style=style.get("line_style"),
         )
         ranges.append(
             QgsRendererRange(
@@ -1172,19 +1377,76 @@ def _apply_raster_paletted(
     }
 
 
+def apply_layer_compositing(layer, style: Mapping[str, Any]) -> dict[str, Any]:
+    """Apply optional ``opacity`` / ``blend_mode`` to a loaded layer.
+
+    Standalone on purpose: ``layout.py`` can call it after loading a ``.qml`` or
+    after applying explicit style overrides, and the vector/raster styling
+    entry points call it themselves.  Only the configured keys are reported.
+    """
+
+    report: dict[str, Any] = {}
+    if not isinstance(style, Mapping):
+        return report
+    opacity_configured = style.get("opacity") is not None
+    blend_configured = style.get("blend_mode") is not None
+    if not opacity_configured and not blend_configured:
+        return report
+
+    if opacity_configured:
+        value = normalize_opacity(style.get("opacity"))
+        setter = getattr(layer, "setOpacity", None)
+        if callable(setter):
+            try:
+                setter(value)
+            except Exception:
+                pass
+        getter = getattr(layer, "renderer", None)
+        renderer = None
+        if callable(getter):
+            try:
+                renderer = getter()
+            except Exception:
+                renderer = None
+        if renderer is not None:
+            renderer_setter = getattr(renderer, "setOpacity", None)
+            if callable(renderer_setter):
+                try:
+                    renderer_setter(value)
+                except Exception:
+                    pass
+        report["opacity"] = value
+
+    if blend_configured:
+        name, mode = resolve_blend_mode(style.get("blend_mode"))
+        if mode is not None:
+            setter = getattr(layer, "setBlendMode", None)
+            if callable(setter):
+                try:
+                    setter(mode)
+                except Exception:
+                    pass
+        report["blend_mode"] = name
+    return report
+
+
 def apply_raster_style(
     layer, style: Mapping[str, Any], library: PresetLibrary
 ) -> dict[str, Any]:
     renderer_type = str(style.get("renderer") or "singleband_pseudocolor").strip().lower()
     if renderer_type in {"singleband_pseudocolor", "pseudocolor", "single"}:
-        return _apply_raster_pseudocolor(layer, style, library)
-    if renderer_type in {"paletted", "palette", "classified", "discrete_classes"}:
-        return _apply_raster_paletted(layer, style, library)
-    raise StylingError(
-        f"Unsupported raster renderer: {renderer_type}",
-        code="UNSUPPORTED_RENDERER",
-        details={"supported": list(RASTER_RENDERER_TYPES)},
-    )
+        result = _apply_raster_pseudocolor(layer, style, library)
+    elif renderer_type in {"paletted", "palette", "classified", "discrete_classes"}:
+        result = _apply_raster_paletted(layer, style, library)
+    else:
+        raise StylingError(
+            f"Unsupported raster renderer: {renderer_type}",
+            code="UNSUPPORTED_RENDERER",
+            details={"supported": list(RASTER_RENDERER_TYPES)},
+        )
+    result.update(apply_layer_compositing(layer, style))
+    layer.triggerRepaint()
+    return result
 
 
 def apply_vector_style(
@@ -1206,17 +1468,19 @@ def apply_vector_style(
             details={"supported": list(VECTOR_RENDERER_TYPES)},
         )
     labels = style.get("labels")
-    if isinstance(labels, Mapping) and labels.get("field"):
+    if isinstance(labels, Mapping) and (labels.get("field") or labels.get("expression")):
         result["labeling"] = apply_labeling(layer, style)
+    result.update(apply_layer_compositing(layer, style))
     layer.triggerRepaint()
     return result
 
 
 def apply_labeling(layer, style: Mapping[str, Any]) -> dict[str, Any]:
-    """Enable labels with CJK fallback, white halo and collision avoidance."""
+    """Enable labels with CJK fallback, halo, filters and placement control."""
 
     from qgis.core import (
         QgsPalLayerSettings,
+        QgsProperty,
         QgsTextBufferSettings,
         QgsTextFormat,
         QgsUnitTypes,
@@ -1246,41 +1510,209 @@ def apply_labeling(layer, style: Mapping[str, Any]) -> dict[str, Any]:
         settings.fieldName = field
         settings.isExpression = False
     size = float(labels.get("font_size") or style.get("font_size") or 8.0)
+    italic = bool(labels.get("italic", False))
     font = cjk_font(
         size, bold=bool(labels.get("bold", False)), family=labels.get("font_family")
     )
+    if italic:
+        try:
+            font.setItalic(True)
+        except Exception:
+            pass
     text_format = QgsTextFormat.fromQFont(font)
     text_format.setSize(size)
     text_format.setSizeUnit(QgsUnitTypes.RenderPoints)
     text_format.setColor(_qcolor(labels.get("color") or "#1a1a1a"))
+
+    letter_spacing: float | None = None
+    if labels.get("letter_spacing") is not None:
+        try:
+            letter_spacing = float(labels["letter_spacing"])
+        except (TypeError, ValueError) as exc:
+            raise StylingError(
+                f"letter_spacing must be a number: {labels['letter_spacing']!r}",
+                code="INVALID_PARAMETER",
+            ) from exc
+        if not math.isfinite(letter_spacing):
+            raise StylingError(
+                "letter_spacing must be finite", code="INVALID_PARAMETER"
+            )
+        spacing_setter = getattr(text_format, "setFontLetterSpacing", None)
+        applied = False
+        if callable(spacing_setter):
+            try:
+                spacing_setter(letter_spacing)
+                applied = True
+            except Exception:
+                applied = False
+        if not applied:
+            try:
+                from qgis.PyQt.QtGui import QFont
+
+                font.setLetterSpacing(QFont.AbsoluteSpacing, letter_spacing)
+                font_setter = getattr(text_format, "setFont", None)
+                if callable(font_setter):
+                    font_setter(font)
+            except Exception:
+                pass
+
+    halo_enabled = bool(labels.get("halo", True))
+    halo_alpha_value: int | None = None
     buffer = QgsTextBufferSettings()
-    buffer.setEnabled(bool(labels.get("halo", True)))
+    buffer.setEnabled(halo_enabled)
     buffer.setSize(float(labels.get("halo_size") or 0.8))
-    buffer.setColor(_qcolor(labels.get("halo_color") or "#ffffff"))
+    buffer_color = _qcolor(labels.get("halo_color") or "#ffffff")
+    if labels.get("halo_alpha") is not None:
+        halo_alpha_value = _normalize_halo_alpha(labels["halo_alpha"])
+        try:
+            buffer_color.setAlpha(halo_alpha_value)
+        except Exception:
+            pass
+    buffer.setColor(buffer_color)
     text_format.setBuffer(buffer)
     settings.setFormat(text_format)
+
+    placement_requested = (
+        str(labels.get("placement") or "around_point").strip().lower()
+    )
     placement_name = _LABEL_PLACEMENT.get(
-        str(labels.get("placement") or "around_point").lower()
+        placement_requested.replace("-", "_").replace(" ", "_")
     )
     if placement_name and hasattr(QgsPalLayerSettings, placement_name):
         settings.placement = getattr(QgsPalLayerSettings, placement_name)
+
+    def _set_data_defined(enum_name: str, prop) -> bool:
+        enum_value = getattr(QgsPalLayerSettings, enum_name, None)
+        if enum_value is None:
+            return False
+        try:
+            properties = settings.dataDefinedProperties()
+            if properties is None:
+                return False
+            properties.setProperty(enum_value, prop)
+        except Exception:
+            return False
+        return True
+
+    filter_text: str | None = None
+    if labels.get("filter") not in (None, ""):
+        filter_text = str(labels.get("filter"))
+        if not _set_data_defined("Show", QgsProperty.fromExpression(filter_text)):
+            raise StylingError(
+                "This QGIS build does not support label filter expressions",
+                code="UNSUPPORTED_FEATURE",
+                details={"filter": filter_text},
+            )
+
+    priority: float | None = None
+    if labels.get("priority") is not None:
+        try:
+            priority = float(labels["priority"])
+        except (TypeError, ValueError) as exc:
+            raise StylingError(
+                f"priority must be a number: {labels['priority']!r}",
+                code="INVALID_PARAMETER",
+            ) from exc
+        if not math.isfinite(priority) or not 0.0 <= priority <= 10.0:
+            raise StylingError(
+                "priority must be between 0 and 10",
+                code="INVALID_PARAMETER",
+                details={"value": labels["priority"]},
+            )
+        _set_data_defined("Priority", QgsProperty.fromValue(priority))
+
+    def _scale_denominator(name: str) -> float | None:
+        raw = labels.get(name)
+        if raw is None or raw == "":
+            return None
+        try:
+            number = float(raw)
+        except (TypeError, ValueError) as exc:
+            raise StylingError(
+                f"{name} must be a number: {raw!r}", code="INVALID_PARAMETER"
+            ) from exc
+        if not math.isfinite(number) or number <= 0.0:
+            raise StylingError(
+                f"{name} must be a positive scale denominator",
+                code="INVALID_PARAMETER",
+                details={"value": raw},
+            )
+        return number
+
+    min_scale = _scale_denominator("min_scale")
+    max_scale = _scale_denominator("max_scale")
+    if min_scale is not None or max_scale is not None:
+        settings.scaleVisibility = True
+        if min_scale is not None:
+            settings.minimumScale = min_scale
+        if max_scale is not None:
+            settings.maximumScale = max_scale
+
+    obstacle_factor = 0.2
+    if labels.get("obstacle_factor") is not None:
+        try:
+            obstacle_factor = float(labels["obstacle_factor"])
+        except (TypeError, ValueError) as exc:
+            raise StylingError(
+                f"obstacle_factor must be a number: {labels['obstacle_factor']!r}",
+                code="INVALID_PARAMETER",
+            ) from exc
+    is_obstacle = bool(labels.get("is_obstacle", False))
     try:
         obstacle = settings.obstacleSettings()
-        obstacle.setFactor(float(labels.get("obstacle_factor", 0.2)))
-        obstacle.setIsObstacle(bool(labels.get("is_obstacle", False)))
+        obstacle.setFactor(obstacle_factor)
+        obstacle.setIsObstacle(is_obstacle)
+        obstacle_setter = getattr(settings, "setObstacleSettings", None)
+        if callable(obstacle_setter):
+            obstacle_setter(obstacle)
     except Exception:
         pass
+
     layer.setLabeling(QgsVectorLayerSimpleLabeling(settings))
     layer.setLabelsEnabled(True)
-    return {
+
+    report: dict[str, Any] = {
         "enabled": True,
         "field": field or None,
         "expression": str(expression) if expression else None,
         "font_family": font.family(),
         "font_size_pt": size,
-        "halo": bool(labels.get("halo", True)),
-        "placement": str(labels.get("placement") or "around_point"),
+        "bold": bool(labels.get("bold", False)),
+        "italic": italic,
+        "halo": halo_enabled,
+        "placement": placement_requested,
+        "is_obstacle": is_obstacle,
+        "obstacle_factor": obstacle_factor,
+        "scale_visibility": bool(min_scale is not None or max_scale is not None),
     }
+    if halo_alpha_value is not None:
+        report["halo_alpha"] = halo_alpha_value
+    if letter_spacing is not None:
+        report["letter_spacing"] = letter_spacing
+    if filter_text is not None:
+        report["filter"] = filter_text
+    if priority is not None:
+        report["priority"] = priority
+    if min_scale is not None:
+        report["min_scale"] = min_scale
+    if max_scale is not None:
+        report["max_scale"] = max_scale
+    report["options"] = {
+        key: report[key]
+        for key in (
+            "italic",
+            "letter_spacing",
+            "filter",
+            "priority",
+            "min_scale",
+            "max_scale",
+            "halo_alpha",
+            "is_obstacle",
+            "obstacle_factor",
+        )
+        if key in report
+    }
+    return report
 
 
 # ---------------------------------------------------------------------------
@@ -1307,13 +1739,17 @@ def style_layer(params: Mapping[str, Any]) -> dict[str, Any]:
     labeling_only = (
         not renderer_type
         and isinstance(style_spec.get("labels"), Mapping)
-        and bool(style_spec["labels"].get("field"))
+        and bool(
+            style_spec["labels"].get("field")
+            or style_spec["labels"].get("expression")
+        )
     )
     if labeling_only:
         result: dict[str, Any] = {
             "renderer": "unchanged",
             "labeling": apply_labeling(layer, style_spec),
         }
+        result.update(apply_layer_compositing(layer, style_spec))
         layer.triggerRepaint()
     elif loaded.layer_type == "raster":
         result = apply_raster_style(layer, style_spec, library)
