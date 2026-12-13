@@ -274,7 +274,9 @@ def run_acceptance_suite(
             )
             assert res["ok"], (stem, res)
             assert project.exists() and project.stat().st_size > 1000
-            qpt_path = res.get("layout", {}).get("template_path") or res.get("template_path")
+            qpt_path = res.get("layout", {}).get("template_path") or res.get(
+                "template_path"
+            )
             if qpt_path:
                 assert Path(qpt_path).exists()
             with ZipFile(project) as zf:
@@ -348,7 +350,9 @@ def headless_worker(qgis_install):
 
 
 def test_p75_real_qgis_render_89_120_180(qgis_install, headless_worker, tmp_path):
-    results = run_acceptance_suite(tmp_path / "p75_render", qgis_install, headless_worker, dpi=120)
+    results = run_acceptance_suite(
+        tmp_path / "p75_render", qgis_install, headless_worker, dpi=120
+    )
     assert set(results) == {
         "p75_89mm_bottom_zh",
         "p75_120mm_bottom_en",
@@ -379,6 +383,7 @@ if __name__ == "__main__":
     for stem, info in summary.items():
         print(
             f"{stem}: page={info['page']} png={info['png_px']} "
-            f"vectors={info['pdf_info']['vector_paths']} fonts={len(info['pdf_info']['fonts'])} "
+            f"vectors={info['pdf_info']['vector_paths']} "
+            f"fonts={len(info['pdf_info']['fonts'])} "
             f"min_stroke_mm={info['pdf_info']['minimum_stroke_mm']}"
         )

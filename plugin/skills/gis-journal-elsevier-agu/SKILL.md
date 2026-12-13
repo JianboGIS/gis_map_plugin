@@ -67,7 +67,19 @@ centred on a meaningful zero (anomaly, change, residual).
 - For topography-bathymetry, use `crameri_roma` with a symmetric range about 0;
   for elevation-only, `crameri_oslo` or `crameri_batlow`.
 
-## 5. Customisation
+## 5. Series pages and automated review
+
+- For spatiotemporal plates longer than six epochs, use
+  `quality_loop.paper` with role-tagged `scenario` layers. Pages paginate
+  deterministically, letters continue across pages, and each comparable group
+  keeps one declared range/palette. Check `manifest.json` and
+  `consistency.json` before submission.
+- Every `create_map_layout` / `export_map` result carries `layout_review`
+  (`collision_count`, `overflow`, `missing_labels`, `score`, `coverage`).
+  Fix flagged items first; `review_required` must be false (or explicitly
+  explained) before the seven-criteria visual pass.
+
+## 6. Customisation
 
 - Override panel letters per call: `panel_labels=["A","B"]` or `"A,B"`.
 - Add a journal-specific preset under `~/.gismap/presets/layout_presets.json`
@@ -79,7 +91,7 @@ centred on a meaningful zero (anomaly, change, residual).
   for smooth rasters.
 - For a reusable house style, save a `.qpt` and pass `template_path=`.
 
-## 6. Delivery checklist
+## 7. Delivery checklist
 
 - [ ] Width 90/140/190 mm (Elsevier) or 95/190 mm (AGU).
 - [ ] 7/7.5/8 pt body type; panel labels lowercase for Elsevier.

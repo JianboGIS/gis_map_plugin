@@ -35,7 +35,9 @@ def make_tree(
         (root / "bin" / "python3.exe").write_bytes(b"")
     wrapper = "python-qgis-ltr.bat" if ltr else "python-qgis.bat"
     (root / "bin" / wrapper).write_text("@echo off\n", encoding="ascii")
-    (root / "bin" / "qgis_process-qgis-ltr.bat").write_text("@echo off\n", encoding="ascii")
+    (root / "bin" / "qgis_process-qgis-ltr.bat").write_text(
+        "@echo off\n", encoding="ascii"
+    )
     (root / "share" / "proj").mkdir(parents=True)
     (root / "apps" / "gdal" / "share" / "gdal").mkdir(parents=True)
     (root / "apps" / "Qt5" / "plugins").mkdir(parents=True)
@@ -53,7 +55,9 @@ def make_macos_bundle(base: Path, *, ltr: bool = True) -> Path:
     (macos / "bin" / "python3").write_text("#!/bin/sh\n", encoding="ascii")
     (macos / "bin" / "qgis_process").write_text("#!/bin/sh\n", encoding="ascii")
     (macos / "lib").mkdir()
-    framework = contents / "Frameworks" / "Python.framework" / "Versions" / "Current" / "bin"
+    framework = (
+        contents / "Frameworks" / "Python.framework" / "Versions" / "Current" / "bin"
+    )
     framework.mkdir(parents=True)
     (framework / "python3").write_text("#!/bin/sh\n", encoding="ascii")
     (resources / "python" / "qgis").mkdir(parents=True)
@@ -144,7 +148,9 @@ def test_scan_resolves_osgeo4w64(tmp_path):
 
 
 def test_not_found_and_find_raises(tmp_path):
-    assert detect_qgis(env={}, registry_lookup=lambda: [], search_bases=[tmp_path]) is None
+    assert (
+        detect_qgis(env={}, registry_lookup=lambda: [], search_bases=[tmp_path]) is None
+    )
     with pytest.raises(QGISEnvironmentError):
         find_qgis(env={}, registry_lookup=lambda: [], search_bases=[tmp_path])
 
@@ -166,7 +172,9 @@ def test_installation_build_env_and_command(tmp_path):
     # OS-agnostic: PYTHONPATH is os.pathsep-joined, not always backslashes.
     assert str(installation.prefix / "python") in env["PYTHONPATH"].split(os.pathsep)
     assert str((tmp_path / "src").resolve()) in env["PYTHONPATH"]
-    assert env["GDAL_DATA"].endswith("share\\gdal") or env["GDAL_DATA"].endswith("share/gdal")
+    assert env["GDAL_DATA"].endswith("share\\gdal") or env["GDAL_DATA"].endswith(
+        "share/gdal"
+    )
     assert env["PROJ_DATA"].endswith("proj")
 
 
@@ -219,7 +227,10 @@ def test_macos_bundle_entry_points_normalise_to_same_installation(tmp_path, entr
     assert installation is not None, entry
     assert installation.root == (contents / "MacOS").resolve()
     assert installation.prefix == (contents / "Resources").resolve()
-    assert installation.python_executable == (contents / "MacOS" / "bin" / "python3").resolve()
+    assert (
+        installation.python_executable
+        == (contents / "MacOS" / "bin" / "python3").resolve()
+    )
     assert installation.qgis_process_wrapper == (
         contents / "MacOS" / "bin" / "qgis_process"
     ).resolve()
@@ -268,15 +279,21 @@ def test_macos_build_env_uses_resources_and_never_osgeo4w(tmp_path):
     assert Path(env["GDAL_DATA"]) == (resources / "gdal").resolve()
     assert Path(env["PROJ_DATA"]) == (resources / "proj").resolve()
     assert Path(env["PROJ_LIB"]) == (resources / "proj").resolve()
-    assert str((contents / "PlugIns").resolve()) in env["QT_PLUGIN_PATH"].split(os.pathsep)
-    assert str((resources / "qtplugins").resolve()) in env["QT_PLUGIN_PATH"].split(os.pathsep)
+    assert str((contents / "PlugIns").resolve()) in env["QT_PLUGIN_PATH"].split(
+        os.pathsep
+    )
+    assert str((resources / "qtplugins").resolve()) in env["QT_PLUGIN_PATH"].split(
+        os.pathsep
+    )
     dyld = env["DYLD_LIBRARY_PATH"].split(os.pathsep)
     assert str((contents / "Frameworks").resolve()) in dyld
     assert str((contents / "MacOS" / "lib").resolve()) in dyld
     assert env["DYLD_FRAMEWORK_PATH"].split(os.pathsep)[0] == str(
         (contents / "Frameworks").resolve()
     )
-    assert env["PATH"].split(os.pathsep)[0] == str((contents / "MacOS" / "bin").resolve())
+    assert env["PATH"].split(os.pathsep)[0] == str(
+        (contents / "MacOS" / "bin").resolve()
+    )
     assert env["QT_QPA_PLATFORM"] == "offscreen"
 
 
@@ -288,7 +305,13 @@ def test_macos_falls_back_to_framework_python(tmp_path):
     installation = installation_from_root(bundle)
     assert installation is not None
     framework_python = (
-        contents / "Frameworks" / "Python.framework" / "Versions" / "Current" / "bin" / "python3"
+        contents
+        / "Frameworks"
+        / "Python.framework"
+        / "Versions"
+        / "Current"
+        / "bin"
+        / "python3"
     )
     assert installation.python_executable == framework_python.resolve()
 
@@ -298,13 +321,22 @@ def test_macos_versioned_python_is_discovered(tmp_path):
     contents = bundle / "Contents"
     (contents / "MacOS" / "bin" / "python3").unlink()
     (
-        contents / "Frameworks" / "Python.framework" / "Versions" / "Current" / "bin" / "python3"
+        contents
+        / "Frameworks"
+        / "Python.framework"
+        / "Versions"
+        / "Current"
+        / "bin"
+        / "python3"
     ).unlink()
     (contents / "MacOS" / "bin" / "python3.12").write_bytes(b"")
 
     installation = installation_from_root(bundle)
     assert installation is not None
-    assert installation.python_executable == (contents / "MacOS" / "bin" / "python3.12").resolve()
+    assert (
+        installation.python_executable
+        == (contents / "MacOS" / "bin" / "python3.12").resolve()
+    )
 
 
 # --- Linux / conda / PATH discovery ----------------------------------------

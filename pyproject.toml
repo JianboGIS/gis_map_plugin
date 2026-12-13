@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gismap-mcp"
-version = "0.7.0"
+version = "0.8.1"
 description = "Headless QGIS tools exposed through the Model Context Protocol"
-readme = "docs/PRD.md"
+readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "GISMap contributors" }]
 dependencies = [
-    "mcp>=1.0,<2",
+    "mcp>=1.30.0,<2",
     "pillow>=10.0",
     "pypdf>=5,<8",
     "numpy>=1.23",
@@ -43,3 +43,11 @@ addopts = "-ra"
 markers = [
     "integration: exercises the locally installed QGIS/PyQGIS worker",
 ]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 88
+extend-exclude = ["output_demo", "acl-recovery", "cetacean", "sevengill", "sockeye", ".phase12_scratch*"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]

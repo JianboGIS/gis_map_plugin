@@ -1,4 +1,4 @@
-﻿# General Thematic Cartography & Layout
+# General Thematic Cartography & Layout
 
 ## Paper sets and reference images
 

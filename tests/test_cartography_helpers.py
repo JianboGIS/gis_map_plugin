@@ -16,12 +16,19 @@ from gismap_mcp.utils.presets import load_presets
 @pytest.mark.parametrize("count", [2, 3, 4, 6])
 def test_series_picks_outer_coordinates(count):
     from gismap_mcp.qgis_worker.quality_loop import plan
-    args = {"quality_loop": {"purpose": "series"}, "layers": ["x.gpkg"], "panel_layers": [[0]] * count}
+
+    args = {
+        "quality_loop": {"purpose": "series"},
+        "layers": ["x.gpkg"],
+        "panel_layers": [[0]] * count,
+    }
     preset = load_presets(user_dir="").layout(plan(args)["preset"])
     assert preset.map_count == count and preset.map["shared_extent"]
     sides = [layout._grid_annotation_sides(preset, i, count) for i in range(count)]
     for edge in ("top", "bottom", "left", "right"):
-        assert sum(edge in s for s in sides) == (preset.columns if edge in ("top", "bottom") else preset.rows)
+        assert sum(edge in s for s in sides) == (
+            preset.columns if edge in ("top", "bottom") else preset.rows
+        )
 
 
 def test_scaled_arrow_and_corner_choices():
@@ -32,7 +39,12 @@ def test_scaled_arrow_and_corner_choices():
         assert size == expected and 3 <= margin <= 6
     right = {"legend": "bottom-right"}
     assert suggest({"positions": right}, {})["legend"] == "bottom-right"
-    assert plan({"quality_loop": {"visual_feedback": right}, "layers": ["x.gpkg"]})["visual_feedback"] == right
+    assert (
+        plan({"quality_loop": {"visual_feedback": right}, "layers": ["x.gpkg"]})[
+            "visual_feedback"
+        ]
+        == right
+    )
 
 
 def test_visual_feedback_respects_override_and_reports_missing_items():
@@ -43,8 +55,10 @@ def test_visual_feedback_respects_override_and_reports_missing_items():
     assert mismatches(sample, suggest(sample, {})) == ["legend"]
     assert suggest(sample, {"north_arrow": "top-right"})["north_arrow"] == "top-right"
     assert mismatches({}, {"legend": "bottom-left"}) == ["legend"]
-    for options in ({"visual_feedback": {"legend": "center"}},
-                    {"purpose": "comparison", "visual_feedback": {"north_arrow": "top-left"}}):
+    for options in (
+        {"visual_feedback": {"legend": "center"}},
+        {"purpose": "comparison", "visual_feedback": {"north_arrow": "top-left"}},
+    ):
         with pytest.raises(layout.LayoutError):
             plan({"quality_loop": options, "layers": ["x.gpkg"]})
 
@@ -53,7 +67,12 @@ def test_quality_loop_prioritizes_valid_clean_layouts():
     from gismap_mcp.qgis_worker.quality_loop import rank, plan, _repair
     rows = [
         dict(export_ok=False, labels=99, warnings={}, penalties={}),
-        dict(export_ok=True, labels=20, warnings={"layout_overlap": 1}, penalties={"warnings": 20}),
+        dict(
+            export_ok=True,
+            labels=20,
+            warnings={"layout_overlap": 1},
+            penalties={"warnings": 20},
+        ),
         dict(export_ok=True, labels=18, warnings={}, penalties={"unused_page": 22}),
     ]
     assert rank(rows) is rows[2]
@@ -62,7 +81,10 @@ def test_quality_loop_prioritizes_valid_clean_layouts():
         rank(rows[:1])
     args = {"quality_loop": {}, "layers": ["x.gpkg"], "panel_labels": "A,B,C"}
     assert plan(args)["preset"] == "journal_series_3"
-    assert plan(dict(args, panel_labels=[], map_statistics={"layer": 0}))["preset"] == "journal_statistics"
+    assert (
+        plan(dict(args, panel_labels=[], map_statistics={"layer": 0}))["preset"]
+        == "journal_statistics"
+    )
     assert plan(dict(args, preset="custom"))["preset"] == "custom"
     with pytest.raises(layout.LayoutError):
         plan(dict(args, quality_loop={"dpi": -1}))
@@ -89,12 +111,21 @@ def test_auto_layout_selects_panel_geometry_and_preserves_styles():
         fitted = layout._fit_auto_page(preset, {"title": "Map"}, [0, 0, ratio, 1])
         cell = layout.map_cell_rects(fitted)[0]
         assert cell["width_mm"] / cell["height_mm"] == pytest.approx(ratio, abs=.001)
-    assert layout._auto_preset_name({"layers": [{"panel": 1}]}) == "cn_journal_compare_2x1_portrait"
+    assert (
+        layout._auto_preset_name({"layers": [{"panel": 1}]})
+        == "cn_journal_compare_2x1_portrait"
+    )
     assert layout._auto_preset_name({"panel_labels": "a,b,c,d"}) == "atlas_compare_2x2"
-    assert layout._auto_preset_name({"panel_extents": [None, [0, 0, 1, 1], [1, 1, 2, 2]]}) == "atlas_detail_2"
+    assert (
+        layout._auto_preset_name({"panel_extents": [None, [0, 0, 1, 1], [1, 1, 2, 2]]})
+        == "atlas_detail_2"
+    )
     with pytest.raises(layout.LayoutError):
         layout._auto_preset_name({"panel_layers": [[0], [1], [2]]})
-    assert layout._auto_style({"style": {"renderer": "graduated"}})["style"]["palette"] == "crameri_batlow"
+    assert (
+        layout._auto_style({"style": {"renderer": "graduated"}})["style"]["palette"]
+        == "crameri_batlow"
+    )
     explicit = {"style": {"renderer": "categorized", "palette": ["#cc2233", "#004455"]}}
     assert layout._auto_style(explicit) == explicit
 
@@ -128,10 +159,14 @@ def test_categorical_colors_cycles_without_interpolating():
 def test_resolve_palette_by_name_mapping_and_list():
     library = load_presets(user_dir="")
     assert styling.resolve_palette("viridis", library).name == "viridis"
-    assert styling.resolve_palette({"palette": "okabe_ito"}, library).name == "okabe_ito"
+    assert (
+        styling.resolve_palette({"palette": "okabe_ito"}, library).name == "okabe_ito"
+    )
     custom = styling.resolve_palette({"colors": ["#000000", "#FFFFFF"]}, library)
     assert custom.name == "custom"
-    assert styling.resolve_palette(["#000000", "#FFFFFF", "#123456"], library).colors == (
+    assert styling.resolve_palette(
+        ["#000000", "#FFFFFF", "#123456"], library
+    ).colors == (
         "#000000",
         "#FFFFFF",
         "#123456",
@@ -213,12 +248,24 @@ def test_break_labels_are_human_readable():
 
 # --- CJK font fallback -----------------------------------------------------
 def test_resolve_font_family_uses_platform_chain_order():
-    assert styling.resolve_font_family(["SimSun", "Microsoft YaHei"], "win32") == "Microsoft YaHei"
+    assert (
+        styling.resolve_font_family(["SimSun", "Microsoft YaHei"], "win32")
+        == "Microsoft YaHei"
+    )
     assert styling.resolve_font_family(["SimSun"], "win32") == "SimSun"
-    assert styling.resolve_font_family(["Noto Sans CJK SC", "SimSun"], "linux") == "Noto Sans CJK SC"
-    assert styling.resolve_font_family(["WenQuanYi Zen Hei", "Noto Sans CJK SC"], "linux") == "Noto Sans CJK SC"
+    assert (
+        styling.resolve_font_family(["Noto Sans CJK SC", "SimSun"], "linux")
+        == "Noto Sans CJK SC"
+    )
+    assert (
+        styling.resolve_font_family(["WenQuanYi Zen Hei", "Noto Sans CJK SC"], "linux")
+        == "Noto Sans CJK SC"
+    )
     assert styling.resolve_font_family(["PingFang SC"], "darwin") == "PingFang SC"
-    assert styling.resolve_font_family(["Hiragino Sans GB", "PingFang SC"], "darwin") == "PingFang SC"
+    assert (
+        styling.resolve_font_family(["Hiragino Sans GB", "PingFang SC"], "darwin")
+        == "PingFang SC"
+    )
 
 
 def test_resolve_font_family_returns_empty_when_no_cjk_installed():
@@ -292,7 +339,9 @@ def test_font_file_candidates_scan_nested_open_type_fonts(tmp_path):
     assert "notes.txt" not in found
 
 
-def test_font_file_candidates_use_mocked_home_for_macos_and_linux(tmp_path, monkeypatch):
+def test_font_file_candidates_use_mocked_home_for_macos_and_linux(
+    tmp_path, monkeypatch
+):
     home = tmp_path / "home"
     mac_fonts = home / "Library" / "Fonts"
     mac_fonts.mkdir(parents=True)
@@ -343,7 +392,8 @@ def test_fc_list_helper_swallows_timeouts_and_parses_output(monkeypatch):
     assert styling.fc_list_cjk_fonts() == {"families": [], "files": []}
 
     output = (
-        "Noto Sans CJK SC,Noto Sans CJK TC|/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc\n"
+        "Noto Sans CJK SC,Noto Sans CJK TC|/usr/share/fonts/opentype/noto/"
+        "NotoSansCJK-Regular.ttc\n"
         "WenQuanYi Zen Hei: file=/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc\n"
     )
     monkeypatch.setattr(
@@ -388,12 +438,18 @@ def test_expected_pixel_size_for_nature_single():
     assert layout.expected_pixel_size(89, 120, 600) == (2102, 2835)
 
 
-@pytest.mark.parametrize("box", [None, [1, 2, 3], [1, 2, 1, 4], [1, 2, math.inf, 4], [8, 1, 10, 9]])
+@pytest.mark.parametrize(
+    "box", [None, [1, 2, 3], [1, 2, 1, 4], [1, 2, math.inf, 4], [8, 1, 10, 9]]
+)
 def test_linked_details_reject_invalid_or_overflowing_extents(box):
     preset = load_presets(user_dir="").layout("atlas_detail_2")
     with pytest.raises(layout.LayoutError) as error:
-        layout.resolve_panel_extents(preset, layout.map_cell_rects(preset), [0, 0, 10, 10],
-                                     [None, box, [2, 2, 3, 3]])
+        layout.resolve_panel_extents(
+            preset,
+            layout.map_cell_rects(preset),
+            [0, 0, 10, 10],
+            [None, box, [2, 2, 3, 3]],
+        )
     assert error.value.code == "INVALID_PARAMETER"
 
 
@@ -439,7 +495,9 @@ def test_comparison_maps_do_not_overlap():
 
 def test_fit_extent_to_aspect_matches_frame_ratio():
     width_mm, height_mm = 100.0, 50.0
-    extent = layout.fit_extent_to_aspect([0, 0, 10, 10], width_mm, height_mm, padding=0.0)
+    extent = layout.fit_extent_to_aspect(
+        [0, 0, 10, 10], width_mm, height_mm, padding=0.0
+    )
     aspect = (extent[2] - extent[0]) / (extent[3] - extent[1])
     assert aspect == pytest.approx(width_mm / height_mm)
     # centre preserved
@@ -515,7 +573,9 @@ def test_panel_label_rect_stays_inside_cell_and_clear_of_north_arrow():
             assert badge["y_mm"] > rect["y_mm"]
             assert badge["x_mm"] + badge["width_mm"] < rect["x_mm"] + rect["width_mm"]
             assert badge["y_mm"] + badge["height_mm"] < rect["y_mm"] + rect["height_mm"]
-            right_gap = rect["width_mm"] - (badge["x_mm"] - rect["x_mm"]) - badge["width_mm"]
+            right_gap = (
+                rect["width_mm"] - (badge["x_mm"] - rect["x_mm"]) - badge["width_mm"]
+            )
             assert right_gap > rect["width_mm"] * 0.45
 
 
@@ -577,7 +637,9 @@ def test_resolve_panel_layer_indices_rejects_unknown_panels_and_layers():
             specs, panel_count=2, panel_layers=[["missing"]]
         )
     with pytest.raises(layout.LayoutError):
-        layout.resolve_panel_layer_indices(specs, panel_count=1, panel_layers=[[0], [0]])
+        layout.resolve_panel_layer_indices(
+            specs, panel_count=1, panel_layers=[[0], [0]]
+        )
 
 
 def test_elsevier_compare_preset_keeps_layers_in_one_column_each():

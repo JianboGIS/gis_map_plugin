@@ -20,7 +20,10 @@ def test_template_defaults_and_overrides():
     assert job["layers"][1]["style"]["labels"]["field"] == "district"
     assert "style" not in params["layers"][0]
     assert job["quality_loop"] == dict(mode="fast", dpi=150, reuse=True, compact=True)
-    assert expand(request("dem.tif"), "terrain")["layers"][0]["style"]["palette"] == "journal_relief"
+    assert (
+        expand(request("dem.tif"), "terrain")["layers"][0]["style"]["palette"]
+        == "journal_relief"
+    )
 
 
 def test_series_context_and_range():
@@ -32,8 +35,10 @@ def test_series_context_and_range():
 
 
 def test_profile_dem_reindex():
-    job = expand(request("r.tif", "dem.tif", "border.gpkg"),
-                 dict(name="statistics", classes=CLASSES, values=[2], line=[[1, 2], [4, 5]]))
+    job = expand(
+        request("r.tif", "dem.tif", "border.gpkg"),
+        dict(name="statistics", classes=CLASSES, values=[2], line=[[1, 2], [4, 5]]),
+    )
     assert job["map_statistics"]["layer"] == 1
     assert job["map_statistics"]["profile"]["layer"] == 2
     assert not job["layers"][2]["visible"]
@@ -74,7 +79,9 @@ def test_saved_recipe_slots(monkeypatch, tmp_path):
     monkeypatch.setenv("GISMAP_PRESETS_DIR", str(tmp_path))
     folder = tmp_path / "recipes"
     folder.mkdir()
-    original = request("a.gpkg", "a.gpkg", "b.tif", title="Prior", preset="journal_compact")
+    original = request(
+        "a.gpkg", "a.gpkg", "b.tif", title="Prior", preset="journal_compact"
+    )
     spec, sources = freeze(original)
     assert sources == ["a.gpkg", "b.tif"]
     assert "a.gpkg" not in json.dumps(spec) and "project_path" not in spec
@@ -116,5 +123,7 @@ def test_discovery_and_validation_without_worker(tmp_path):
     assert "ranked" in tools["list_cartography_presets"]("recipes")["builtins"]
     layer = tmp_path / "v.geojson"
     layer.write_text("{}")
-    result = tools["create_map_layout"]([str(layer)], str(tmp_path / "map.qgz"), recipe="choropleth")
+    result = tools["create_map_layout"](
+        [str(layer)], str(tmp_path / "map.qgz"), recipe="choropleth"
+    )
     assert result["error"]["code"] == "INVALID_PARAMETER"

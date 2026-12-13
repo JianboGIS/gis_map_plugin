@@ -34,7 +34,12 @@ def _dummy_preset(width_mm: float = 180.0) -> LayoutPreset:
         title={"visible": True, "height_mm": 8.0},
         subtitle={"visible": False},
         footer={"visible": False},
-        legend={"visible": True, "position": "bottom", "width_mm": 30.0, "min_height_mm": 18.0},
+        legend={
+            "visible": True,
+            "position": "bottom",
+            "width_mm": 30.0,
+            "min_height_mm": 18.0,
+        },
         grid={"visible": True, "annotations": True},
         scale_bar={"visible": True},
         north_arrow={"visible": True},
@@ -43,7 +48,9 @@ def _dummy_preset(width_mm: float = 180.0) -> LayoutPreset:
     )
 
 
-def _capture_render(kind: str, spec: dict, width_mm: float = 52.0, height_mm: float = 48.0):
+def _capture_render(
+    kind: str, spec: dict, width_mm: float = 52.0, height_mm: float = 48.0
+):
     plot = prepare_plot(kind, spec)
     x0, y0 = 20.0, 30.0
     section = {
@@ -61,12 +68,21 @@ def _capture_render(kind: str, spec: dict, width_mm: float = 52.0, height_mm: fl
 
     def text(value, dx, dy, wide, pt=None, bold=False, align="left", color="#000"):
         texts.append(
-            {"value": value, "x": x0 + dx, "y": y0 + dy, "w": wide, "pt": pt, "align": align}
+            {
+                "value": value,
+                "x": x0 + dx,
+                "y": y0 + dy,
+                "w": wide,
+                "pt": pt,
+                "align": align,
+            }
         )
 
     def rect(name, rx, ry, rw, rh, color):
         assert rw > 0 and rh > 0
-        rects.append({"name": name, "x": x0 + rx, "y": y0 + ry, "w": rw, "h": rh, "color": color})
+        rects.append(
+            {"name": name, "x": x0 + rx, "y": y0 + ry, "w": rw, "h": rh, "color": color}
+        )
 
     def line(layout, name, coords, color, width=0.3):
         lines.append({"name": name, "coords": coords, "color": color, "width": width})
@@ -80,7 +96,11 @@ def _capture_render(kind: str, spec: dict, width_mm: float = 52.0, height_mm: fl
     for item in lines + polygons:
         for px_i, py_i in item["coords"]:
             assert x0 - 1e-6 <= px_i <= x0 + width_mm + 1e-6, (kind, item["name"], px_i)
-            assert y0 - 1e-6 <= py_i <= y0 + height_mm + 1e-6, (kind, item["name"], py_i)
+            assert y0 - 1e-6 <= py_i <= y0 + height_mm + 1e-6, (
+                kind,
+                item["name"],
+                py_i,
+            )
     for item in rects:
         assert x0 - 1e-6 <= item["x"] and item["x"] + item["w"] <= x0 + width_mm + 1e-6
         assert y0 - 1e-6 <= item["y"] and item["y"] + item["h"] <= y0 + height_mm + 1e-6
@@ -112,7 +132,9 @@ def test_scatter_linear_regression_exact_and_noisy():
     expected_slope, expected_intercept = np.polyfit(xn, yn, 1)
     y_arr = np.asarray(yn)
     fitted = expected_slope * np.asarray(xn) + expected_intercept
-    expected_r2 = 1.0 - np.sum((y_arr - fitted) ** 2) / np.sum((y_arr - np.mean(y_arr)) ** 2)
+    expected_r2 = 1.0 - np.sum((y_arr - fitted) ** 2) / np.sum(
+        (y_arr - np.mean(y_arr)) ** 2
+    )
     assert reg["slope"] == pytest.approx(expected_slope)
     assert reg["intercept"] == pytest.approx(expected_intercept)
     assert reg["r_squared"] == pytest.approx(expected_r2)
@@ -178,7 +200,14 @@ def test_violin_kde_bandwidth_and_degenerate_cases():
             "Const": constant_sample,
         },
     }
-    validate({"modules": ["violin"], "placement": "bottom", "lang": "en", "plots": {"violin": spec}})
+    validate(
+        {
+            "modules": ["violin"],
+            "placement": "bottom",
+            "lang": "en",
+            "plots": {"violin": spec},
+        }
+    )
     plot, drawn = _capture_render("violin", spec, width_mm=77.0, height_mm=48.0)
 
     v = plot["violins"]
@@ -296,7 +325,12 @@ def test_all_six_plot_kinds_render_inside_bounds_across_panel_widths(width_mm):
         },
         "box": {**LABELS, "groups": {"N": [1, 2, 3, 4, 8], "S": [2, 3, 4, 5, 6]}},
         "violin": {**LABELS, "groups": {"N": [1, 2, 2, 3, 5, 8], "S": [3, 3, 3]}},
-        "scatter": {**LABELS, "x": [1, 2, 3, 4, 5], "y": [1.5, 2.8, 3.1, 4.9, 6.0], "regression": "linear"},
+        "scatter": {
+            **LABELS,
+            "x": [1, 2, 3, 4, 5],
+            "y": [1.5, 2.8, 3.1, 4.9, 6.0],
+            "regression": "linear",
+        },
         "error": {
             **LABELS,
             "x": [1, 2, 3],

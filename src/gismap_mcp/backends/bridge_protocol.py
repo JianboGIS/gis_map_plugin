@@ -144,7 +144,9 @@ def read_bridge_state(path: Path | None = None) -> dict[str, Any] | None:
     "no bridge advertised".
     """
 
-    state_path = Path(path).expanduser() if path is not None else default_bridge_state_path()
+    state_path = (
+        Path(path).expanduser() if path is not None else default_bridge_state_path()
+    )
     try:
         raw = state_path.read_text(encoding="utf-8")
     except (OSError, ValueError, UnicodeDecodeError):

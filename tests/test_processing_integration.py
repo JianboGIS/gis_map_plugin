@@ -20,7 +20,6 @@ import pytest
 
 from gismap_mcp.backends.headless import HeadlessWorkerBackend
 from gismap_mcp.qgis_env import QGISEnvironmentError, QGISInstallation, find_qgis
-from gismap_mcp.qgis_worker import processing as proc
 from gismap_mcp.server import create_server
 
 pytestmark = pytest.mark.integration
@@ -70,7 +69,9 @@ def tools(qgis_installation, backend):
     return {tool.name: tool for tool in server._tool_manager.list_tools()}
 
 
-def _write_geojson(path: Path, features: list[dict], crs: str = "urn:ogc:def:crs:OGC:1.3:CRS84") -> Path:
+def _write_geojson(
+    path: Path, features: list[dict], crs: str = "urn:ogc:def:crs:OGC:1.3:CRS84"
+) -> Path:
     payload = {
         "type": "FeatureCollection",
         "crs": {"type": "name", "properties": {"name": crs}},
@@ -107,15 +108,33 @@ def sample_data(tmp_path_factory) -> dict[str, Path]:
         root / "districts.geojson",
         [
             _polygon(
-                [[116.0, 39.5], [116.5, 39.5], [116.5, 40.0], [116.0, 40.0], [116.0, 39.5]],
+                [
+                    [116.0, 39.5],
+                    [116.5, 39.5],
+                    [116.5, 40.0],
+                    [116.0, 40.0],
+                    [116.0, 39.5],
+                ],
                 {"name": "A", "province": "North", "pop": 100},
             ),
             _polygon(
-                [[116.4, 39.6], [116.9, 39.6], [116.9, 40.1], [116.4, 40.1], [116.4, 39.6]],
+                [
+                    [116.4, 39.6],
+                    [116.9, 39.6],
+                    [116.9, 40.1],
+                    [116.4, 40.1],
+                    [116.4, 39.6],
+                ],
                 {"name": "B", "province": "North", "pop": 200},
             ),
             _polygon(
-                [[117.2, 39.6], [117.6, 39.6], [117.6, 40.0], [117.2, 40.0], [117.2, 39.6]],
+                [
+                    [117.2, 39.6],
+                    [117.6, 39.6],
+                    [117.6, 40.0],
+                    [117.2, 40.0],
+                    [117.2, 39.6],
+                ],
                 {"name": "C", "province": "East", "pop": 50},
             ),
         ],
@@ -124,7 +143,13 @@ def sample_data(tmp_path_factory) -> dict[str, Path]:
         root / "mask.geojson",
         [
             _polygon(
-                [[116.2, 39.55], [116.8, 39.55], [116.8, 40.05], [116.2, 40.05], [116.2, 39.55]],
+                [
+                    [116.2, 39.55],
+                    [116.8, 39.55],
+                    [116.8, 40.05],
+                    [116.2, 40.05],
+                    [116.2, 39.55],
+                ],
                 {"mask": "west-half"},
             )
         ],
@@ -134,7 +159,13 @@ def sample_data(tmp_path_factory) -> dict[str, Path]:
         root / "invalid.geojson",
         [
             _polygon(
-                [[116.1, 39.6], [116.6, 40.0], [116.6, 39.6], [116.1, 40.0], [116.1, 39.6]],
+                [
+                    [116.1, 39.6],
+                    [116.6, 40.0],
+                    [116.6, 39.6],
+                    [116.1, 40.0],
+                    [116.1, 39.6],
+                ],
                 {"name": "bowtie"},
             )
         ],
@@ -365,7 +396,10 @@ def pipeline(tools, sample_data) -> dict[str, dict]:
     # output_path is bound to a raster destination, not just vector sinks.
     generic_raster = tools["run_qgis_algorithm"].fn(
         algorithm_id="gdal:warpreproject",
-        parameters={"INPUT": reproject_raster["output_path"], "TARGET_CRS": "EPSG:4527"},
+        parameters={
+            "INPUT": reproject_raster["output_path"],
+            "TARGET_CRS": "EPSG:4527",
+        },
         output_path=str(out / "generic_warp.tif"),
     )
     assert generic_raster["ok"] is True, generic_raster

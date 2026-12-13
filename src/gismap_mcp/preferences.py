@@ -9,10 +9,23 @@ import sqlite3
 
 from .utils.presets import default_user_presets_dir, USER_PRESETS_DIR
 
-SCOPES = ("ranked", "choropleth", "surface", "terrain", "statistics", "zoning", "detail", "series")
+SCOPES = (
+    "ranked",
+    "choropleth",
+    "surface",
+    "terrain",
+    "statistics",
+    "zoning",
+    "detail",
+    "series",
+)
 SIZES = {"title_pt": (9, 15), "legend_pt": (6, 10), "panel_pt": (7, 11)}
-CHOICES = {"north_arrow": ("top-left", "top-right"), "legend": ("bottom-left", "bottom-right"),
-           "captions": ("below",), "ticks": ("interior_ticks",)}
+CHOICES = {
+    "north_arrow": ("top-left", "top-right"),
+    "legend": ("bottom-left", "bottom-right"),
+    "captions": ("below",),
+    "ticks": ("interior_ticks",),
+}
 COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 
 
@@ -47,7 +60,9 @@ def validate(scope, values):
         elif key == "palette":
             valid = isinstance(val, str) and re.fullmatch("[a-zA-Z0-9_-]{1,64}", val)
             if isinstance(val, list):
-                valid = 2 <= len(val) <= 32 and all(isinstance(c, str) and COLOR.fullmatch(c) for c in val)
+                valid = 2 <= len(val) <= 32 and all(
+                    isinstance(c, str) and COLOR.fullmatch(c) for c in val
+                )
         else:
             n = 3 if key == "stack_colors" else 6
             valid = (isinstance(val, list) and len(val) == n and
@@ -70,14 +85,17 @@ def _database(write=False):
         return
     if write:
         path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(path if write else path.resolve().as_uri() + "?mode=ro", uri=not write)
+    db = sqlite3.connect(
+        path if write else path.resolve().as_uri() + "?mode=ro", uri=not write
+    )
     try:
         with db:
             if write:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("""CREATE TABLE IF NOT EXISTS feedback (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT, action TEXT,
-                    settings TEXT, sample TEXT, recorded TEXT DEFAULT CURRENT_TIMESTAMP)""")
+                    settings TEXT, sample TEXT,
+                    recorded TEXT DEFAULT CURRENT_TIMESTAMP)""")
             yield db
     finally:
         db.close()
@@ -88,9 +106,16 @@ def _events(db, scope):
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='feedback'"
     ).fetchone():
         return []
-    return [dict(id=i, action=a, values=validate(scope, json.loads(s)), sample=h, recorded=t)
-            for i,a,s,h,t in db.execute(
-                "SELECT id,action,settings,sample,recorded FROM feedback WHERE scope=? ORDER BY id", (scope,))]
+    return [
+        dict(
+            id=i, action=a, values=validate(scope, json.loads(s)), sample=h, recorded=t
+        )
+        for i, a, s, h, t in db.execute(
+            "SELECT id,action,settings,sample,recorded FROM feedback WHERE scope=? "
+            "ORDER BY id",
+            (scope,),
+        )
+    ]
 
 
 def _resolve(events):
@@ -104,7 +129,10 @@ def _resolve(events):
             elif action == "unset":
                 pins.pop(key, None)
             else:
-                votes[key][event["sample"]] = (json.dumps(value), 1 if action == "approve" else -1)
+                votes[key][event["sample"]] = (
+                    json.dumps(value),
+                    1 if action == "approve" else -1,
+                )
     learned = {}
     for key, samples in votes.items():
         scores = Counter()
@@ -113,7 +141,9 @@ def _resolve(events):
         best = scores.most_common(2)
         if best and best[0][1] >= 2 and (len(best) == 1 or best[0][1] > best[1][1]):
             learned[key] = json.loads(best[0][0])
-    return dict(pinned=pins, learned=learned, effective={**learned, **pins}, events=len(events))
+    return dict(
+        pinned=pins, learned=learned, effective={**learned, **pins}, events=len(events)
+    )
 
 
 def show(scope=None, history=False):
@@ -145,17 +175,25 @@ def change(scope, action, values=None, sample=None):
                 db.execute("DELETE FROM feedback WHERE id=?", (entries[-1]["id"],))
         else:
             if action == "unset":
-                values = {k: v for k,v in _resolve(entries)["pinned"].items() if k in (values or [])}
+                values = {
+                    k: v
+                    for k, v in _resolve(entries)["pinned"].items()
+                    if k in (values or [])
+                }
             if not values:
                 raise ValueError("Choose at least one setting")
             validate(scope, values)
             if action in ("approve", "reject"):
-                if not isinstance(sample, str) or not re.fullmatch("[0-9a-f]{64}", sample):
+                if not isinstance(sample, str) or not re.fullmatch(
+                    "[0-9a-f]{64}", sample
+                ):
                     raise ValueError("Feedback needs a rendered image fingerprint")
             else:
                 sample = None
-            db.execute("INSERT INTO feedback(scope,action,settings,sample) VALUES(?,?,?,?)",
-                       (scope, action, json.dumps(values, sort_keys=True), sample))
+            db.execute(
+                "INSERT INTO feedback(scope,action,settings,sample) VALUES(?,?,?,?)",
+                (scope, action, json.dumps(values, sort_keys=True), sample),
+            )
         return _resolve(_events(db, scope))
 
 
@@ -221,8 +259,13 @@ def snapshot(params, final, exported, checked):
             observed.update(validate(scope, {key: value}))
         except ValueError:
             continue
-    return dict(scope=scope, values=observed, sources=params.get("_preference_sources", {}),
-                png=png.name, fingerprint=fingerprint(png))
+    return dict(
+        scope=scope,
+        values=observed,
+        sources=params.get("_preference_sources", {}),
+        png=png.name,
+        fingerprint=fingerprint(png),
+    )
 
 
 def feedback(action, scope, audit, keys):
@@ -236,7 +279,9 @@ def feedback(action, scope, audit, keys):
         raise ValueError("Image changed since review")
     if not keys or set(keys) - design["values"].keys():
         raise ValueError(f"Choose observed settings from {sorted(design['values'])}")
-    return change(scope, action, {k: design["values"][k] for k in keys}, design["fingerprint"])
+    return change(
+        scope, action, {k: design["values"][k] for k in keys}, design["fingerprint"]
+    )
 
 
 def apply_action(params):
@@ -261,7 +306,10 @@ def apply_action(params):
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["show", "set", "unset", "approve", "reject", "undo", "forget"])
+    parser.add_argument(
+        "action",
+        choices=["show", "set", "unset", "approve", "reject", "undo", "forget"],
+    )
     parser.add_argument("scope", nargs="?", choices=SCOPES)
     parser.add_argument("items", nargs="*")
     args = parser.parse_args()

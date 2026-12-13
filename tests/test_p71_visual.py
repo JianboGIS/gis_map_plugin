@@ -150,7 +150,9 @@ def test_inspect_pdf_ignores_empty_path_stroke(tmp_path):
     assert evidence["minimum_stroke_mm"] == pytest.approx(0.2, abs=0.002)
 
 
-def _preset(width_mm: float, height_mm: float, *, legend_pos: str = "right") -> LayoutPreset:
+def _preset(
+    width_mm: float, height_mm: float, *, legend_pos: str = "right"
+) -> LayoutPreset:
     return LayoutPreset(
         name="test_preset",
         label="Test preset",
@@ -165,7 +167,12 @@ def _preset(width_mm: float, height_mm: float, *, legend_pos: str = "right") -> 
         title={"visible": True, "height_mm": 8.0},
         subtitle={"visible": False},
         footer={"visible": False},
-        legend={"visible": True, "position": legend_pos, "width_mm": 30.0, "min_height_mm": 16.0},
+        legend={
+            "visible": True,
+            "position": legend_pos,
+            "width_mm": 30.0,
+            "min_height_mm": 16.0,
+        },
         grid={"visible": True, "annotations": True},
         scale_bar={"visible": True},
         north_arrow={"visible": True},
@@ -242,7 +249,9 @@ def test_render_plot_centers_xlabel_adds_midpoint_tick_and_safe_strokes():
     def capture_line(layout, name, coords, color, width=0.3):
         line_widths.append(width)
 
-    render_plot(None, section, capture_text, capture_rule, capture_line, lambda *a: None)
+    render_plot(
+        None, section, capture_text, capture_rule, capture_line, lambda *a: None
+    )
     labels = [t[0] for t in texts]
     assert "0" in labels and "50" in labels and "100" in labels
     xlabel_entry = next(t for t in texts if t[0] == "Suitability index")
@@ -261,7 +270,12 @@ def test_leader_segment_avoids_obstacles_and_previous_leaders():
     assert seg is not None
     assert seg[0][0] == 40.0 and seg[1][0] == 90.0
     # Verify a second leader avoids crossing the first
-    seg2 = _leader_segment((20.0, 55.0, 40.0, 70.0), {"x_mm": 90.0, "y_mm": 55.0, "width_mm": 40.0, "height_mm": 25.0}, [], [seg])
+    seg2 = _leader_segment(
+        (20.0, 55.0, 40.0, 70.0),
+        {"x_mm": 90.0, "y_mm": 55.0, "width_mm": 40.0, "height_mm": 25.0},
+        [],
+        [seg],
+    )
     assert seg2 is not None
 
 

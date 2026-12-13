@@ -13,7 +13,6 @@ import logging
 import os
 import queue
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -24,7 +23,12 @@ from typing import Any, Mapping
 
 from gismap_mcp.backends.base import BackendError, QGISBackend
 from gismap_mcp.paths import WORKER_RUNNER
-from gismap_mcp.qgis_env import QGISEnvironmentError, QGISInstallation, find_qgis
+from gismap_mcp.qgis_env import (
+    QGISEnvironmentError,
+    QGISInstallation,
+    find_qgis,
+    worker_failure_hints,
+)
 from gismap_mcp.qgis_worker.protocol import ProtocolError, decode_frame
 
 
@@ -38,13 +42,36 @@ DEFAULT_STARTUP_TIMEOUT_SECONDS = 180.0
 STDERR_TAIL_LINES = 200
 
 
+def _worker_failure_details(
+    stderr: str, *, command: list[str] | None = None
+) -> dict[str, Any]:
+    """Diagnostics attached to worker crash/timeout errors.
+
+    ``hints`` explains the most common startup failures (DLL path, PROJ data,
+    wrong Python interpreter) so ``check_qgis_environment`` stays actionable.
+    """
+
+    details: dict[str, Any] = {
+        "stderr": stderr,
+        "hints": worker_failure_hints(stderr),
+        "worker_isolated": True,
+    }
+    if command:
+        details["command"] = list(command)
+    return details
+
+
 class WorkerTimeout(BackendError):
-    def __init__(self, message: str, *, details: Mapping[str, Any] | None = None) -> None:
+    def __init__(
+        self, message: str, *, details: Mapping[str, Any] | None = None
+    ) -> None:
         super().__init__(message, code="WORKER_TIMEOUT", details=details)
 
 
 class WorkerCrashed(BackendError):
-    def __init__(self, message: str, *, details: Mapping[str, Any] | None = None) -> None:
+    def __init__(
+        self, message: str, *, details: Mapping[str, Any] | None = None
+    ) -> None:
         super().__init__(message, code="WORKER_CRASHED", details=details)
 
 
@@ -151,7 +178,17 @@ class HeadlessWorkerBackend(QGISBackend):
 
     def _ensure_installation(self) -> QGISInstallation:
         if self.installation is None:
-            self.installation = find_qgis()
+            try:
+                self.installation = find_qgis()
+            except QGISEnvironmentError as exc:
+                # Surface the discovery diagnostics through the existing
+                # check_qgis_environment error payload (same code the server
+                # used for a bare message before) instead of losing them.
+                raise BackendError(
+                    str(exc),
+                    code="QGIS_ENVIRONMENT_ERROR",
+                    details=dict(getattr(exc, "details", None) or {}),
+                ) from exc
         return self.installation
 
     def _spawn_locked(self) -> None:
@@ -204,7 +241,9 @@ class HeadlessWorkerBackend(QGISBackend):
             raise BackendError(
                 f"Failed to start PyQGIS worker: {exc}",
                 code="WORKER_SPAWN_ERROR",
-                details={"command": command},
+                details=_worker_failure_details(
+                    f"{exc.__class__.__name__}: {exc}", command=command
+                ),
             ) from exc
 
         self._process = process
@@ -231,7 +270,7 @@ class HeadlessWorkerBackend(QGISBackend):
             self._terminate_locked()
             raise WorkerCrashed(
                 f"PyQGIS worker did not become ready: {message or 'no ready event'}",
-                details={"stderr": stderr},
+                details=_worker_failure_details(stderr, command=command),
             )
         self._startup_event = event
         self._started = True
@@ -287,7 +326,7 @@ class HeadlessWorkerBackend(QGISBackend):
                     self._terminate_locked()
                     raise WorkerCrashed(
                         f"PyQGIS worker exited with code {code}",
-                        details={"stderr": stderr},
+                        details=_worker_failure_details(stderr),
                     )
                 continue
             if payload is None:
@@ -306,20 +345,34 @@ class HeadlessWorkerBackend(QGISBackend):
                 self._terminate_locked()
                 raise WorkerCrashed(
                     f"PyQGIS worker closed its stdout (exit code {code})",
-                    details={"stderr": stderr},
+                    details=_worker_failure_details(stderr),
                 )
             return payload
 
     def _raise_timeout(self, timeout: float, *, during_startup: bool) -> None:
         process = self._process
         alive = process is not None and process.poll() is None
+        phase = "startup" if during_startup else "request"
+        hints = [
+            (
+                "Increase GISMAP_WORKER_STARTUP_TIMEOUT if QGIS is slow to start on "
+                "this machine."
+                if during_startup
+                else "Increase GISMAP_WORKER_TIMEOUT for genuinely large datasets."
+            ),
+            (
+                "Check the worker stderr tail in details.stderr; a cold QGIS + heavy "
+                "plugin scan is the usual cause of startup timeouts."
+            ),
+        ]
         details = {
             "timeout_seconds": timeout,
             "process_alive": alive,
             "stderr": self.stderr_tail(),
+            "hints": hints,
+            "worker_isolated": True,
         }
         self._terminate_locked()
-        phase = "startup" if during_startup else "request"
         raise WorkerTimeout(
             f"PyQGIS worker {phase} timed out after {timeout:g}s",
             details=details,
@@ -335,7 +388,9 @@ class HeadlessWorkerBackend(QGISBackend):
                 return raw
         return None
 
-    def _execute_primary_locked(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _execute_primary_locked(
+        self, action: str, params: dict[str, Any]
+    ) -> dict[str, Any]:
         with self._lock:
             if self._closed:
                 raise BackendError("Backend is closed", code="BACKEND_CLOSED")
@@ -343,7 +398,12 @@ class HeadlessWorkerBackend(QGISBackend):
                 self._spawn_locked()
 
             request_id = uuid.uuid4().hex
-            request = {"jsonrpc": "2.0", "id": request_id, "action": action, "params": params}
+            request = {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "action": action,
+                "params": params,
+            }
             line = json.dumps(request, ensure_ascii=False, separators=(",", ":")) + "\n"
             try:
                 assert self._process.stdin is not None
@@ -385,9 +445,13 @@ class HeadlessWorkerBackend(QGISBackend):
             return result
 
     # -- public API --------------------------------------------------------
-    def execute(self, action: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def execute(
+        self, action: str, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         if not action or not isinstance(action, str):
-            raise BackendError("action must be a non-empty string", code="INVALID_ACTION")
+            raise BackendError(
+                "action must be a non-empty string", code="INVALID_ACTION"
+            )
         if params is None:
             params = {}
         if not isinstance(params, dict):
@@ -423,9 +487,19 @@ class HeadlessWorkerBackend(QGISBackend):
                 from concurrent.futures import ThreadPoolExecutor
 
                 t0 = time.perf_counter()
-                workers = min(self.pool_size, len(batch_items), int(batch_params.get("max_workers") or self.pool_size))
-                with ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="gismap-mp-batch") as pool:
-                    results = list(pool.map(lambda it: self.execute(batch_action, dict(it)), batch_items))
+                workers = min(
+                    self.pool_size,
+                    len(batch_items),
+                    int(batch_params.get("max_workers") or self.pool_size),
+                )
+                with ThreadPoolExecutor(
+                    max_workers=max(1, workers), thread_name_prefix="gismap-mp-batch"
+                ) as pool:
+                    results = list(
+                        pool.map(
+                            lambda it: self.execute(batch_action, dict(it)), batch_items
+                        )
+                    )
                 elapsed = round(time.perf_counter() - t0, 4)
                 return {
                     "algorithm_id": "gismap:batch",
@@ -437,7 +511,8 @@ class HeadlessWorkerBackend(QGISBackend):
                     "output_paths": [
                         str(r["output_path"])
                         for r in results
-                        if isinstance(r, Mapping) and isinstance(r.get("output_path"), str)
+                        if isinstance(r, Mapping)
+                        and isinstance(r.get("output_path"), str)
                     ],
                     "algorithm": {
                         "id": "gismap:batch",
@@ -547,7 +622,9 @@ class HeadlessWorkerBackend(QGISBackend):
                 }
                 if process.stdin is not None:
                     process.stdin.write(
-                        (json.dumps(request, separators=(",", ":")) + "\n").encode("utf-8")
+                        (json.dumps(request, separators=(",", ":")) + "\n").encode(
+                            "utf-8"
+                        )
                     )
                     process.stdin.flush()
                 process.wait(timeout=10)

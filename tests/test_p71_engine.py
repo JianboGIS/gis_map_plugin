@@ -69,7 +69,10 @@ def test_kde_benchmark():
         return turbo._window_kde(x, y, weights, 512, 512, 8, 0)
 
     assert sample()[0].max() > 0
-    print("window KDE median ms", round(1000 * median(timeit.repeat(sample, number=1, repeat=7)), 2))
+    print(
+        "window KDE median ms",
+        round(1000 * median(timeit.repeat(sample, number=1, repeat=7)), 2),
+    )
 
 
 def _warp():
@@ -102,6 +105,10 @@ else:
             install = find_qgis()
         except QGISEnvironmentError as exc:
             pytest.skip(str(exc))
-        env = install.build_env(extra_pythonpath=[Path(__file__).resolve().parents[1] / "src"])
+        env = install.build_env(
+            extra_pythonpath=[Path(__file__).resolve().parents[1] / "src"]
+        )
         env["GISMAP_TURBO"] = "1"
-        subprocess.run(install.build_python_command(__file__), env=env, check=True, timeout=90)
+        subprocess.run(
+            install.build_python_command(__file__), env=env, check=True, timeout=90
+        )

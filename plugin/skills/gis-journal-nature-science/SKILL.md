@@ -57,7 +57,20 @@ proportional to the figure content, typically 0.8-1.3x the width.
 - Align panel extents and class breaks across panels so visual comparison is
   valid.
 
-## 5. Customisation
+## 5. Series pages and automated review
+
+- For a study with more than one printable plate (long scenario series), put
+  role-tagged `scenario` layers in `quality_loop.paper`. Pages are deterministic
+  (2/3/4/6 panels), panel letters continue across pages, and identical classes
+  keep one shared range/palette. Read `manifest.json` (`batch.outputs`,
+  `batch.figures`) and `consistency.json` before sending the figure set.
+- `create_map_layout` and `export_map` return `layout_review` with
+  `collision_count`, `overflow`, `missing_labels`, `score` and `coverage`.
+  Clear objective defects before the visual critique; `review_required` is the
+  delivery gate. Graticule annotations and decorative primitives are outside the
+  collision coverage, so still open the PNG.
+
+## 6. Customisation
 
 To add a Science 57/121/184 mm preset, create
 `~/.gismap/presets/layout_presets.json`:
@@ -79,7 +92,7 @@ Set `GISMAP_PRESETS_DIR` to the folder or restart the client after writing to
 `~/.gismap/presets`. For journal-specific house colours, add a palette entry to
 `palettes.json`; do not edit Python.
 
-## 6. Delivery checklist
+## 7. Delivery checklist
 
 - [ ] Width exactly 89/120/183 mm (Nature) or 57/121/184 mm (Science).
 - [ ] Type >= 5 pt, sans-serif, panel labels bold and correctly cased.

@@ -8,6 +8,25 @@ description: Export a map to PNG, inspect it with vision/image-reading capabilit
 Automated export diagnostics catch blank pages and page overflow. They do **not**
 catch ugly maps. This skill adds a human-style visual review loop.
 
+## Machine review before vision
+
+Fix objective defects before spending a vision pass. Every `create_map_layout`
+and `export_map` response carries `layout_review`: `collision_count` (overlap
+pairs), `overflow` (out-of-page items), `missing_labels`, `score`, compact
+`flagged_items` and a `coverage` block. `review_required` is true while any of
+those defects remain, even when `ok` and `layout_ok` are true.
+
+1. Expand `flagged_items` by `kind`/`bbox_mm` to identify the moving part.
+2. Prefer layout-only repairs: legend side/columns/height, title wrap or size,
+   north-arrow/scale-bar anchor, panel badge position, extent padding. Never
+   change data, class breaks or the user's locked options.
+3. Re-render and confirm `collision_count == 0`, `overflow == []` and
+   `missing_labels == 0` before the visual review.
+
+`coverage` tells you what the machine did **not** check: graticule annotation
+boxes, decorative chart primitives and PAL labels thinned without an
+`isUnplaced` record. Those still need the image inspection below.
+
 ## 1. Export a review image
 
 For end-to-end visual feedback use `create_map_layout` with

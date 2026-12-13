@@ -1,4 +1,4 @@
-﻿"""Fake PyQGIS installation helpers for tests.
+"""Fake PyQGIS installation helpers for tests.
 
 The fake worker is a tiny standalone Python script, not a copy of the real
 ``runner.py``; this keeps backend framing/recovery tests fast and independent of
@@ -10,7 +10,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-FAKE_WORKER_SOURCE = r'''
+FAKE_WORKER_SOURCE = r"""
 import json
 import os
 import sys
@@ -55,7 +55,8 @@ for line in sys.stdin:
     elif action == "crash":
         os._exit(23)
     elif action == "shutdown":
-        send({"jsonrpc": "2.0", "id": request_id, "ok": True, "result": {"shutdown": True}})
+        send({"jsonrpc": "2.0", "id": request_id,
+              "ok": True, "result": {"shutdown": True}})
         break
     else:
         send({"jsonrpc": "2.0", "id": request_id, "ok": False,
@@ -63,7 +64,7 @@ for line in sys.stdin:
         continue
 
     send({"jsonrpc": "2.0", "id": request_id, "ok": True, "result": result})
-'''
+"""
 
 
 def write_fake_worker(tmp_path: Path) -> Path:

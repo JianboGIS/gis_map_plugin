@@ -1,4 +1,5 @@
-"""Unit tests for Phase 7.2 publication layout geometry, graticule, legends and typography."""
+"""Unit tests for Phase 7.2 publication layout geometry, graticule, legends and
+typography."""
 
 from __future__ import annotations
 
@@ -49,7 +50,12 @@ def _preset(
         title={"visible": True, "height_mm": 8.0},
         subtitle={"visible": False},
         footer={"visible": False},
-        legend={"visible": True, "position": "bottom", "width_mm": 30.0, "min_height_mm": 18.0},
+        legend={
+            "visible": True,
+            "position": "bottom",
+            "width_mm": 30.0,
+            "min_height_mm": 18.0,
+        },
         grid={"visible": True, "annotations": True},
         scale_bar={"visible": True},
         north_arrow={"visible": True},
@@ -58,7 +64,7 @@ def _preset(
     )
 
 
-def test_choose_auto_layout_shape_adapts_to_elongated_study_areas_and_respects_overrides():
+def test_auto_layout_handles_elongated_areas_and_respects_overrides():
     # Wide corridor 2-panel comparison stacks vertically
     wide_compare = choose_auto_layout_shape(3.2, 180.0, 2)
     assert wide_compare["stack_vertical"] is True
@@ -73,7 +79,9 @@ def test_choose_auto_layout_shape_adapts_to_elongated_study_areas_and_respects_o
     assert 28.0 <= tall_120["legend_width_mm"] <= 42.0
 
     # Explicit legend position or analysis board preserves caller choice
-    tall_explicit = choose_auto_layout_shape(0.32, 180.0, 1, explicit_legend_pos="bottom-left")
+    tall_explicit = choose_auto_layout_shape(
+        0.32, 180.0, 1, explicit_legend_pos="bottom-left"
+    )
     assert tall_explicit["legend_position"] == "bottom-left"
     tall_board = choose_auto_layout_shape(0.32, 180.0, 1, has_board=True)
     assert tall_board["legend_position"] is None
@@ -95,8 +103,12 @@ def test_auto_legend_columns_balances_horizontal_strips_and_respects_explicit():
     assert auto_legend_columns(6, 172.0, 14.0, position="bottom") == 3
     assert auto_legend_columns(4, 81.0, 12.0, position="bottom") == 2
     assert auto_legend_columns(6, 36.0, 14.0, position="right") == 1
-    assert auto_legend_columns(6, 172.0, 14.0, position="bottom", explicit_columns=1) == 1
-    assert auto_legend_columns(6, 172.0, 14.0, position="bottom", explicit_columns=4) == 4
+    assert (
+        auto_legend_columns(6, 172.0, 14.0, position="bottom", explicit_columns=1) == 1
+    )
+    assert (
+        auto_legend_columns(6, 172.0, 14.0, position="bottom", explicit_columns=4) == 4
+    )
 
 
 def test_choose_grid_intervals_adapts_density_and_elongated_axes():
@@ -113,8 +125,16 @@ def test_choose_grid_intervals_adapts_density_and_elongated_axes():
     assert 2 <= 3.2 / ty <= 6.5
 
     # Explicit intervals are strictly honoured
-    assert choose_grid_intervals(3.3, 0.9, 120.0, 80.0, explicit_interval=0.5) == (0.5, 0.5)
-    assert choose_grid_intervals(3.3, 0.9, 120.0, 80.0, explicit_x=1.0, explicit_y=0.25) == (1.0, 0.25)
+    assert choose_grid_intervals(3.3, 0.9, 120.0, 80.0, explicit_interval=0.5) == (
+        0.5,
+        0.5,
+    )
+    assert choose_grid_intervals(
+        3.3, 0.9, 120.0, 80.0, explicit_x=1.0, explicit_y=0.25
+    ) == (
+        1.0,
+        0.25,
+    )
     assert annotation_precision(0.25) == 2
 
 
@@ -124,12 +144,16 @@ def test_responsive_typography_scales_for_89_120_180_and_preserves_explicit():
     t180_en = responsive_typography(180.0, "en")
 
     assert t89_zh["title_pt"] < t120_zh["title_pt"] < t180_en["title_pt"]
-    assert t89_zh["panel_label_pt"] < t120_zh["panel_label_pt"] < t180_en["panel_label_pt"]
+    assert (
+        t89_zh["panel_label_pt"] < t120_zh["panel_label_pt"] < t180_en["panel_label_pt"]
+    )
     for table in (t89_zh, t120_zh, t180_en):
         assert all(v >= 6.0 for v in table.values())
         assert table["title_pt"] / table["legend_pt"] >= 1.3
 
-    custom = responsive_typography(89.0, "en", explicit_fonts={"title_pt": 13.0, "panel_pt": 10.0})
+    custom = responsive_typography(
+        89.0, "en", explicit_fonts={"title_pt": 13.0, "panel_pt": 10.0}
+    )
     assert custom["title_pt"] == 13.0
     assert custom["panel_label_pt"] == 10.0
 
@@ -139,7 +163,9 @@ def test_legend_opening_avoids_protected_region_and_falls_back_to_upper():
     mask = np.zeros((270, 360), dtype=bool)
     # Block the entire lower half (data + point labels)
     mask[130:, :] = True
-    opening = _legend_opening(mask, width=24.0, height=20.0, side=None, allow_upper=True)
+    opening = _legend_opening(
+        mask, width=24.0, height=20.0, side=None, allow_upper=True
+    )
     assert opening is not None
     assert opening["anchor"].startswith("top-")
     assert opening["clearance_mm"] >= 2.5
@@ -165,7 +191,13 @@ def test_detail_grid_scales_height_for_120mm_vs_180mm():
 
 
 def test_layout_presets_have_print_safe_frame_strokes():
-    presets_path = Path(__file__).resolve().parents[1] / "src" / "gismap_mcp" / "templates" / "layout_presets.json"
+    presets_path = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "gismap_mcp"
+        / "templates"
+        / "layout_presets.json"
+    )
     data = json.loads(presets_path.read_text(encoding="utf-8"))
     for name, cfg in data["presets"].items():
         pen = cfg.get("grid", {}).get("frame_pen_mm")

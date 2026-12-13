@@ -79,7 +79,11 @@ def load_zone_table(path: str | None = None) -> ZoneTable:
     """Load and validate the projection configuration."""
 
     if path is None:
-        raw = resources.files(TEMPLATE_PACKAGE).joinpath(TEMPLATE_NAME).read_text(encoding="utf-8")
+        raw = (
+            resources.files(TEMPLATE_PACKAGE)
+            .joinpath(TEMPLATE_NAME)
+            .read_text(encoding="utf-8")
+        )
     else:
         with open(path, encoding="utf-8") as handle:
             raw = handle.read()
@@ -92,18 +96,25 @@ def load_zone_table(path: str | None = None) -> ZoneTable:
     seen: set[int] = set()
     for zone in zones:
         if zone.epsg in seen:
-            raise ValueError(f"Duplicate EPSG code in CRS zone configuration: {zone.epsg}")
+            raise ValueError(
+                f"Duplicate EPSG code in CRS zone configuration: {zone.epsg}"
+            )
         seen.add(zone.epsg)
         if zone.zone_width not in (3, 6):
-            raise ValueError(f"Unsupported zone width {zone.zone_width} for EPSG:{zone.epsg}")
+            raise ValueError(
+                f"Unsupported zone width {zone.zone_width} for EPSG:{zone.epsg}"
+            )
 
     return ZoneTable(
         geographic_crs_authids=frozenset(
-            str(v).upper() for v in data.get("geographic_crs_authids", ["EPSG:4326", "EPSG:4490"])
+            str(v).upper()
+            for v in data.get("geographic_crs_authids", ["EPSG:4326", "EPSG:4490"])
         ),
         china_extent={k: float(v) for k, v in data["china_extent"].items()},
         default_zone_width=int(data.get("defaults", {}).get("zone_width", 3)),
-        default_easting_convention=str(data.get("defaults", {}).get("easting_convention", "zone")),
+        default_easting_convention=str(
+            data.get("defaults", {}).get("easting_convention", "zone")
+        ),
         zones=zones,
     )
 

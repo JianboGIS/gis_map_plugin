@@ -7,7 +7,9 @@ from .qgis_worker.board import validate
 
 
 def target(raw):
-    limits = dict(width_mm=(85,220), max_height_mm=(80,400), min_pt=(5,12), dpi=(150,1200))
+    limits = dict(
+        width_mm=(85, 220), max_height_mm=(80, 400), min_pt=(5, 12), dpi=(150, 1200)
+    )
     if not isinstance(raw, dict) or set(raw)-set(limits):
         raise ValueError("Invalid paper print settings")
     for key, value in raw.items():
@@ -34,13 +36,17 @@ def compose(brief, design, votes, advice):
     if isinstance(plots,dict) and "modules" not in spec:
         candidates = (["bars", *plots] if plots else defaults)
         order = [key for key in structure.get("charts", []) if key in candidates]
-        defaults = list(dict.fromkeys(order + candidates + (["workflow"] if steps else [])))
+        defaults = list(
+            dict.fromkeys(order + candidates + (["workflow"] if steps else []))
+        )
     if advice.get("order") == "workflow-first" and steps and not plots:
         defaults = ["workflow", "summary", "bars"]
     images = (design or {}).get("images", [])
     side = "bottom" if images and images[0]["aspect"] > 1.3 else "right"
     placement = advice.get("placement", structure.get("placement", side))
-    source = "model" if advice.get("placement") else ("reference" if images else "default")
+    source = (
+        "model" if advice.get("placement") else ("reference" if images else "default")
+    )
     for vote in votes:
         layout = vote["layout"]
         if not layout:
@@ -77,7 +83,10 @@ def preflight(out, entry, result, spec):
     with Image.open(out/entry["png"]) as im:
         pixels = list(im.size)
         dpi = im.info.get("dpi", (0,0))
-        if any(abs(n-mm*spec["dpi"]/25.4)>2 for n,mm in zip(pixels,(w,h))) or min(dpi)+.1 < spec["dpi"]:
+        if (
+            any(abs(n - mm * spec["dpi"] / 25.4) > 2 for n, mm in zip(pixels, (w, h)))
+            or min(dpi) + 0.1 < spec["dpi"]
+        ):
             issues.append("resolution")
     pdf = out/entry["pdf"]
     with pdf.open("rb") as file:
@@ -88,8 +97,13 @@ def preflight(out, entry, result, spec):
     layout = result["layout"]
     typography = layout.get("typography", {})
     style = entry["style"]
-    sizes = [typography.get("min_pt"), typography.get("title_pt"), *style.get("legend_pt", []),
-             *(s[2] for s in style.get("scale_styles", [])), style.get("grid_pt")]
+    sizes = [
+        typography.get("min_pt"),
+        typography.get("title_pt"),
+        *style.get("legend_pt", []),
+        *(s[2] for s in style.get("scale_styles", [])),
+        style.get("grid_pt"),
+    ]
     minimum = min((s for s in sizes if s), default=0)
     if minimum+.01 < spec["min_pt"]:
         issues.append("small_text")
@@ -97,7 +111,9 @@ def preflight(out, entry, result, spec):
         issues.append("layout_review")
     if entry.get("statistics"):
         stats = layout["map_statistics"]
-        if not math.isclose(sum(c["percent"] for c in stats["classes"]),100,abs_tol=.01):
+        if not math.isclose(
+            sum(c["percent"] for c in stats["classes"]), 100, abs_tol=0.01
+        ):
             issues.append("class_total")
     from .prepress import inspect_pdf, proof_colors
     evidence = inspect_pdf(pdf) if "pdf_header" not in issues else {}
@@ -118,7 +134,9 @@ def preflight(out, entry, result, spec):
             issues.append("pdf_page_size")
     if evidence.get("thin_strokes") or evidence.get("zero_width_strokes"):
         issues.append("thin_stroke")
-    colors = proof_colors(out/entry["png"], style.get("palettes", {}), style.get("ramps"))
+    colors = proof_colors(
+        out / entry["png"], style.get("palettes", {}), style.get("ramps")
+    )
     if any(item["collisions"] for item in colors.values()):
         issues.append("palette_contrast")
     return dict(pdf_evidence=evidence, color_proofs=colors,

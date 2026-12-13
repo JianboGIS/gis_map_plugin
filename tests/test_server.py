@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -20,7 +19,10 @@ class FakeBackend(QGISBackend):
         if self.error is not None:
             raise self.error
         if action == "check_environment":
-            return {"qgis_version": "3.44.15-Solothurn", "processing_algorithm_count": 440}
+            return {
+                "qgis_version": "3.44.15-Solothurn",
+                "processing_algorithm_count": 440,
+            }
         if action == "inspect_layer":
             return {
                 "path": params["path"],
@@ -61,7 +63,10 @@ class FakeBackend(QGISBackend):
             return {
                 "project_path": params["project_path"],
                 "exports": [
-                    {"format": fmt, "path": params["project_path"].replace(".qgz", "." + fmt)}
+                    {
+                        "format": fmt,
+                        "path": params["project_path"].replace(".qgz", "." + fmt),
+                    }
                     for fmt in params["formats"]
                 ],
                 "ok": True,
@@ -133,7 +138,9 @@ def test_inspect_layer_delegates_and_clamps_sample_limit(server_and_backend, tmp
     assert backend.calls[0][1]["path"] == str(data.resolve())
 
 
-def test_missing_path_returns_structured_error_without_backend_call(server_and_backend, tmp_path):
+def test_missing_path_returns_structured_error_without_backend_call(
+    server_and_backend, tmp_path
+):
     server, backend = server_and_backend
     result = tool(server, "inspect_layer").fn(path=str(tmp_path / "missing.shp"))
     assert result["ok"] is False
@@ -499,7 +506,9 @@ def test_search_qgis_algorithms_forwards_filters(server_and_backend):
 def test_m2_tool_backend_error_is_structured():
     class Broken(FakeBackend):
         def execute(self, action, params):
-            raise BackendError("guard rejected", code="GEOGRAPHIC_CRS_REQUIRES_PROJECTION")
+            raise BackendError(
+                "guard rejected", code="GEOGRAPHIC_CRS_REQUIRES_PROJECTION"
+            )
 
     server = create_server(backend_factory=Broken)
     import tempfile
@@ -512,7 +521,9 @@ def test_m2_tool_backend_error_is_structured():
     assert result["error"]["code"] == "GEOGRAPHIC_CRS_REQUIRES_PROJECTION"
 
 
-def test_reproject_layer_accepts_any_existing_workspace_output(server_and_backend, tmp_path):
+def test_reproject_layer_accepts_any_existing_workspace_output(
+    server_and_backend, tmp_path
+):
     """Nested output dirs are created before the worker ever sees the path."""
 
     server, backend = server_and_backend
@@ -600,15 +611,33 @@ def test_run_qgis_algorithm_does_not_treat_prior_outputs_as_inputs(
 def test_m3_tool_count_and_architecture_guard():
     import ast
 
-    source = Path("src/gismap_mcp/server.py").read_text(encoding="utf-8")
+    modules = ("server", "analysis_tools", "cartography_tools", "tool_inputs")
+    source = "\n".join(
+        Path(f"src/gismap_mcp/{name}.py").read_text(encoding="utf-8")
+        for name in modules
+    )
     tree = ast.parse(source)
-    forbidden = {"qgis", "processing", "subprocess", "QgsApplication", "QgsLayoutExporter"}
+    forbidden = {
+        "qgis",
+        "processing",
+        "subprocess",
+        "QgsApplication",
+        "QgsLayoutExporter",
+    }
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                assert alias.name.split(".")[0] not in {"qgis", "processing", "subprocess"}
+                assert alias.name.split(".")[0] not in {
+                    "qgis",
+                    "processing",
+                    "subprocess",
+                }
         elif isinstance(node, ast.ImportFrom):
-            assert (node.module or "").split(".")[0] not in {"qgis", "processing", "subprocess"}
+            assert (node.module or "").split(".")[0] not in {
+                "qgis",
+                "processing",
+                "subprocess",
+            }
         elif isinstance(node, ast.Name):
             assert node.id not in forbidden, node.id
 
@@ -631,7 +660,9 @@ def test_style_layer_delegates_and_resolves_qml(server_and_backend, tmp_path):
     source = _geojson(tmp_path)
     style = {"renderer": "graduated", "field": "value", "mode": "jenks", "classes": 5}
     result = tool(server, "style_layer").fn(
-        input_path=str(source), style=style, style_path=str(tmp_path / "styles" / "cities.qml")
+        input_path=str(source),
+        style=style,
+        style_path=str(tmp_path / "styles" / "cities.qml"),
     )
     assert result["ok"] is True
     action, params = backend.calls[0]
@@ -710,7 +741,9 @@ def test_create_map_layout_forwards_panel_labels(server_and_backend, tmp_path):
     assert backend.calls[0][1]["panel_labels"] == ["A", "B", "C", "D"]
 
 
-def test_create_map_layout_accepts_comma_separated_panel_labels(server_and_backend, tmp_path):
+def test_create_map_layout_accepts_comma_separated_panel_labels(
+    server_and_backend, tmp_path
+):
     server, backend = server_and_backend
     source = _geojson(tmp_path)
     result = tool(server, "create_map_layout").fn(
@@ -816,7 +849,9 @@ def test_export_map_normalises_formats_and_dpi(server_and_backend, tmp_path):
 
 
 @pytest.mark.parametrize("algorithm", ["gismap:workflow", "gismap:batch"])
-def test_each_map_keeps_its_project_and_exports(server_and_backend, monkeypatch, algorithm):
+def test_each_map_keeps_its_project_and_exports(
+    server_and_backend, monkeypatch, algorithm
+):
     server, backend = server_and_backend
     maps = [
         {"project_path": f"{name}.qgz", "layout_name": name,
@@ -830,10 +865,20 @@ def test_each_map_keeps_its_project_and_exports(server_and_backend, monkeypatch,
         }}
     else:
         payload = {"action": "create_map_layout", "results": maps}
-    monkeypatch.setattr(backend, "execute", lambda action, params: {"algorithm_id": algorithm, **payload})
-    result = tool(server, "run_qgis_algorithm").fn(algorithm_id=algorithm, parameters={})
+    monkeypatch.setattr(
+        backend,
+        "execute",
+        lambda action, params: {"algorithm_id": algorithm, **payload},
+    )
+    result = tool(server, "run_qgis_algorithm").fn(
+        algorithm_id=algorithm, parameters={}
+    )
     assert result["map_deliverables"] == [
-        {"project_path": f"{name}.qgz", "layout_name": name, "export_paths": [f"{name}.png"]}
+        {
+            "project_path": f"{name}.qgz",
+            "layout_name": name,
+            "export_paths": [f"{name}.png"],
+        }
         for name in ("urban", "eco")
     ]
 
@@ -847,7 +892,9 @@ def test_export_map_accepts_comma_separated_formats(server_and_backend, tmp_path
     assert backend.calls[0][1]["formats"] == ["png", "svg"]
 
 
-def test_export_map_missing_project_returns_structured_error(server_and_backend, tmp_path):
+def test_export_map_missing_project_returns_structured_error(
+    server_and_backend, tmp_path
+):
     server, backend = server_and_backend
     result = tool(server, "export_map").fn(project_path=str(tmp_path / "missing.qgz"))
     assert result["ok"] is False

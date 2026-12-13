@@ -33,15 +33,37 @@ if __name__ == "__main__":
     layer = QgsRasterLayer(str(Path("bands.tif").resolve()), "bands")
     for name, bands, expected in [("rgb", [1, 2, 3], (64, 32, 191)),
                                   ("falsecolor", [4, 1, 2], (223, 64, 32))]:
-        apply_raster_style(layer, dict(renderer="rgb", bands=bands, stretch="none"), lib)
+        apply_raster_style(
+            layer, dict(renderer="rgb", bands=bands, stretch="none"), lib
+        )
         assert render(layer, name).pixelColor(129, 65).getRgb()[:3] == expected
-    apply_raster_style(layer, dict(renderer="pseudocolor", palette=["#ff0000", "#0000ff"],
-                                   color_space="oklch", classes=16, min_value=0, max_value=255), lib)
+    apply_raster_style(
+        layer,
+        dict(
+            renderer="pseudocolor",
+            palette=["#ff0000", "#0000ff"],
+            color_space="oklch",
+            classes=16,
+            min_value=0,
+            max_value=255,
+        ),
+        lib,
+    )
     img = render(layer, "oklch")
     actual = img.pixelColor(256, 128).getRgb()[:3]
     assert all(abs(a-b) <= 3 for a, b in zip(actual, (178, 0, 184))), actual
-    apply_raster_style(layer, dict(renderer="pseudocolor", palette=["#ff0000", "#0000ff"],
-                                   discrete=True, classes=2, min_value=0, max_value=254), lib)
+    apply_raster_style(
+        layer,
+        dict(
+            renderer="pseudocolor",
+            palette=["#ff0000", "#0000ff"],
+            discrete=True,
+            classes=2,
+            min_value=0,
+            max_value=254,
+        ),
+        lib,
+    )
     img = render(layer, "discrete")
     assert img.pixelColor(255, 128).name() == "#ff0000"
     assert img.pixelColor(257, 128).name() == "#0000ff"
@@ -62,4 +84,6 @@ if __name__ == "__main__":
         img = render(area, mode)
         assert any(img.pixelColor(i, 128).name() != "#ffffff" for i in range(80, 120))
         if mode == "significance":
-            assert all(img.pixelColor(i, 128).name() == "#ffffff" for i in range(300, 340))
+            assert all(
+                img.pixelColor(i, 128).name() == "#ffffff" for i in range(300, 340)
+            )

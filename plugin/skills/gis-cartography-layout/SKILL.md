@@ -53,6 +53,45 @@ within one running worker. Use only for stable local inputs. Disable for dynamic
 expressions, changed fonts or external dependencies. Reuse does not save model
 calls made by vision sampling. Omit compact when full diagnostics are needed.
 
+## Multi-panel and batch series (Phase 10)
+
+- Single-page multi-panel plates support 2, 3, 4 and 6 panels. Use
+  `panel_layers` for an exact per-panel mapping, `panel_labels` for letters and
+  `panel_extents` when panels must keep different focus boxes. The
+  `journal_series_{2,3,4,6}` layouts share compatible legends; incompatible
+  units, class breaks or variables are refused rather than silently merged.
+- For any longer series put role-tagged `scenario` layers in
+  `quality_loop.paper`. Pages are deterministic (`[6,4,3]`, `[3,2]`, ...),
+  panel letters continue across pages (`(a)` ... `(e)` ... `(aa)`), and
+  comparable groups split by metric/region. Declare shared numeric ranges with
+  `paper.ranges` when the data does not already carry identical `min_value` /
+  `max_value`; never merge different units.
+- Expected files are `fig02_series.qgz` for one page or
+  `fig02_series_p01.qgz`, `fig02_series_p02.qgz` for multiple pages, with
+  PNG/PDF beside each project. Read `manifest.json` (`batch.outputs`,
+  `batch.unique`, `batch.figures`) and `consistency.json`
+  (`completeness`, `thematic.groups`); a missing page or colour-scale drift sets
+  `review_required` but keeps the package for inspection.
+
+## Automated layout review and adaptive planning (Phases 8.5-9.5)
+
+- `preset="auto"` (and `recipe="auto"`) plans page proportions, legend
+  placement and title wrapping from the real data aspect and legend density.
+  Explicit `design`, `reference_layout`, `visual_feedback`, `template_path`,
+  `panel_extents` and `map_statistics.ranked` stay locked.
+- Every render returns `layout_review`: page-space `collision_count`,
+  `overflow`, `missing_labels`, `score`, per-item `flagged_items` and
+  `coverage`. `review_required` becomes true when defects remain. Phase 8.5
+  performs at most two layout-only repair rounds and always preserves a
+  baseline; `quality_loop.auto_review` reports the rounds and regression guard.
+- Treat coverage as evidence, not proof: graticule annotations and decorative
+  chart primitives are not in the collision set, and PAL-thinned labels without
+  `isUnplaced` records are not counted. Open the PNG for those cases.
+- Reference images only migrate supported measured keys into
+  `quality_loop.reference_layout`, `design` and `visual_feedback`, with
+  confidence thresholds and a `low_confidence` / `ambiguous` fallback; explicit
+  user preferences always win. No image is uploaded.
+
 ## Review and deliver
 
 Use personal defaults for new recipes. Use recipe.design for a one-off edit,

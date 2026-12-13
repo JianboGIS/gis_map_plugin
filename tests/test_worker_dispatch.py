@@ -52,7 +52,11 @@ def test_server_never_imports_pyqgis_or_subprocess():
 
     import ast
 
-    source = Path("src/gismap_mcp/server.py").read_text(encoding="utf-8")
+    modules = ("server", "analysis_tools", "cartography_tools", "tool_inputs")
+    source = "\n".join(
+        Path(f"src/gismap_mcp/{name}.py").read_text(encoding="utf-8")
+        for name in modules
+    )
     tree = ast.parse(source)
     forbidden_modules = {"qgis", "processing", "subprocess"}
     for node in ast.walk(tree):
@@ -72,7 +76,9 @@ def test_processing_module_has_no_module_level_qgis_imports():
 
     import ast
 
-    source = Path("src/gismap_mcp/qgis_worker/processing.py").read_text(encoding="utf-8")
+    source = Path("src/gismap_mcp/qgis_worker/processing.py").read_text(
+        encoding="utf-8"
+    )
     tree = ast.parse(source)
     for node in tree.body:
         if isinstance(node, ast.Import):
@@ -87,7 +93,9 @@ def test_processing_module_has_no_module_level_qgis_imports():
 
 
 def test_processing_feedback_is_never_written_to_stdout():
-    source = Path("src/gismap_mcp/qgis_worker/processing.py").read_text(encoding="utf-8")
+    source = Path("src/gismap_mcp/qgis_worker/processing.py").read_text(
+        encoding="utf-8"
+    )
     assert "sys.stdout" not in source
     assert "print(" not in source
 
@@ -134,7 +142,9 @@ def test_worker_initializes_gui_enabled_application_for_layouts():
     assert "QgsApplication([], True)" in source
     # Only the explanatory comment may mention the GUI-less variant.
     code_lines = [
-        line.split("#", 1)[0] for line in source.splitlines() if not line.lstrip().startswith("#")
+        line.split("#", 1)[0]
+        for line in source.splitlines()
+        if not line.lstrip().startswith("#")
     ]
     assert "QgsApplication([], False)" not in "\n".join(code_lines)
     assert "QT_QPA_PLATFORM" in source or "offscreen" in source
@@ -163,7 +173,9 @@ def test_m3_modules_do_not_import_qgis_at_module_level():
     import ast
 
     for name in ("layout.py", "styling.py"):
-        tree = ast.parse(Path("src/gismap_mcp/qgis_worker", name).read_text(encoding="utf-8"))
+        tree = ast.parse(
+            Path("src/gismap_mcp/qgis_worker", name).read_text(encoding="utf-8")
+        )
         for node in tree.body:
             if isinstance(node, ast.Import):
                 for alias in node.names:

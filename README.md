@@ -1,15 +1,27 @@
 # GISMap
 
+**Version 0.8.1** | 17 MCP tools | Windows x64 | QGIS 3.44.15
+
+GISMap runs spatial analysis and builds editable print layouts through a local QGIS worker.
+See the [release guide](docs/phase12-release.md) and [Windows acceptance record](docs/phase125-acceptance.md).
+
+New to GISMap? Read the [Chinese Phase 12 operator guide](docs/phase12-guide.md)
+for installation, upgrade/rollback, environment diagnosis, client onboarding and
+a three-case reproducibility library. To validate a machine end to end, run
+`python scripts/phase12_examples.py --cases all`; it generates clearly labelled
+synthetic fixtures, drives the public 17 tools through the real local QGIS and
+writes a machine-readable `phase12_report.json`.
+
 Try the [synthetic map API example, PDF report and verification checklist](docs/synthetic-maps.md)
 with a local QGIS installation and no external datasets.
 
-For editable journal figures, see [statistical plots](docs/p75-plots.md),
-[locator and detail maps](docs/p75-multiscale.md) and the
-[offline print verification examples](docs/p75-benchmark.md).
+For editable journal figures, see [statistical plots](docs/history/p75-plots.md),
+[locator and detail maps](docs/history/p75-multiscale.md) and the
+[offline print verification examples](docs/history/p75-benchmark.md).
 
-See [reference matching](docs/phase8-reference.md), [visual review](docs/phase8-review.md),
-[print checks](docs/phase8-prepress.md), [raster and cache limits](docs/p78-engine.md)
-and [QGIS benchmarks](docs/p78-benchmark.md).
+See [reference matching](docs/guides/phase8-reference.md), [visual review](docs/guides/phase8-review.md),
+[print checks](docs/guides/phase8-prepress.md), [raster and cache limits](docs/history/p78-engine.md)
+and [QGIS benchmarks](docs/history/p78-benchmark.md).
 
 Publication-grade GIS analysis and journal cartography for **QGIS**, exposed
 through the Model Context Protocol (MCP). GISMap runs real QGIS Processing
@@ -88,6 +100,20 @@ Run this with your virtual environment active. It produces
 `elsevier_double_dem_cities`, `elsevier_compare_2x1` and
 `cn_journal_double` as PNG + PDF + `.qgz` + `.qpt`.
 
+### 6. Run the reproducible case library
+
+```bash
+python scripts/phase12_examples.py --cases all --dpi 150
+```
+
+This creates a fresh `output_demo/phase12_examples/run_NNN` directory with
+synthetic GeoJSON/GeoTIFF inputs, then runs environment diagnosis, plan-only
+analysis, real execution + QA + Chinese report, and a five-panel two-page batch
+map. Use `--make-map` to add the Phase 11 publication map, `--fixtures-only` to
+generate data without rendering, or `--cases plan` for a fast first check. Every
+case is validated through the public MCP tool surface and summarised in
+`phase12_report.json`; see the [case library walkthrough](docs/phase12-guide.md#5-案例库).
+
 GitHub Actions runs unit, contract, and desktop bridge tests on Windows, macOS,
 and Ubuntu with Python 3.10 and 3.12. Separate jobs check the installed wheel and
 run the integration suite against QGIS on Ubuntu.
@@ -110,15 +136,50 @@ run the integration suite against QGIS on Ubuntu.
 | 10 | `zonal_statistics` | Raster statistics inside polygons (count/sum/mean/median/std/min/max/...). |
 | 11 | `raster_calculator` | Raster algebra with named layers. |
 | 12 | `search_qgis_algorithms` | Search the Processing registry, optionally with full parameter schema. |
-| 13 | `run_qgis_algorithm` | Generic long-tail fallback for any Processing algorithm. |
+| 13 | `run_qgis_algorithm` | Generic long-tail fallback for any Processing algorithm; also `gismap:analysis` (plan/execute/QA), `gismap:workflow` and `gismap:batch`. |
 | 14 | `list_cartography_presets` | Palettes, layout presets and `.qpt` templates (built-in + user). |
 | 15 | `style_layer` | Single/categorized/graduated/heatmap/raster pseudocolor styling, CJK labels, `.qml` output. |
-| 16 | `create_map_layout` | `.qgz` + `.qpt` with title, legend, north arrow, scale bar, graticule, panel labels and compliance notice. |
-| 17 | `export_map` | PNG/TIFF/PDF/SVG with blank-page and page-overflow diagnostics. |
+| 16 | `create_map_layout` | `.qgz` + `.qpt` with title, legend, north arrow, scale bar, graticule, panel labels, adaptive `auto` layouts, multi-panel plates, paper batches and compliance notice. |
+| 17 | `export_map` | PNG/TIFF/PDF/SVG with blank-page, page-overflow and `layout_review` diagnostics. |
 
 Safety rails baked into the tools: outputs never overwrite inputs, analysis
 outputs are written to a new path, geographic CRS buffers/KDE are rejected unless
 `auto_reproject=True`, and every operation returns structured errors.
+
+---
+
+## Productized analysis, layout and delivery (Phases 8.5-11)
+
+The 17-tool surface is unchanged; these phases add deterministic, measured
+behaviour behind the existing tools.
+
+| Phase | What became productized | Where to see it |
+| --- | --- | --- |
+| 8.5 | Page-space `layout_review` (collisions, overflow, missing labels) with at most two regression-guarded layout-only repairs. | `create_map_layout`, `export_map` responses; `review_required`. |
+| 9.0 | Adaptive `preset="auto"` planning from data aspect and legend density; explicit `design` / `reference_layout` / template locks always win. | `create_map_layout(..., preset="auto")`. |
+| 9.5 | Reference-image measurement with confidence and `low_confidence` / `ambiguous` fallback; only supported keys migrate. | `quality_loop.reference_layout`, `design`, `visual_feedback`. |
+| 10 | 2/3/4/6-panel plates plus deterministic multi-page paper series with continuous letters, per-group ranges and `manifest.json` / `consistency.json`. | `quality_loop.paper`, `panel_layers`, `map_statistics`. |
+| 11 | `gismap:analysis` plan → execute → measured QA → Chinese report/audit → optional publication map, with immutable inputs. | `run_qgis_algorithm(algorithm_id="gismap:analysis")`. |
+
+Phase 11 in one request (plan-only is the same call with `execute=false`):
+
+```json
+{
+  "algorithm_id": "gismap:analysis",
+  "parameters": {
+    "request": "对点做1000米缓冲区并裁剪到研究区多边形内",
+    "inputs": ["D:/data/points.geojson", "D:/data/study.geojson"],
+    "output_dir": "D:/work/analysis_run_001",
+    "make_map": true
+  }
+}
+```
+
+`output_dir` must exist, be absolute and be empty. The delivery returns
+`quality.verdict` (`pass` / `pass_with_warnings` / `review_required` / `fail`),
+measured check counts, `analysis_report.md` and `analysis_audit.json`. A China
+extent keeps the `CHINA_MAP_COMPLIANCE` notice and may set `review_required`
+through map review even when every numeric QA check passed.
 
 ---
 
@@ -278,12 +339,34 @@ Known PyQGIS pitfalls and their fixes are recorded as `ISSUE-XXX` entries in
 ## Verification
 
 ```powershell
-.venv/Scripts/pytest.exe -v
+# Focused Phase 12 gate (docs, client audit, case library and real QGIS cases)
+.venv/Scripts/python.exe -m pytest tests/test_phase12_examples.py tests/test_plugin_bundle.py -v
+
+# Full suite for the final release gate
+.venv/Scripts/python.exe -m pytest -v
 ```
 
 The suite covers unit contracts, plugin-bundle validation, desktop bridge
 protocol/transport (against a real loopback HTTP fake plugin), real QGIS
 integration (styling, layouts, exports, CJK, PDF fonts) and stdout cleanliness.
+The Phase 12 cases additionally assert input immutability, delivery QA/report
+contracts, ordered multi-page pagination and `layout_review`/`review_required`
+semantics. The final wheel build and the two release zips are produced separately
+by `scripts/phase12_release.py`.
+
+## Documentation map
+
+- [Chinese Phase 12 operator guide](docs/phase12-guide.md) - install, upgrade,
+  rollback, diagnosis, clients, case library and limitations.
+- [Client setup](docs/client-setup.md) - copy-paste snippets for every client.
+- [Desktop bridge](docs/desktop-bridge.md) - live QGIS window mode.
+- [Phase 11 analysis](docs/guides/phase11-analysis.md) and
+  [delivery](docs/guides/phase11-delivery.md) - `gismap:analysis` contract.
+- [Phase 10 batch](docs/guides/phase10-batch.md) and
+  [layout](docs/guides/phase10-layout.md) - multi-panel and multi-page figures.
+- [Phase 9 layout](docs/guides/phase90-layout.md) and
+  [reference matching](docs/guides/phase95-reference.md).
+- [Phase 8.5 review](docs/guides/phase85-review.md) - `layout_review` and auto repair.
 
 ## License
 

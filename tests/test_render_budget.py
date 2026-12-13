@@ -53,4 +53,7 @@ def test_failed_jobs_are_not_reused(tmp_path):
     path.write_bytes(b"image")
     params = dict(layers=[str(path)], quality_loop={"reuse": True, "compact": True})
     for _ in range(2):
-        assert execute(params, lambda: {"ok": False}) == {"ok": False, "reuse_status": "miss"}
+        assert execute(params, lambda: {"ok": False}) == {
+            "ok": False,
+            "reuse_status": "miss",
+        }

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
 
@@ -96,7 +95,9 @@ def test_geographic_guard_passes_projected_layers():
 
 
 def test_geographic_guard_rejects_without_auto_reproject():
-    plan = proc.geographic_guard_plan(True, [116.0, 39.5, 116.6, 40.1], auto_reproject=False)
+    plan = proc.geographic_guard_plan(
+        True, [116.0, 39.5, 116.6, 40.1], auto_reproject=False
+    )
     assert plan["action"] == "error"
     assert plan["code"] == "GEOGRAPHIC_CRS_REQUIRES_PROJECTION"
     assert plan["recommended"]["authid"] == "EPSG:4527"
@@ -104,14 +105,18 @@ def test_geographic_guard_rejects_without_auto_reproject():
 
 
 def test_geographic_guard_auto_reprojects_china():
-    plan = proc.geographic_guard_plan(True, [116.0, 39.5, 116.6, 40.1], auto_reproject=True)
+    plan = proc.geographic_guard_plan(
+        True, [116.0, 39.5, 116.6, 40.1], auto_reproject=True
+    )
     assert plan["action"] == "reproject"
     assert plan["recommended"]["epsg"] == 4527
     assert plan["recommended"]["method"] == "cgcs2000_gauss_kruger"
 
 
 def test_geographic_guard_uses_utm_outside_china():
-    plan = proc.geographic_guard_plan(True, [-74.1, 40.6, -73.9, 40.8], auto_reproject=True)
+    plan = proc.geographic_guard_plan(
+        True, [-74.1, 40.6, -73.9, 40.8], auto_reproject=True
+    )
     assert plan["action"] == "reproject"
     assert plan["recommended"]["method"] == "utm"
     assert plan["recommended"]["authid"] == "EPSG:32618"

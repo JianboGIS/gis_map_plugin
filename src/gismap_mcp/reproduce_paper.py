@@ -13,7 +13,9 @@ async def reproduce(root):
     plan = json.loads((root/"plan.json").read_text(encoding="utf8"))
     destination = root/("rebuild_"+uuid4().hex[:8])
     destination.mkdir()
-    async with create_connected_server_and_client_session(server,read_timeout_seconds=timedelta(minutes=30)) as client:
+    async with create_connected_server_and_client_session(
+        server, read_timeout_seconds=timedelta(minutes=30)
+    ) as client:
         for job in plan["jobs"]:
             job["project_path"] = str(destination/Path(job["project_path"]).name)
             job["quality_loop"].pop("vision",None)

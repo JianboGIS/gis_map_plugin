@@ -120,7 +120,10 @@ def test_each_preset_specifies_fonts_margins_dpi_and_elements():
         assert set(preset.margins_mm) == {"top", "right", "bottom", "left"}
         payload = preset.as_dict()
         for element in ("title", "legend", "north_arrow", "scale_bar", "grid"):
-            assert isinstance(payload[element], dict) and payload[element], (name, element)
+            assert isinstance(payload[element], dict) and payload[element], (
+                name,
+                element,
+            )
 
 
 def test_nature_single_supports_300_and_600_dpi():
@@ -136,7 +139,9 @@ def test_crameri_scientific_colour_maps_and_lulc_palette():
         assert palette.source == "builtin"
         assert palette.colorblind_friendly is True
         assert len(palette.colors) >= 9
-        assert all(len(color) == 7 and color.startswith("#") for color in palette.colors)
+        assert all(
+            len(color) == 7 and color.startswith("#") for color in palette.colors
+        )
     assert library.palette("crameri_batlow").kind == "sequential"
     assert library.palette("crameri_roma").kind == "diverging"
     assert library.palette("crameri_vik").kind == "diverging"
@@ -187,7 +192,9 @@ def test_all_fourteen_original_palettes_are_intact():
         ("cn_journal_compare_2x1", 165.0, (300, 600), 9.0),
     ],
 )
-def test_m4_journal_presets_have_exact_widths_and_dpi(name, width_mm, dpi_options, title_pt):
+def test_m4_journal_presets_have_exact_widths_and_dpi(
+    name, width_mm, dpi_options, title_pt
+):
     preset = load_presets(user_dir="").layout(name)
     assert preset.width_mm == pytest.approx(width_mm)
     assert preset.dpi_options == dpi_options
@@ -219,7 +226,12 @@ def test_panel_label_override_is_normalised_in_layout_json(tmp_path):
                         "page": {"width_mm": 190, "height_mm": 100},
                         "margins_mm": 4,
                         "dpi": 300,
-                        "fonts": {"title_pt": 9, "legend_pt": 7, "label_pt": 7, "grid_pt": 5},
+                        "fonts": {
+                            "title_pt": 9,
+                            "legend_pt": 7,
+                            "label_pt": 7,
+                            "grid_pt": 5,
+                        },
                         "columns": 2,
                         "rows": 1,
                         "panel_labels": ["A", "B"],
@@ -266,7 +278,12 @@ def test_user_layout_override_and_extra_layout(tmp_path):
                         "page": {"width_mm": 90, "height_mm": 120},
                         "margins_mm": {"top": 1, "right": 1, "bottom": 1, "left": 1},
                         "dpi": 600,
-                        "fonts": {"title_pt": 9, "legend_pt": 6, "label_pt": 6, "grid_pt": 5},
+                        "fonts": {
+                            "title_pt": 9,
+                            "legend_pt": 6,
+                            "label_pt": 6,
+                            "grid_pt": 5,
+                        },
                         "columns": 1,
                         "rows": 1,
                     },
@@ -276,7 +293,12 @@ def test_user_layout_override_and_extra_layout(tmp_path):
                         "page": {"width_mm": 400, "height_mm": 300},
                         "margins_mm": 10,
                         "dpi": 300,
-                        "fonts": {"title_pt": 28, "legend_pt": 12, "label_pt": 12, "grid_pt": 10},
+                        "fonts": {
+                            "title_pt": 28,
+                            "legend_pt": 12,
+                            "label_pt": 12,
+                            "grid_pt": 10,
+                        },
                     },
                 }
             }

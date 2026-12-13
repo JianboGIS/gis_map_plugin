@@ -10,22 +10,66 @@ from .utils.presets import default_user_presets_dir, USER_PRESETS_DIR
 
 DEFAULTS = {"mode": "standard", "dpi": 600, "compact": True, "reuse": True}
 CATALOG = {
-    "auto": "infer workflow from layers and optional request; plan_only=true returns the match without rendering",
+    "auto": (
+        "infer workflow from layers and optional request; "
+        "plan_only=true returns the match without rendering"
+    ),
     "surface": "continuous single-band raster; optional range [min,max], palette",
-    "ranked": "polygon + optional outline; name_field, components {field:label} (3), unit, optional top, breaks",
+    "ranked": (
+        "polygon + optional outline; name_field, components "
+        "{field:label} (3), unit, optional top, breaks"
+    ),
     "choropleth": "vector; field, optional count, palette, label_field",
     "zoning": "class raster; classes as [[code,label,optional color],...]",
     "terrain": "DEM; optional range [min,max], palette",
-    "series": "2/3/4/6 rasters; range [min,max], metric, panel_labels, optional palette",
+    "series": (
+        "2/3/4/6 rasters; range [min,max], metric, panel_labels, "
+        "optional palette"
+    ),
     "detail": "class raster; classes, panel_extents [null,box1,...,box6], panel_labels",
-    "statistics": "class raster; classes, values, optional charts, line (second input DEM)",
+    "statistics": (
+        "class raster; classes, values, optional charts, line (second "
+        "input DEM)"
+    ),
 }
-COLORS = ["#00756a", "#e59227", "#9963aa", "#4086c5", "#c14c56", "#887438", "#71b5aa", "#52517e"]
+COLORS = [
+    "#00756a",
+    "#e59227",
+    "#9963aa",
+    "#4086c5",
+    "#c14c56",
+    "#887438",
+    "#71b5aa",
+    "#52517e",
+]
 RAMP = ["#edf5f3", "#a9dcd5", "#65b7b5", "#27828c", "#124663"]
-LAYOUT_KEYS = {"lang", "locator", "preset", "title", "subtitle", "footer", "legend_title", "panel_labels",
-               "panel_layers", "panel_extents", "map_statistics", "scale_adaptive"}
-LAYER_KEYS = {"name", "style", "visible", "legend", "generalize", "opacity", "blend_mode", "context_layer",
-              "panel", "panel_index", "map_index"}
+LAYOUT_KEYS = {
+    "lang",
+    "locator",
+    "preset",
+    "title",
+    "subtitle",
+    "footer",
+    "legend_title",
+    "panel_labels",
+    "panel_layers",
+    "panel_extents",
+    "map_statistics",
+    "scale_adaptive",
+}
+LAYER_KEYS = {
+    "name",
+    "style",
+    "visible",
+    "legend",
+    "generalize",
+    "opacity",
+    "blend_mode",
+    "context_layer",
+    "panel",
+    "panel_index",
+    "map_index",
+}
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -34,13 +78,24 @@ def folder():
 
 
 def catalog():
-    return dict(builtins=CATALOG, saved=sorted("@" + f.stem for f in folder().glob("*.json")
-                                             if NAME.fullmatch(f.stem) and f.is_file()))
+    return dict(
+        builtins=CATALOG,
+        saved=sorted(
+            "@" + f.stem
+            for f in folder().glob("*.json")
+            if NAME.fullmatch(f.stem) and f.is_file()
+        ),
+    )
 
 
 def _check_layer(layer):
-    if set(layer) - LAYER_KEYS or ("style" in layer and not isinstance(layer["style"], dict)):
-        raise ValueError("Saved recipes require inline styles and no file paths or extra layer options")
+    if set(layer) - LAYER_KEYS or (
+        "style" in layer and not isinstance(layer["style"], dict)
+    ):
+        raise ValueError(
+            "Saved recipes require inline styles and no file paths or "
+            "extra layer options"
+        )
 
 
 def freeze(params):
@@ -48,16 +103,33 @@ def freeze(params):
     if "recipe" in params:
         params = dict(params)
         recipe = params.pop("recipe")
-        params["layers"] = [{"path": x} if isinstance(x, str) else x for x in params["layers"]]
+        params["layers"] = [
+            {"path": x} if isinstance(x, str) else x for x in params["layers"]
+        ]
         params = expand(params, recipe)
         if "auto_recipe" in params:
-            raise ValueError("Freeze an explicit recipe after reviewing the automatic selection")
+            raise ValueError(
+                "Freeze an explicit recipe after reviewing the automatic selection"
+            )
         params.pop("_preference_sources", None)
-    unknown = set(params) - LAYOUT_KEYS - {"layers", "project_path", "quality_loop", "layout_name", "_design",
-                                         "_preference_scope", "_adaptive_furniture"}
+    unknown = (
+        set(params)
+        - LAYOUT_KEYS
+        - {
+            "layers",
+            "project_path",
+            "quality_loop",
+            "layout_name",
+            "_design",
+            "_preference_scope",
+            "_adaptive_furniture",
+        }
+    )
     if unknown:
         raise ValueError(f"Unsupported recipe settings: {sorted(unknown)}")
-    result = {key: deepcopy(value) for key, value in params.items() if key in LAYOUT_KEYS}
+    result = {
+        key: deepcopy(value) for key, value in params.items() if key in LAYOUT_KEYS
+    }
     if params.get("_design"):
         result["_design"] = params["_design"]
     if params.get("_preference_scope"):
@@ -94,14 +166,28 @@ def _saved(name, layers):
         spec = json.loads((folder() / (name + ".json")).read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeError, ValueError) as exc:
         raise ValueError(f"Cannot read recipe @{name}: {exc}") from exc
-    if not isinstance(spec, dict) or set(spec) - LAYOUT_KEYS - {"layers", "quality_loop", "_design",
-                                                              "_preference_scope", "_adaptive_furniture"}:
+    if not isinstance(spec, dict) or set(spec) - LAYOUT_KEYS - {
+        "layers",
+        "quality_loop",
+        "_design",
+        "_preference_scope",
+        "_adaptive_furniture",
+    }:
         raise ValueError("Invalid saved layout keys")
     loop = spec.get("quality_loop", {})
-    if not isinstance(loop, dict) or set(loop) - {"purpose", "column", "reference_layout", "visual_feedback"}:
+    if not isinstance(loop, dict) or set(loop) - {
+        "purpose",
+        "column",
+        "reference_layout",
+        "visual_feedback",
+    }:
         raise ValueError("Invalid saved layout options")
     items = spec.pop("layers", None)
-    if not isinstance(items, list) or not items or any(set(x) != {"path"} for x in layers):
+    if (
+        not isinstance(items, list)
+        or not items
+        or any(set(x) != {"path"} for x in layers)
+    ):
         raise ValueError("Saved recipes take ordered input paths only")
     expanded, used = [], set()
     for item in items:
@@ -128,8 +214,14 @@ def _classes(rows):
     values = set()
     result = []
     for i, row in enumerate(rows):
-        if (not isinstance(row, list) or len(row) not in (2, 3) or not _number(row[0])
-                or row[0] in values or not isinstance(row[1], str) or not row[1].strip()):
+        if (
+            not isinstance(row, list)
+            or len(row) not in (2, 3)
+            or not _number(row[0])
+            or row[0] in values
+            or not isinstance(row[1], str)
+            or not row[1].strip()
+        ):
             raise ValueError("Class codes must be unique numbers with nonempty labels")
         if len(row) == 2 and i >= len(COLORS):
             raise ValueError("Supply explicit colors for more than eight classes")
@@ -146,17 +238,7 @@ def _builtin(name, opts, layers, labels, extents):
         raise ValueError(f"Unknown recipe. Choose from {', '.join(CATALOG)} or @name")
     result = {}
     if name == "ranked":
-        if not 1 <= len(layers) <= 2 or labels or extents or any(
-            set(layer) - {"path", "name"} for layer in layers
-        ):
-            raise ValueError("ranked needs one polygon layer and an optional outline")
-        from .qgis_worker.ranked import settings
-        config = settings(opts)
-        opts.clear()
-        for layer in layers:
-            layer["style"] = dict(renderer="single", color="transparent",
-                                  stroke_color="#203f50", stroke_width=.28)
-        return dict(layers=layers[::-1], map_statistics={"ranked": config})
+        return _ranked_recipe(layers, labels, extents, opts)
     metric = opts.pop("metric", None)
     if metric is not None and (not isinstance(metric, str) or not metric.strip()):
         raise ValueError("metric must be a nonempty legend title")
@@ -167,27 +249,7 @@ def _builtin(name, opts, layers, labels, extents):
                 or len(set(labels)) != len(labels) or not metric):
             raise ValueError("Provide metric and 2, 3, 4 or 6 distinct panel_labels")
         n = len(labels)
-    if name == "choropleth":
-        field = opts.pop("field", None)
-        count = opts.pop("count", 5)
-        if not isinstance(field, str) or not field.strip() or type(count) is not int or not 2 <= count <= 32:
-            raise ValueError("Specify field and 2–32 classes")
-        style = dict(renderer="graduated", field=field, classes=count, mode="jenks",
-                     palette=opts.pop("palette", RAMP), stroke_width=.12, stroke_color="#617881")
-        if "label_field" in opts:
-            style["labels"] = dict(field=opts.pop("label_field"), placement="horizontal",
-                                   font_size=7.5, halo_size=.48)
-    elif name in ("series", "terrain", "surface"):
-        style = dict(renderer="pseudocolor", classes=10, palette=opts.pop(
-            "palette", "journal_relief" if name == "terrain" else "crameri_batlow"))
-        if name == "series" or "range" in opts:
-            bounds = opts.pop("range", None)
-            if (not isinstance(bounds, list) or len(bounds) != 2 or not all(map(_number, bounds))
-                    or bounds[0] >= bounds[1]):
-                raise ValueError("Specify a shared increasing range [min,max]")
-            style.update(min_value=bounds[0], max_value=bounds[1])
-    else:
-        style = dict(renderer="paletted", classes=_classes(opts.pop("classes", None)))
+    style = _thematic_style(name, opts)
 
     profile = name == "statistics" and "line" in opts
     start = n + int(profile)
@@ -199,8 +261,14 @@ def _builtin(name, opts, layers, labels, extents):
         if role == "background":
             layer["context_layer"] = True
             layer.setdefault("legend", False)
-            layer.setdefault("style", dict(renderer="pseudocolor", classes=8,
-                                           palette=["#fbfaf5", "#f5f5ed", "#e3ece6", "#d3e2dc"]))
+            layer.setdefault(
+                "style",
+                dict(
+                    renderer="pseudocolor",
+                    classes=8,
+                    palette=["#fbfaf5", "#f5f5ed", "#e3ece6", "#d3e2dc"],
+                ),
+            )
             background.append(layer)
         elif role == "boundary":
             layer.setdefault("style", dict(renderer="single", color="transparent",
@@ -210,7 +278,9 @@ def _builtin(name, opts, layers, labels, extents):
             raise ValueError("Use boundary or background for additional layers")
     for layer in layers[:n]:
         if "style" in layer or (metric and layer.get("name", metric) != metric):
-            raise ValueError("Use recipe style options and a shared metric for thematic layers")
+            raise ValueError(
+                "Use recipe style options and a shared metric for thematic layers"
+            )
         layer["style"] = deepcopy(style)
         if metric:
             layer["name"] = metric
@@ -220,19 +290,36 @@ def _builtin(name, opts, layers, labels, extents):
     if name == "series":
         result["panel_layers"] = [list(range(k)) + [k+i] + under for i in range(n)]
     elif name == "detail":
-        if not extents or not 2 <= len(extents) <= 7 or extents[0] is not None or not all(extents[1:]):
+        if (
+            not extents
+            or not 2 <= len(extents) <= 7
+            or extents[0] is not None
+            or not all(extents[1:])
+        ):
             raise ValueError("detail needs an overview and 1 to 6 extents")
         result["panel_layers"] = [list(range(k+1)) + under for _ in extents]
     elif name == "statistics":
         values = opts.pop("values", None)
         codes = {c["value"] for c in style["classes"]}
-        if not isinstance(values, list) or not values or not all(_number(v) and v in codes for v in values):
+        if (
+            not isinstance(values, list)
+            or not values
+            or not all(_number(v) and v in codes for v in values)
+        ):
             raise ValueError("Specify values from the listed class codes")
-        charts = opts.pop("charts", ["bars", "profile"] if profile else ["bars", "marginals"])
-        if (not isinstance(charts, list) or not charts or ("profile" in charts) != profile
-                or any(c not in ("bars", "profile", "marginals", "donut") for c in charts)):
+        charts = opts.pop(
+            "charts", ["bars", "profile"] if profile else ["bars", "marginals"]
+        )
+        if (
+            not isinstance(charts, list)
+            or not charts
+            or ("profile" in charts) != profile
+            or any(c not in ("bars", "profile", "marginals", "donut") for c in charts)
+        ):
             raise ValueError("Profile needs both line and a second DEM input")
-        stats = dict(layer=k, values=values, charts=charts, label=opts.pop("label", None))
+        stats = dict(
+            layer=k, values=values, charts=charts, label=opts.pop("label", None)
+        )
         if profile:
             result["layers"][k+1].update(visible=False, legend=False)
             stats["profile"] = dict(layer=k+1, line=opts.pop("line"))
@@ -246,7 +333,9 @@ def expand(params, recipe):
     name = opts.pop("name", None)
     if not isinstance(name, str) or not name:
         raise ValueError("recipe needs a name")
-    if any(key in params for key in ("template_path", "panel_layers", "map_statistics")):
+    if any(
+        key in params for key in ("template_path", "panel_layers", "map_statistics")
+    ):
         raise ValueError("Recipes manage panel_layers, map_statistics and layouts")
     if name == "auto":
         return dict(params, auto_recipe=opts)
@@ -259,13 +348,23 @@ def expand(params, recipe):
     if name.startswith("@"):
         job = _saved(name[1:], layers)
         stats = job.get("map_statistics") or {}
-        scope = job.pop("_preference_scope", None) or (job.get("quality_loop") or {}).get("purpose")
+        scope = job.pop("_preference_scope", None) or (
+            job.get("quality_loop") or {}
+        ).get("purpose")
         if "ranked" in stats:
             scope = "ranked"
         if scope not in preferences.SCOPES:
-            scope = "statistics" if stats else "detail" if job.get("panel_extents") else None
+            scope = (
+                "statistics"
+                if stats
+                else "detail"
+                if job.get("panel_extents")
+                else None
+            )
         if override and not scope:
-            raise ValueError("Use an explicit recipe for design overrides on an untyped saved layout")
+            raise ValueError(
+                "Use an explicit recipe for design overrides on an untyped saved layout"
+            )
         if "palette" in override:
             raise ValueError("Use an explicit recipe to change a saved palette")
         if scope:
@@ -277,7 +376,11 @@ def expand(params, recipe):
     else:
         scope = name
         preferences.validate(scope, override)
-        state = preferences.show(scope)[scope] if memory else {"effective": {}, "pinned": {}}
+        state = (
+            preferences.show(scope)[scope]
+            if memory
+            else {"effective": {}, "pinned": {}}
+        )
         design = {**state["effective"], **override}
         if "palette" in opts:
             design.pop("palette", None)
@@ -285,28 +388,30 @@ def expand(params, recipe):
             opts["palette"] = design["palette"]
         sources = {k: "request" if k in override else "pinned" if k in state["pinned"]
                    else "learned" for k in design}
-        job = _builtin(name, opts, layers, params.get("panel_labels"), params.get("panel_extents"))
+        job = _builtin(
+            name, opts, layers, params.get("panel_labels"), params.get("panel_extents")
+        )
         if name in ("zoning", "choropleth", "surface", "terrain", "statistics"):
             job["_adaptive_furniture"] = True
     if opts:
         raise ValueError(f"Unused recipe parameters: {sorted(opts)}")
-    loop = {**DEFAULTS, **job.get("quality_loop", {}), **(params.get("quality_loop") or {})}
-    if scope:
-        job["_preference_scope"] = scope
-        placement = {k: design[k] for k in ("north_arrow", "legend") if k in design}
-        if placement:
-            explicit = loop.get("visual_feedback", {})
-            if not isinstance(explicit, dict):
-                raise ValueError("visual_feedback must be an object")
-            for key in explicit:
-                sources.pop(key, None)
-                design.pop(key, None)
-            loop["visual_feedback"] = {**placement, **explicit}
-        if design:
-            job["_design"] = design
-            job["_preference_sources"] = sources
+    loop = {
+        **DEFAULTS,
+        **job.get("quality_loop", {}),
+        **(params.get("quality_loop") or {}),
+    }
+    _apply_preferences(scope, job, loop, sources, design)
     if (job.get("map_statistics") or {}).get("ranked"):
-        if any(params.get(k) for k in ("preset", "scale_adaptive", "subtitle", "panel_extents", "panel_labels")):
+        if any(
+            params.get(k)
+            for k in (
+                "preset",
+                "scale_adaptive",
+                "subtitle",
+                "panel_extents",
+                "panel_labels",
+            )
+        ):
             raise ValueError("ranked controls page geometry, map extent and captions")
         loop["purpose"] = "statistics"
     if name in ("series", "terrain", "statistics", "detail"):
@@ -354,3 +459,79 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def _ranked_recipe(layers, labels, extents, opts):
+    if not 1 <= len(layers) <= 2 or labels or extents or any(
+        set(layer) - {"path", "name"} for layer in layers
+    ):
+        raise ValueError("ranked needs one polygon layer and an optional outline")
+    from .qgis_worker.ranked import settings
+    config = settings(opts)
+    opts.clear()
+    for layer in layers:
+        layer["style"] = dict(renderer="single", color="transparent",
+                              stroke_color="#203f50", stroke_width=.28)
+    return dict(layers=layers[::-1], map_statistics={"ranked": config})
+
+
+def _thematic_style(name, opts):
+    if name == "choropleth":
+        field = opts.pop("field", None)
+        count = opts.pop("count", 5)
+        if (
+            not isinstance(field, str)
+            or not field.strip()
+            or type(count) is not int
+            or not 2 <= count <= 32
+        ):
+            raise ValueError("Specify field and 2–32 classes")
+        style = dict(
+            renderer="graduated",
+            field=field,
+            classes=count,
+            mode="jenks",
+            palette=opts.pop("palette", RAMP),
+            stroke_width=0.12,
+            stroke_color="#617881",
+        )
+        if "label_field" in opts:
+            style["labels"] = dict(
+                field=opts.pop("label_field"),
+                placement="horizontal",
+                font_size=7.5,
+                halo_size=0.48,
+            )
+    elif name in ("series", "terrain", "surface"):
+        style = dict(renderer="pseudocolor", classes=10, palette=opts.pop(
+            "palette", "journal_relief" if name == "terrain" else "crameri_batlow"))
+        if name == "series" or "range" in opts:
+            bounds = opts.pop("range", None)
+            if (
+                not isinstance(bounds, list)
+                or len(bounds) != 2
+                or not all(map(_number, bounds))
+                or bounds[0] >= bounds[1]
+            ):
+                raise ValueError("Specify a shared increasing range [min,max]")
+            style.update(min_value=bounds[0], max_value=bounds[1])
+    else:
+        style = dict(renderer="paletted", classes=_classes(opts.pop("classes", None)))
+    return style
+
+
+def _apply_preferences(scope, job, loop, sources, design):
+    if scope:
+        job["_preference_scope"] = scope
+        placement = {k: design[k] for k in ("north_arrow", "legend") if k in design}
+        if placement:
+            explicit = loop.get("visual_feedback", {})
+            if not isinstance(explicit, dict):
+                raise ValueError("visual_feedback must be an object")
+            for key in explicit:
+                sources.pop(key, None)
+                design.pop(key, None)
+            loop["visual_feedback"] = {**placement, **explicit}
+        if design:
+            job["_design"] = design
+            job["_preference_sources"] = sources

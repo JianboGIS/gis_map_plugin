@@ -203,7 +203,9 @@ class PresetLibrary:
                 {
                     "name": name,
                     "path": str(path),
-                    "source": "user" if self.user_dir and path.is_relative_to(self.user_dir) else "builtin",
+                    "source": "user"
+                    if self.user_dir and path.is_relative_to(self.user_dir)
+                    else "builtin",
                 }
                 for name, path in sorted(self.qpt_templates.items())
             ],
@@ -253,21 +255,31 @@ def _palette_entries(data: Mapping[str, Any]) -> dict[str, Any]:
     entries = data.get("palettes", data)
     if not isinstance(entries, dict):
         raise PresetError("'palettes' must be an object", code="PRESET_JSON_ERROR")
-    return {str(k): v for k, v in entries.items() if str(k) not in {"version", "description"}}
+    return {
+        str(k): v
+        for k, v in entries.items()
+        if str(k) not in {"version", "description"}
+    }
 
 
 def _layout_entries(data: Mapping[str, Any]) -> dict[str, Any]:
     entries = data.get("presets", data.get("layouts", data))
     if not isinstance(entries, dict):
         raise PresetError("'presets' must be an object", code="PRESET_JSON_ERROR")
-    return {str(k): v for k, v in entries.items() if str(k) not in {"version", "description", "defaults"}}
+    return {
+        str(k): v
+        for k, v in entries.items()
+        if str(k) not in {"version", "description", "defaults"}
+    }
 
 
 def _normalise_palette(name: str, raw: Any, source: str) -> Palette:
     if isinstance(raw, list):
         raw = {"colors": raw}
     if not isinstance(raw, dict):
-        raise PresetError(f"Palette '{name}' must be an object", code="PRESET_JSON_ERROR")
+        raise PresetError(
+            f"Palette '{name}' must be an object", code="PRESET_JSON_ERROR"
+        )
     colors = raw.get("colors")
     if not isinstance(colors, list) or len(colors) < 2:
         raise PresetError(
@@ -304,7 +316,9 @@ def _number(value: Any, default: float) -> float:
 
 def _normalise_layout(name: str, raw: Any, source: str) -> LayoutPreset:
     if not isinstance(raw, dict):
-        raise PresetError(f"Layout preset '{name}' must be an object", code="PRESET_JSON_ERROR")
+        raise PresetError(
+            f"Layout preset '{name}' must be an object", code="PRESET_JSON_ERROR"
+        )
     page = raw.get("page")
     if not isinstance(page, dict):
         raise PresetError(
@@ -351,7 +365,13 @@ def _normalise_layout(name: str, raw: Any, source: str) -> LayoutPreset:
             )
     if not cells:
         cells = [
-            {"row": r, "col": c, "row_span": 1, "col_span": 1, "name": f"map_{r * max(1, columns) + c + 1}"}
+            {
+                "row": r,
+                "col": c,
+                "row_span": 1,
+                "col_span": 1,
+                "name": f"map_{r * max(1, columns) + c + 1}",
+            }
             for r in range(max(1, rows))
             for c in range(max(1, columns))
         ]
@@ -380,7 +400,14 @@ def _normalise_layout(name: str, raw: Any, source: str) -> LayoutPreset:
         name=name,
         label=str(raw.get("label") or name),
         category=str(raw.get("category") or "generic"),
-        page={"width_mm": width, "height_mm": height, "orientation": str(page.get("orientation") or ("landscape" if width > height else "portrait"))},
+        page={
+            "width_mm": width,
+            "height_mm": height,
+            "orientation": str(
+                page.get("orientation")
+                or ("landscape" if width > height else "portrait")
+            ),
+        },
         margins_mm=margin_values,
         dpi=int(_number(raw.get("dpi"), 300)),
         fonts={str(k): _number(v, 8.0) for k, v in fonts.items()},
@@ -440,7 +467,11 @@ def load_presets(
     an explicit temporary directory without mutating the environment.
     """
 
-    base = Path(builtin_dir).resolve() if builtin_dir is not None else PACKAGE_TEMPLATES_DIR
+    base = (
+        Path(builtin_dir).resolve()
+        if builtin_dir is not None
+        else PACKAGE_TEMPLATES_DIR
+    )
     if user_dir is None:
         resolved_user = default_user_presets_dir()
     else:
@@ -454,9 +485,15 @@ def load_presets(
     builtin_layouts = base / LAYOUTS_FILE
     user_palettes = resolved_user / PALETTES_FILE if resolved_user is not None else None
     user_layouts = resolved_user / LAYOUTS_FILE if resolved_user is not None else None
-    qpt_base_sig = tuple(sorted((p.name, _stat_sig(p)) for p in base.glob(f"*{QPT_SUFFIX}"))) if base.is_dir() else ()
+    qpt_base_sig = (
+        tuple(sorted((p.name, _stat_sig(p)) for p in base.glob(f"*{QPT_SUFFIX}")))
+        if base.is_dir()
+        else ()
+    )
     qpt_user_sig = (
-        tuple(sorted((p.name, _stat_sig(p)) for p in resolved_user.glob(f"*{QPT_SUFFIX}")))
+        tuple(
+            sorted((p.name, _stat_sig(p)) for p in resolved_user.glob(f"*{QPT_SUFFIX}"))
+        )
         if resolved_user is not None and resolved_user.is_dir()
         else ()
     )
@@ -487,10 +524,16 @@ def load_presets(
             # whole lists, while a partial section inherits unspecified fields.
             if isinstance(raw, dict) and raw.get("base"):
                 base_layout = entries[raw["base"]]
-                raw = {**base_layout, **{
-                    key: {**base_layout.get(key, {}), **value} if isinstance(value, dict) else value
-                    for key, value in raw.items() if key != "base"
-                }}
+                raw = {
+                    **base_layout,
+                    **{
+                        key: {**base_layout.get(key, {}), **value}
+                        if isinstance(value, dict)
+                        else value
+                        for key, value in raw.items()
+                        if key != "base"
+                    },
+                }
             layouts[name] = _normalise_layout(name, raw, "builtin")
 
     qpt_templates = _discover_qpt(base)

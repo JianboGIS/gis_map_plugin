@@ -35,7 +35,9 @@ def compare(query, files, *, cache=True):
         nonlocal net, hits
         path = Path(file)
         key = "v1:"+sha256(path.read_bytes()).hexdigest()
-        row = db.execute("SELECT descriptor FROM vectors WHERE key=?", (key,)).fetchone()
+        row = db.execute(
+            "SELECT descriptor FROM vectors WHERE key=?", (key,)
+        ).fetchone()
         if row:
             hits += 1
             return np.frombuffer(row[0], dtype="<f4")
@@ -47,10 +49,16 @@ def compare(query, files, *, cache=True):
             im.thumbnail((224,224), Image.Resampling.LANCZOS)
             canvas = Image.new("RGB",(224,224),"white")
             rgba = im.convert("RGBA")
-            canvas.paste(rgba, ((224-im.width)//2,(224-im.height)//2), rgba.getchannel("A"))
+            canvas.paste(
+                rgba,
+                ((224 - im.width) // 2, (224 - im.height) // 2),
+                rgba.getchannel("A"),
+            )
         pixels = (np.asarray(canvas)/255.-[.485,.456,.406])/[.229,.224,.225]
         net.setInput(pixels.transpose(2,0,1)[None].astype(np.float32))
-        layer = next(n for n in net.getLayerNames() if n.endswith("squeezenet0_concat7"))
+        layer = next(
+            n for n in net.getLayerNames() if n.endswith("squeezenet0_concat7")
+        )
         features = net.forward(layer)[0]
         # Preserve layout information alongside pooled semantic activations.
         spatial = np.stack([b.mean((1,2)) for a in np.array_split(features,3,axis=1)
@@ -61,8 +69,13 @@ def compare(query, files, *, cache=True):
         return desc
 
     with closing(sqlite3.connect(dbfile if cache else ":memory:",timeout=30)) as db, db:
-        db.execute("CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, descriptor BLOB)")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, descriptor BLOB)"
+        )
         ref = vector(query)
         scores = [round(float(ref @ vector(f)),5) for f in files]
-        db.execute("DELETE FROM vectors WHERE rowid NOT IN (SELECT rowid FROM vectors ORDER BY rowid DESC LIMIT 512)")
+        db.execute(
+            "DELETE FROM vectors WHERE rowid NOT IN (SELECT rowid FROM vectors ORDER "
+            "BY rowid DESC LIMIT 512)"
+        )
     return scores, dict(model=NAME, compared=len(files), cache_hits=hits)

@@ -18,8 +18,18 @@ def report(tmp_path, name, color, pt=12):
     png = tmp_path / (name + ".png")
     Image.new("RGB", (10, 10), color).save(png)
     path = png.with_suffix(".json")
-    path.write_text(json.dumps({"design": {"png": png.name, "fingerprint": pref.fingerprint(png),
-                                           "scope": "ranked", "values": {"title_pt": pt}}}))
+    path.write_text(
+        json.dumps(
+            {
+                "design": {
+                    "png": png.name,
+                    "fingerprint": pref.fingerprint(png),
+                    "scope": "ranked",
+                    "values": {"title_pt": pt},
+                }
+            }
+        )
+    )
     return path
 
 
@@ -36,7 +46,9 @@ def test_learn_deduplicate_reject_undo_and_forget(tmp_path):
     blue = report(tmp_path, "blue", "blue")
     for path in [red, report(tmp_path, "copy", "red")]:
         assert not pref.feedback("approve", "ranked", path, ["title_pt"])["effective"]
-    assert pref.feedback("approve", "ranked", blue, ["title_pt"])["learned"] == {"title_pt": 12}
+    assert pref.feedback("approve", "ranked", blue, ["title_pt"])["learned"] == {
+        "title_pt": 12
+    }
     assert not pref.feedback("reject", "ranked", red, ["title_pt"])["learned"]
     assert pref.change("ranked", "undo")["effective"] == {"title_pt": 12}
     assert not pref.show("terrain")["terrain"]["effective"]
@@ -58,13 +70,24 @@ def test_changed_image_and_wrong_scope_are_rejected(tmp_path):
 
 def test_tied_votes_do_not_override():
     for i, size in enumerate([11, 12, 11, 12]):
-        state = pref.change("series", "approve", {"title_pt": size}, sha256(str(i).encode()).hexdigest())
+        state = pref.change(
+            "series", "approve", {"title_pt": size}, sha256(str(i).encode()).hexdigest()
+        )
     assert not state["learned"]
 
 
-@pytest.mark.parametrize("values", [{"title": "private"}, {"stack_colors": ["#zzzzzz"]},
-                                    {"title_pt": True}, {"title_pt": 30}, {"unit": "ha"},
-                                    {"opacity": .4}, {"north_arrow": "top-left"}])
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"title": "private"},
+        {"stack_colors": ["#zzzzzz"]},
+        {"title_pt": True},
+        {"title_pt": 30},
+        {"unit": "ha"},
+        {"opacity": 0.4},
+        {"north_arrow": "top-left"},
+    ],
+)
 def test_only_scoped_design_values(values):
     with pytest.raises(ValueError):
         pref.change("ranked", "set", values)
@@ -75,11 +98,16 @@ def test_override_and_skip_and_freeze():
     params = dict(layers=[dict(path="my.tif")], project_path="out.qgz")
     pref.change("surface", "set", {"palette": "crameri_batlow", "title_pt": 12,
                                    "north_arrow": "top-left"})
-    r = recipes.expand(params, dict(name="surface", design={"title_pt": 13}, palette="journal_relief"))
+    r = recipes.expand(
+        params, dict(name="surface", design={"title_pt": 13}, palette="journal_relief")
+    )
     assert r["_preference_sources"] == {"title_pt": "request", "north_arrow": "pinned"}
     assert r["layers"][0]["style"]["palette"] == "journal_relief"
     assert r["quality_loop"]["visual_feedback"]["north_arrow"] == "top-left"
-    q = recipes.expand(dict(params, quality_loop=dict(visual_feedback=dict(north_arrow="top-right"))), "surface")
+    q = recipes.expand(
+        dict(params, quality_loop=dict(visual_feedback=dict(north_arrow="top-right"))),
+        "surface",
+    )
     assert q["quality_loop"]["visual_feedback"]["north_arrow"] == "top-right"
     assert "north_arrow" not in q["_design"]
     assert "_design" not in recipes.expand(params, dict(name="surface", memory=False))
@@ -101,7 +129,11 @@ def test_saved_layout_keeps_approved_design():
 
 def test_adaptive_design_survives_freeze_and_override():
     pref.change("zoning", "set", {"legend": "bottom-left"})
-    recipe = dict(name="zoning", classes=[[1, "A"]], design=dict(legend="bottom-right", arrow_fraction=.09))
+    recipe = dict(
+        name="zoning",
+        classes=[[1, "A"]],
+        design=dict(legend="bottom-right", arrow_fraction=0.09),
+    )
     spec, _ = recipes.freeze(dict(recipe=recipe, layers=["zones.tif"]))
     assert spec["_adaptive_furniture"]
     assert spec["quality_loop"]["visual_feedback"]["legend"] == "bottom-right"

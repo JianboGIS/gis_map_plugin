@@ -17,7 +17,6 @@ import inspect
 import json
 import logging
 import os
-import socket
 import threading
 import urllib.error
 import urllib.request
@@ -102,7 +101,9 @@ def _format_host_for_url(host: str) -> str:
     return host
 
 
-def _filter_kwargs(target: Callable[..., Any], kwargs: dict[str, Any]) -> dict[str, Any]:
+def _filter_kwargs(
+    target: Callable[..., Any], kwargs: dict[str, Any]
+) -> dict[str, Any]:
     """Keep only keyword arguments *target*'s signature accepts.
 
     This lets ``create_backend`` forward one options dict to several backend
@@ -437,7 +438,10 @@ class DesktopBridgeBackend(QGISBackend):
                     "GET", "/health", payload=None, timeout=self.health_timeout
                 )
             except BackendError as exc:
-                if self._should_retry_after_rediscovery(exc) and self._refresh_from_discovery():
+                if (
+                    self._should_retry_after_rediscovery(exc)
+                    and self._refresh_from_discovery()
+                ):
                     status, body = self._http_request(
                         "GET", "/health", payload=None, timeout=self.health_timeout
                     )
@@ -462,7 +466,10 @@ class DesktopBridgeBackend(QGISBackend):
                 raise BackendError(
                     "Bridge health check returned a non-JSON object",
                     code=BRIDGE_PROTOCOL_ERROR,
-                    details={"endpoint": "/health", "body": body[:500].decode("utf-8", "replace")},
+                    details={
+                        "endpoint": "/health",
+                        "body": body[:500].decode("utf-8", "replace"),
+                    },
                 )
             if payload.get("ok") is not True:
                 raise BackendError(
@@ -484,11 +491,15 @@ class DesktopBridgeBackend(QGISBackend):
             return False
         return payload.get("ok") is True
 
-    def execute(self, action: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def execute(
+        self, action: str, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """Send ``action`` over ``POST /rpc`` and return the ``result`` object."""
 
         if not action or not isinstance(action, str):
-            raise BackendError("action must be a non-empty string", code="INVALID_ACTION")
+            raise BackendError(
+                "action must be a non-empty string", code="INVALID_ACTION"
+            )
         if params is None:
             params = {}
         if not isinstance(params, dict):
@@ -520,7 +531,10 @@ class DesktopBridgeBackend(QGISBackend):
                     "POST", "/rpc", payload=request, timeout=self.timeout
                 )
             except BackendError as exc:
-                if self._should_retry_after_rediscovery(exc) and self._refresh_from_discovery():
+                if (
+                    self._should_retry_after_rediscovery(exc)
+                    and self._refresh_from_discovery()
+                ):
                     LOGGER.info(
                         "Retrying %s after bridge rediscovery (target -> %s:%s)",
                         action,
@@ -532,7 +546,9 @@ class DesktopBridgeBackend(QGISBackend):
                     )
                 else:
                     raise
-            return self._parse_rpc_http(status, body, request_id=request_id, action=action)
+            return self._parse_rpc_http(
+                status, body, request_id=request_id, action=action
+            )
 
     def _parse_rpc_http(
         self,
@@ -680,7 +696,8 @@ class HybridQGISBackend(QGISBackend):
         except BackendError as exc:
             if exc.code in _FALLBACK_ERROR_CODES:
                 LOGGER.debug(
-                    "Desktop bridge unavailable (%s); falling back to headless", exc.code
+                    "Desktop bridge unavailable (%s); falling back to headless",
+                    exc.code,
                 )
                 return False
             raise
@@ -706,9 +723,13 @@ class HybridQGISBackend(QGISBackend):
         if callable(starter):
             starter()
 
-    def execute(self, action: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def execute(
+        self, action: str, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         if not action or not isinstance(action, str):
-            raise BackendError("action must be a non-empty string", code="INVALID_ACTION")
+            raise BackendError(
+                "action must be a non-empty string", code="INVALID_ACTION"
+            )
         if params is None:
             params = {}
         if not isinstance(params, dict):

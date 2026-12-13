@@ -40,8 +40,15 @@ def test_curated_validation_and_priority():
 def test_paper_style_drift():
     first = dict(project="a", style=dict(family="A", frame_mm=[.22], panels=["(a) One"],
                                         palettes={"rice": [[1, "rice", "#00aa00"]]}))
-    second = dict(project="b", style=dict(family="B", frame_mm=[.20], panels=["(b) Two"],
-                                         palettes={"rice": [[1, "rice", "#ff0000"]]}))
+    second = dict(
+        project="b",
+        style=dict(
+            family="B",
+            frame_mm=[0.20],
+            panels=["(b) Two"],
+            palettes={"rice": [[1, "rice", "#ff0000"]]},
+        ),
+    )
     assert not consistency([first, first])["issues"]
     assert {x["field"] for x in consistency([first, second])["issues"]} == {
         "family", "frame_mm", "panels", "palette/rice"}

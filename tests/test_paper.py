@@ -27,14 +27,44 @@ def reference(tmp_path):
 
 
 def spec(tmp_path):
-    return dict(project_path=str(tmp_path/"paper.qgz"),quality_loop=dict(paper=dict(
-        request="研究区地形、情景比较、分区、分析与剖面", region="测试",metric="适宜性",
-        values=[1],line=[[0,1],[2,3]])),layers=[
-        dict(role="base",path="a.gpkg"),dict(role="dem",path="dem.tif"),
-        dict(role="classes",path="class.tif",style=dict(renderer="paletted",classes=[
-            dict(value=0,color="#2564ab"),dict(value=1),dict(value=2)])),
-        *[dict(role="scenario",caption=c,name="index",path=c+".tif",
-               style=dict(renderer="pseudocolor",min_value=0,max_value=1)) for c in "AB"]])
+    return dict(
+        project_path=str(tmp_path / "paper.qgz"),
+        quality_loop=dict(
+            paper=dict(
+                request="研究区地形、情景比较、分区、分析与剖面",
+                region="测试",
+                metric="适宜性",
+                values=[1],
+                line=[[0, 1], [2, 3]],
+            )
+        ),
+        layers=[
+            dict(role="base", path="a.gpkg"),
+            dict(role="dem", path="dem.tif"),
+            dict(
+                role="classes",
+                path="class.tif",
+                style=dict(
+                    renderer="paletted",
+                    classes=[
+                        dict(value=0, color="#2564ab"),
+                        dict(value=1),
+                        dict(value=2),
+                    ],
+                ),
+            ),
+            *[
+                dict(
+                    role="scenario",
+                    caption=c,
+                    name="index",
+                    path=c + ".tif",
+                    style=dict(renderer="pseudocolor", min_value=0, max_value=1),
+                )
+                for c in "AB"
+            ],
+        ],
+    )
 
 
 def test_reference_and_paper(tmp_path):
@@ -89,10 +119,19 @@ def test_paper_portable_bundle(tmp_path):
         Image.new("RGB",(70,70),"green").save(png)
         for suffix in (".pdf",".qgz",".quality.html"):
             q.with_suffix(suffix).write_bytes(b"example")
-        return [],dict(ok=True,review_required=False,project_path=str(q),preset="journal_study_area",
-                quality_loop=dict(selected="baseline",plan=dict(purpose="terrain",dpi=600),
-                                  final=dict(page_mm={},labels=1)),
-                export=dict(exports=[dict(format="png",path=str(png))]),layout={})
+        return [], dict(
+            ok=True,
+            review_required=False,
+            project_path=str(q),
+            preset="journal_study_area",
+            quality_loop=dict(
+                selected="baseline",
+                plan=dict(purpose="terrain", dpi=600),
+                final=dict(page_mm={}, labels=1),
+            ),
+            export=dict(exports=[dict(format="png", path=str(png))]),
+            layout={},
+        )
 
     report,images = asyncio.run(publish(args,call))
     assert report["ok"] and not images
@@ -111,8 +150,10 @@ def test_curated_series_normalizes_captions_and_orders_background(tmp_path):
     terrain, series, zones, stats = plan(args, None)
     assert series["panel_labels"] == ["(a) First", "(b) Second"]
     assert series["panel_layers"] == [[0, 1, 3], [0, 2, 3]]
-    assert all(j["quality_loop"]["mode"] == "curated" and j["quality_loop"]["paper_style"]
-               for j in (terrain, series, zones, stats))
+    assert all(
+        j["quality_loop"]["mode"] == "curated" and j["quality_loop"]["paper_style"]
+        for j in (terrain, series, zones, stats)
+    )
     assert zones["layers"][-1]["legend"] is False
     assert stats["map_statistics"]["layer"] == 1
 
@@ -126,7 +167,9 @@ def test_scoped_paper_preferences_and_opt_out(tmp_path, monkeypatch):
         "statistics": {"legend": "bottom-right", "scale_fraction": .2},
         "series": {"panel_pt": 8, "palette": "viridis"},
     }
-    monkeypatch.setattr(preferences, "show", lambda scope: {scope: {"effective": settings[scope]}})
+    monkeypatch.setattr(
+        preferences, "show", lambda scope: {scope: {"effective": settings[scope]}}
+    )
     args = spec(tmp_path)
     args["lang"] = "en"
     terrain, series, zoning, analysis = plan(args, reference(tmp_path))
@@ -146,13 +189,22 @@ def test_replay_stops_at_selected_project():
     from gismap_mcp.paper import _record_selected_changes
 
     job = {"quality_loop": {}, "map_statistics": {}}
-    audit = {"selected": "b", "rounds": [
-        {"project": "a", "review": {"changes": {"chart_size": "normal", "title_pt": 11}}},
-        {"project": "b", "review": {"changes": {"legend": "bottom-left"}}},
-        {"project": "c", "review": {"changes": {"north_arrow": "top-right"}}},
-    ]}
+    audit = {
+        "selected": "b",
+        "rounds": [
+            {
+                "project": "a",
+                "review": {"changes": {"chart_size": "normal", "title_pt": 11}},
+            },
+            {"project": "b", "review": {"changes": {"legend": "bottom-left"}}},
+            {"project": "c", "review": {"changes": {"north_arrow": "top-right"}}},
+        ],
+    }
     _record_selected_changes(job, audit)
-    assert job == {"quality_loop": {"design": {"title_pt": 11}}, "map_statistics": {"chart_size": "normal"}}
+    assert job == {
+        "quality_loop": {"design": {"title_pt": 11}},
+        "map_statistics": {"chart_size": "normal"},
+    }
 
 
 def test_parallel_publish_preserves_order_and_trims_rejected_projects(tmp_path):
@@ -179,16 +231,32 @@ def test_parallel_publish_preserves_order_and_trims_rejected_projects(tmp_path):
             dict(variant=dict(name="baseline"), project_path=str(q)),
             dict(variant=dict(name="alternative"), project_path=str(rejected)),
         ]
-        q.with_suffix(".quality.json").write_text(json.dumps(dict(selected="baseline", candidates=candidates)))
+        q.with_suffix(".quality.json").write_text(
+            json.dumps(dict(selected="baseline", candidates=candidates))
+        )
         q.with_suffix(".quality.html").write_text(
-            f'<a href="{rejected.relative_to(q.parent).as_posix()}">候选工程</a>', encoding="utf8")
-        return [], dict(ok=True, review_required=False, project_path=str(q), preset="auto",
-                        quality_loop=dict(selected="baseline", plan=dict(purpose="regional", dpi=600),
-                                          final=dict(page_mm={}, labels=1)),
-                        export=dict(exports=[dict(format="png", path=str(png))]), layout={})
+            f'<a href="{rejected.relative_to(q.parent).as_posix()}">候选工程</a>',
+            encoding="utf8",
+        )
+        return [], dict(
+            ok=True,
+            review_required=False,
+            project_path=str(q),
+            preset="auto",
+            quality_loop=dict(
+                selected="baseline",
+                plan=dict(purpose="regional", dpi=600),
+                final=dict(page_mm={}, labels=1),
+            ),
+            export=dict(exports=[dict(format="png", path=str(png))]),
+            layout={},
+        )
 
     report, _ = asyncio.run(publish(args, call, workers=2))
-    assert [e["project"] for e in report["figures"]] == ["fig01_terrain.qgz", "fig02_zoning.qgz"]
+    assert [e["project"] for e in report["figures"]] == [
+        "fig01_terrain.qgz",
+        "fig02_zoning.qgz",
+    ]
     with ZipFile(report["archive"]) as z:
         assert not any("alternative.qgz" in p for p in z.namelist())
         assert b"alternative.qgz" not in z.read("fig01_terrain.quality.html")

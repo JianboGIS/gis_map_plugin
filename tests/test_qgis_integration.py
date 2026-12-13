@@ -299,7 +299,9 @@ def test_inspect_shapefile_gbk_cpg(backend, sample_shapefile_gbk_cpg):
     assert result["encoding"].upper() in {"GB18030", "GBK"}
 
 
-def test_inspect_shapefile_gb18030_without_cpg(backend, sample_shapefile_gb18030_without_cpg):
+def test_inspect_shapefile_gb18030_without_cpg(
+    backend, sample_shapefile_gb18030_without_cpg
+):
     result = backend.execute(
         "inspect_layer", {"path": str(sample_shapefile_gb18030_without_cpg)}
     )

@@ -19,15 +19,23 @@ def dispatch(backend, action, params):
         if algorithm == "gismap:workflow":
             steps = options.get("steps")
             if isinstance(steps, list) and any(
-                isinstance(s, dict) and _hosted(s.get("action"), s.get("params")) for s in steps
+                isinstance(s, dict) and _hosted(s.get("action"), s.get("params"))
+                for s in steps
             ):
                 from ..qgis_worker.workflow import run_workflow
                 # Inter-process requests cannot share a worker's mem:// store.
-                disk_steps = [dict(s, persist=True) if isinstance(s, dict) else s for s in steps]
-                return run_workflow(dict(options, steps=disk_steps, use_cache=False), executor=backend.execute)
+                disk_steps = [
+                    dict(s, persist=True) if isinstance(s, dict) else s for s in steps
+                ]
+                return run_workflow(
+                    dict(options, steps=disk_steps, use_cache=False),
+                    executor=backend.execute,
+                )
         if algorithm == "gismap:batch":
             items = options.get("items")
-            if isinstance(items, list) and any(_hosted(options.get("action"), item) for item in items):
+            if isinstance(items, list) and any(
+                _hosted(options.get("action"), item) for item in items
+            ):
                 from ..qgis_worker.workflow import run_batch
                 return run_batch(options, executor=backend.execute)
     if not _hosted(action, params):

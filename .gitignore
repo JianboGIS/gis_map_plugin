@@ -14,3 +14,11 @@ Thumbs.db
 
 # Local, regenerated demo exports (never commit rendered maps)
 output_demo/
+.ruff_cache/
+/.phase12_scratch*/
+/acl-recovery/
+/debug.log
+/symbology-style.db
+
+# Local nested Git worktree, managed independently.
+/cetacean/

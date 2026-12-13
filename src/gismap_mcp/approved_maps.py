@@ -1,4 +1,6 @@
-"""Opt-in local bindings of reviewed templates to unchanged data, independent of path."""
+"""Opt-in local bindings of reviewed templates to unchanged data, independent of
+path."""
+
 import json
 from pathlib import Path
 
@@ -9,7 +11,8 @@ from .qgis_worker.render_budget import _digest
 def signature(raw):
     path = Path(raw)
     if path.suffix.lower() not in (".gpkg", ".tif", ".tiff", ".geojson") or any(
-        Path(str(path) + suffix).exists() for suffix in ("-wal", "-journal", ".msk", ".ovr")
+        Path(str(path) + suffix).exists()
+        for suffix in ("-wal", "-journal", ".msk", ".ovr")
     ):
         return None
     if any(path.with_suffix(ext).exists() for ext in (".tfw", ".tifw", ".wld", ".qml")):
@@ -25,7 +28,9 @@ def bind(name, kind, sources):
     hashes = [signature(p) for p in sources]
     if None in hashes or len(hashes) != len(set(hashes)):
         raise ValueError("Use distinct, stable local datasets")
-    record = dict(kind=kind, hashes=hashes, template=_digest(folder() / (name + ".json")).hex())
+    record = dict(
+        kind=kind, hashes=hashes, template=_digest(folder() / (name + ".json")).hex()
+    )
     with (folder() / (name + ".match.json")).open("x", encoding="utf8") as f:
         json.dump(record, f, indent=2)
 
@@ -37,17 +42,22 @@ def _records(kind):
             continue
         try:
             record = json.loads(path.read_text(encoding="utf8"))
-            if (isinstance(record, dict) and record.get("kind") in CATALOG
-                    and (not kind or record["kind"] == kind)
-                    and isinstance(record.get("hashes"), list)
-                    and all(isinstance(h, str) for h in record["hashes"])
-                    and record.get("template") == _digest(folder() / (name + ".json")).hex()):
+            if (
+                isinstance(record, dict)
+                and record.get("kind") in CATALOG
+                and (not kind or record["kind"] == kind)
+                and isinstance(record.get("hashes"), list)
+                and all(isinstance(h, str) for h in record["hashes"])
+                and record.get("template") == _digest(folder() / (name + ".json")).hex()
+            ):
                 yield name, record
         except (OSError, ValueError, TypeError):
             continue
 
 def lookup(paths, kind):
-    candidates = [(name, r) for name, r in _records(kind) if len(r["hashes"]) == len(paths)]
+    candidates = [
+        (name, r) for name, r in _records(kind) if len(r["hashes"]) == len(paths)
+    ]
     if not candidates:
         return None
     hashes = [signature(p) for p in paths]
@@ -60,7 +70,8 @@ def lookup(paths, kind):
 
 
 def source_style(path, kind):
-    """Only reuse field mappings or palettes, never project-specific captions or extents."""
+    """Only reuse field mappings or palettes, never project-specific captions or
+    extents."""
     records = list(_records(kind))
     if not records:
         return None

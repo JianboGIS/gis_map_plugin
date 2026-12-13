@@ -78,7 +78,8 @@ def test_scale_semantics_keep_explicit_colors():
 def test_cache_sidecar_lru_and_metadata(tmp_path):
     raster = tmp_path / "test.tif"
     raster.write_bytes(b"test")
-    key = lambda: workflow_cache.workflow_fingerprint(dict(path=str(raster)))
+    def key():
+        return workflow_cache.workflow_fingerprint(dict(path=str(raster)))
     before = key()
     (tmp_path / "test.tif.msk").write_bytes(b"mask")
     assert key() != before

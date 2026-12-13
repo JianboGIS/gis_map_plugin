@@ -55,6 +55,24 @@ paired sans-serif but must match the CJK x-height visually.
 5. `export_map(formats=["pdf","png","svg"], dpi=300/600)`. Keep PDF text
    selectable; journals often require vector figures.
 6. Run the `gis-multimodal-critique` loop on the PNG.
+7. For a bounded analysis (buffer + clip, overlay, spatial join, zonal
+   statistics), call `run_qgis_algorithm(algorithm_id="gismap:analysis")` with a
+   Chinese `request` and an existing empty `output_dir`, then read
+   `delivery.quality`, `analysis_report.md` and `analysis_audit.json`. A
+   `make_map=true` delivery reuses this compliance notice; `review_required`
+   may be true because of map review, not because the analysis failed.
+
+### Analysis delivery and the compliance flag
+
+`gismap:analysis` never edits inputs (SHA-256 is recorded in
+`analysis_audit.json`), rejects a geographic target CRS, and writes only inside
+`output_dir`. Its `quality.verdict` covers real vector/raster QA; the Chinese
+`analysis_report.md` lists input hashes, methods, per-result statistics, review
+items and limitations. When the delivered map extent intersects China, the
+`CHINA_MAP_COMPLIANCE` notice and `map_review_required` remain in
+`delivery.map.compliance_notice` and the report. Keep the standard basemap,
+complete national boundary, South China Sea inset and 审图号 requirement even
+when the numeric QA says `pass`.
 
 ## 5. Official basemap and map-review compliance
 

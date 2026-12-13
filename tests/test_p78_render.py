@@ -1,14 +1,20 @@
-"""Phase 7.8 rendering optimization, pre-render deduplication and module extraction tests."""
+"""Phase 7.8 rendering optimization, pre-render deduplication and module extraction
+tests."""
 
 from __future__ import annotations
 
 from dataclasses import replace
-import json
 from pathlib import Path
 
-import pytest
 
-from gismap_mcp.qgis_worker import layout, quality_loop, render_budget, render_plan, styling, styling_breaks
+from gismap_mcp.qgis_worker import (
+    layout,
+    quality_loop,
+    render_budget,
+    render_plan,
+    styling,
+    styling_breaks,
+)
 from gismap_mcp.utils.presets import load_presets
 
 
@@ -45,7 +51,10 @@ def test_styling_breaks_reexports_and_math():
     assert styling_breaks.break_labels([0, 10, 1000]) == ["0 - 10", "10 - 1,000"]
 
     classes = styling_breaks.normalize_paletted_classes(
-        [{"value": 1, "label": "Forest"}, {"value": 2, "color": "#123456", "label": "Water"}],
+        [
+            {"value": 1, "label": "Forest"},
+            {"value": 2, "color": "#123456", "label": "Water"},
+        ],
         ["#AA0000", "#00AA00"],
     )
     assert classes == [
@@ -72,7 +81,9 @@ def test_render_plan_reexports_from_layout():
 # ---------------------------------------------------------------------------
 
 
-def test_candidate_signature_detects_real_changes_and_ignores_hidden_furniture(tmp_path):
+def test_candidate_signature_detects_real_changes_and_ignores_hidden_furniture(
+    tmp_path,
+):
     layer = str(tmp_path / "dem.tif")
     base = {
         "layers": [{"path": layer, "style": {"renderer": "singleband_pseudocolor"}}],
@@ -81,9 +92,17 @@ def test_candidate_signature_detects_real_changes_and_ignores_hidden_furniture(t
     }
     lib = load_presets()
     sig_base = render_plan.candidate_signature(base, variant=None, library=lib)
-    sig_alt = render_plan.candidate_signature(base, variant={"name": "alternative"}, library=lib)
+    sig_alt = render_plan.candidate_signature(
+        base, variant={"name": "alternative"}, library=lib
+    )
     sig_wrap = render_plan.candidate_signature(
-        base, variant={"name": "repair", "triggers": ["text_overflow"], "wrap": "Study\nArea"}, library=lib
+        base,
+        variant={
+            "name": "repair",
+            "triggers": ["text_overflow"],
+            "wrap": "Study\nArea",
+        },
+        library=lib,
     )
     assert sig_base != sig_alt
     assert sig_base != sig_wrap
@@ -91,9 +110,17 @@ def test_candidate_signature_detects_real_changes_and_ignores_hidden_furniture(t
     # Explicit style palette change must alter the effective signature.
     recolored = {
         **base,
-        "layers": [{"path": layer, "style": {"renderer": "singleband_pseudocolor", "palette": "viridis"}}],
+        "layers": [
+            {
+                "path": layer,
+                "style": {"renderer": "singleband_pseudocolor", "palette": "viridis"},
+            }
+        ],
     }
-    assert render_plan.candidate_signature(recolored, variant=None, library=lib) != sig_base
+    assert (
+        render_plan.candidate_signature(recolored, variant=None, library=lib)
+        != sig_base
+    )
 
     # When both legend and north_arrow are hidden, moving/reformatting them produces
     # the exact same normalized preset signature.
@@ -104,9 +131,9 @@ def test_candidate_signature_detects_real_changes_and_ignores_hidden_furniture(t
         north_arrow={**preset.north_arrow, "visible": False},
     )
     adjusted = quality_loop.adjust(hidden, {"name": "alternative"})
-    assert render_plan.normalize_preset_for_signature(hidden, base) == render_plan.normalize_preset_for_signature(
-        adjusted, base
-    )
+    assert render_plan.normalize_preset_for_signature(
+        hidden, base
+    ) == render_plan.normalize_preset_for_signature(adjusted, base)
 
 
 def test_can_curated_have_alternative_rules(tmp_path):
@@ -116,7 +143,11 @@ def test_can_curated_have_alternative_rules(tmp_path):
     # Multi-panel series cannot move single-map furniture.
     ok, reason = render_plan.can_curated_have_alternative(
         {"purpose": "series"},
-        {"layers": [layer, layer], "preset": "journal_series_2", "panel_layers": [[0], [1]]},
+        {
+            "layers": [layer, layer],
+            "preset": "journal_series_2",
+            "panel_layers": [[0], [1]],
+        },
         library=lib,
     )
     assert (ok, reason) == (False, "multi_panel_no_movable_furniture")
@@ -124,7 +155,11 @@ def test_can_curated_have_alternative_rules(tmp_path):
     # Detail pair cannot move single-map furniture.
     ok, reason = render_plan.can_curated_have_alternative(
         {"purpose": "detail"},
-        {"layers": [layer], "preset": "journal_detail_pair", "panel_extents": [None, [0, 0, 1, 1]]},
+        {
+            "layers": [layer],
+            "preset": "journal_detail_pair",
+            "panel_extents": [None, [0, 0, 1, 1]],
+        },
         library=lib,
     )
     assert (ok, reason) == (False, "multi_panel_no_movable_furniture")
@@ -144,7 +179,11 @@ def test_can_curated_have_alternative_rules(tmp_path):
     # Single-map with unlocked furniture can produce an alternative.
     ok, reason = render_plan.can_curated_have_alternative(
         {"purpose": "regional"},
-        {"layers": [layer], "preset": "journal_study_area", "_design": {"north_arrow": "top-left"}},
+        {
+            "layers": [layer],
+            "preset": "journal_study_area",
+            "_design": {"north_arrow": "top-left"},
+        },
         library=lib,
     )
     assert (ok, reason) == (True, None)
@@ -178,11 +217,32 @@ def _fake_render_harness(tmp_path, monkeypatch, *, warnings_by_variant=None):
         preset = options.get("preset", "journal_series_2")
         maps = (
             [
-                {"rect_mm": {"x_mm": 5, "y_mm": 10, "width_mm": 80, "height_mm": 70}, "north_arrow": {"visible": True}},
-                {"rect_mm": {"x_mm": 90, "y_mm": 10, "width_mm": 80, "height_mm": 70}, "north_arrow": {"visible": False}},
+                {
+                    "rect_mm": {"x_mm": 5, "y_mm": 10, "width_mm": 80, "height_mm": 70},
+                    "north_arrow": {"visible": True},
+                },
+                {
+                    "rect_mm": {
+                        "x_mm": 90,
+                        "y_mm": 10,
+                        "width_mm": 80,
+                        "height_mm": 70,
+                    },
+                    "north_arrow": {"visible": False},
+                },
             ]
             if "series" in str(preset)
-            else [{"rect_mm": {"x_mm": 5, "y_mm": 10, "width_mm": 170, "height_mm": 120}, "north_arrow": {"visible": True}}]
+            else [
+                {
+                    "rect_mm": {
+                        "x_mm": 5,
+                        "y_mm": 10,
+                        "width_mm": 170,
+                        "height_mm": 120,
+                    },
+                    "north_arrow": {"visible": True},
+                }
+            ]
         )
         res = {
             "project_path": str(proj),
@@ -209,7 +269,13 @@ def _fake_render_harness(tmp_path, monkeypatch, *, warnings_by_variant=None):
                 "review_required": bool(warns),
                 "dpi": exp["dpi"],
                 "layout_problems": [],
-                "exports": [{"format": "png", "path": str(png), "review": {"warnings": warns, "maps": [{"label_count": 5}]}}],
+                "exports": [
+                    {
+                        "format": "png",
+                        "path": str(png),
+                        "review": {"warnings": warns, "maps": [{"label_count": 5}]},
+                    }
+                ],
             }
         return res
 
@@ -231,14 +297,26 @@ def _fake_render_harness(tmp_path, monkeypatch, *, warnings_by_variant=None):
             "dpi": exp_params["dpi"],
             "layout_problems": [],
             "exports": [
-                {"format": "png", "path": str(png), "review": {"warnings": warns, "maps": [{"label_count": 5}]}},
-                {"format": "pdf", "path": str(pdf), "review": {"warnings": warns, "maps": [{"label_count": 5}]}},
+                {
+                    "format": "png",
+                    "path": str(png),
+                    "review": {"warnings": warns, "maps": [{"label_count": 5}]},
+                },
+                {
+                    "format": "pdf",
+                    "path": str(pdf),
+                    "review": {"warnings": warns, "maps": [{"label_count": 5}]},
+                },
             ],
         }
 
     monkeypatch.setattr(quality_loop, "export_map", fake_export)
     monkeypatch.setattr(turbo, "set_loaded_project_sig", lambda sig: None)
-    monkeypatch.setattr(print_quality, "distribution", lambda png: {"ink_fraction": 0.4, "blank_tile_fraction": 0.2})
+    monkeypatch.setattr(
+        print_quality,
+        "distribution",
+        lambda png: {"ink_fraction": 0.4, "blank_tile_fraction": 0.2},
+    )
     monkeypatch.setattr(
         print_quality,
         "evaluate",
@@ -247,7 +325,10 @@ def _fake_render_harness(tmp_path, monkeypatch, *, warnings_by_variant=None):
     monkeypatch.setattr(
         print_quality,
         "composition",
-        lambda q, lay: ({"center": [0.5, 0.5], "blank_delta": [0.0, 0.0], "arrow_ratios": [0.08]}, {}),
+        lambda q, lay: (
+            {"center": [0.5, 0.5], "blank_delta": [0.0, 0.0], "arrow_ratios": [0.08]},
+            {},
+        ),
     )
     monkeypatch.setattr(
         visual_review,
@@ -255,7 +336,12 @@ def _fake_render_harness(tmp_path, monkeypatch, *, warnings_by_variant=None):
         lambda trial, exp: {
             "available": True,
             "positions": {"north_arrow": "top-right", "legend": "bottom-right"},
-            "clear_fraction": {"top-left": 0.9, "top-right": 0.5, "bottom-left": 0.9, "bottom-right": 0.5},
+            "clear_fraction": {
+                "top-left": 0.9,
+                "top-right": 0.5,
+                "bottom-left": 0.9,
+                "bottom-right": 0.5,
+            },
         },
     )
     return fake_create, calls
@@ -288,7 +374,9 @@ def test_curated_series_direct_avoids_duplicate_baseline_build(tmp_path, monkeyp
 
 def test_curated_series_preserves_failure_repair(tmp_path, monkeypatch):
     fake_create, calls = _fake_render_harness(
-        tmp_path, monkeypatch, warnings_by_variant={"baseline": ["legend_overflow"], "repair": []}
+        tmp_path,
+        monkeypatch,
+        warnings_by_variant={"baseline": ["legend_overflow"], "repair": []},
     )
     src = tmp_path / "a.tif"
     src.write_bytes(b"tif")
@@ -306,7 +394,10 @@ def test_curated_series_preserves_failure_repair(tmp_path, monkeypatch):
     assert ql["selected"] == "repair"
     assert ql["preview_count"] == 1
     assert [name for name, _ in calls] == ["baseline", "repair", "repair"]
-    assert all(Path(c["preview"]).is_file() and Path(c["project_path"]).is_file() for c in ql["candidates"])
+    assert all(
+        Path(c["preview"]).is_file() and Path(c["project_path"]).is_file()
+        for c in ql["candidates"]
+    )
 
 
 def test_fast_mode_with_visual_feedback_skips_alternative(tmp_path, monkeypatch):
@@ -333,11 +424,14 @@ def test_fast_mode_with_visual_feedback_skips_alternative(tmp_path, monkeypatch)
     assert "visual" in [c["variant"]["name"] for c in ql["candidates"]]
 
 
-def test_publication_deduplicates_equivalent_candidate_before_render(tmp_path, monkeypatch):
+def test_publication_deduplicates_equivalent_candidate_before_render(
+    tmp_path, monkeypatch
+):
     fake_create, calls = _fake_render_harness(tmp_path, monkeypatch)
     src = tmp_path / "a.tif"
     src.write_bytes(b"tif")
-    # Force candidate_signature to treat alternative as equivalent to baseline to verify pre-render skip.
+    # Force candidate_signature to treat alternative as equivalent to baseline to verify
+    # pre-render skip.
     real_sig = quality_loop.candidate_signature
 
     def fake_sig(p, *, variant=None, library=None):
@@ -356,7 +450,9 @@ def test_publication_deduplicates_equivalent_candidate_before_render(tmp_path, m
     assert res["ok"]
     ql = res["quality_loop"]
     assert "alternative" not in [name for name, _ in calls]
-    alt_skip = next(item for item in ql["skipped_candidates"] if item["name"] == "alternative")
+    alt_skip = next(
+        item for item in ql["skipped_candidates"] if item["name"] == "alternative"
+    )
     assert alt_skip["reason"] == "equivalent_layout_and_style"
     assert alt_skip["equivalent_to"] == "baseline"
     # preview_count matches actual rendered previews (baseline + visual)
@@ -367,7 +463,10 @@ def test_publication_deduplicates_equivalent_candidate_before_render(tmp_path, m
 def test_render_budget_supports_asc_reuse_and_compact_skipped(tmp_path, monkeypatch):
     monkeypatch.setenv("GISMAP_PRESETS_DIR", str(tmp_path / "presets"))
     asc = tmp_path / "dem.asc"
-    asc.write_text("ncols 2\nnrows 2\nxllcorner 0\nyllcorner 0\ncellsize 1\n1 2\n3 4\n", encoding="utf-8")
+    asc.write_text(
+        "ncols 2\nnrows 2\nxllcorner 0\nyllcorner 0\ncellsize 1\n1 2\n3 4\n",
+        encoding="utf-8",
+    )
     asc.with_suffix(".prj").write_text("GEOGCS[]", encoding="utf-8")
     params = {
         "layers": [str(asc)],
@@ -382,13 +481,22 @@ def test_render_budget_supports_asc_reuse_and_compact_skipped(tmp_path, monkeypa
             "layout_name": "m",
             "preset": "auto",
             "review_required": False,
-            "export": {"ok": True, "layout_ok": True, "raster_checks_ok": True, "review_required": False, "dpi": 150, "exports": []},
+            "export": {
+                "ok": True,
+                "layout_ok": True,
+                "raster_checks_ok": True,
+                "review_required": False,
+                "dpi": 150,
+                "exports": [],
+            },
             "quality_loop": {
                 "plan": {"dpi": 150},
                 "mode": "fast",
                 "preview_count": 0,
                 "selected": "baseline",
-                "skipped_candidates": [{"name": "alternative", "reason": "fast_direct"}],
+                "skipped_candidates": [
+                    {"name": "alternative", "reason": "fast_direct"}
+                ],
                 "candidates": [],
                 "final": {
                     "labels": 0,
@@ -411,9 +519,14 @@ def test_render_budget_supports_asc_reuse_and_compact_skipped(tmp_path, monkeypa
     second = render_budget.execute(params, render)
     assert first["reuse_status"] == "miss" and second["reuse_status"] == "hit"
     assert len(calls) == 1
-    assert second["quality_loop"]["skipped_candidates"] == [{"name": "alternative", "reason": "fast_direct"}]
+    assert second["quality_loop"]["skipped_candidates"] == [
+        {"name": "alternative", "reason": "fast_direct"}
+    ]
 
     # Modifying .asc invalidates cache
-    asc.write_text("ncols 2\nnrows 2\nxllcorner 0\nyllcorner 0\ncellsize 1\n9 9\n9 9\n", encoding="utf-8")
+    asc.write_text(
+        "ncols 2\nnrows 2\nxllcorner 0\nyllcorner 0\ncellsize 1\n9 9\n9 9\n",
+        encoding="utf-8",
+    )
     third = render_budget.execute(params, render)
     assert third["reuse_status"] == "miss" and len(calls) == 2

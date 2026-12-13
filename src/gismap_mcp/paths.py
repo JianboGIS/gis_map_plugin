@@ -1,4 +1,4 @@
-﻿"""Filesystem locations used by the MCP server and the PyQGIS worker."""
+"""Filesystem locations used by the MCP server and the PyQGIS worker."""
 
 from __future__ import annotations
 

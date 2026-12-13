@@ -29,7 +29,8 @@ from gismap_mcp.qgis_worker import (
 )
 assert "gismap_mcp.qgis_worker.turbo" not in sys.modules
 from gismap_mcp.qgis_worker import turbo
-assert not {"qgis", "osgeo", "numpy", "pyogrio", "geopandas", "scipy"} & sys.modules.keys()
+heavy = {"qgis", "osgeo", "numpy", "pyogrio", "geopandas", "scipy"}
+assert not heavy & sys.modules.keys()
 """
     subprocess.run(
         [

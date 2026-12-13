@@ -14,13 +14,13 @@ import sys
 
 import pytest
 
-from gismap_mcp.backends.base import BackendError, QGISBackend
-from gismap_mcp.backends.desktop import DesktopBridgeBackend, HybridQGISBackend
+from gismap_mcp.backends.base import QGISBackend
+from gismap_mcp.backends.desktop import DesktopBridgeBackend
 from gismap_mcp.backends.headless import HeadlessWorkerBackend
 from gismap_mcp.qgis_env import QGISEnvironmentError, find_qgis
 from gismap_mcp.qgis_worker import styling, turbo, workflow
 from gismap_mcp.qgis_worker.processing import ProcessingError
-from gismap_mcp.server import BackendManager, create_server
+from gismap_mcp.server import BackendManager
 from gismap_mcp.utils.presets import load_presets
 
 
@@ -90,7 +90,11 @@ def test_workflow_executes_independent_branches_in_parallel():
             peak = max(peak, active)
         try:
             time.sleep(0.06)
-            return {"output_path": params.get("output_path") or f"out/{params.get('tag')}.gpkg", "tag": params.get("tag")}
+            return {
+                "output_path": params.get("output_path")
+                or f"out/{params.get('tag')}.gpkg",
+                "tag": params.get("tag"),
+            }
         finally:
             with guard:
                 active -= 1
@@ -99,13 +103,32 @@ def test_workflow_executes_independent_branches_in_parallel():
         {
             "max_workers": 4,
             "steps": [
-                {"id": "b1", "action": "reproject_layer", "params": {"tag": "b1"}, "persist": False},
-                {"id": "b2", "action": "reproject_layer", "params": {"tag": "b2"}, "persist": False},
-                {"id": "b3", "action": "reproject_layer", "params": {"tag": "b3"}, "persist": False},
+                {
+                    "id": "b1",
+                    "action": "reproject_layer",
+                    "params": {"tag": "b1"},
+                    "persist": False,
+                },
+                {
+                    "id": "b2",
+                    "action": "reproject_layer",
+                    "params": {"tag": "b2"},
+                    "persist": False,
+                },
+                {
+                    "id": "b3",
+                    "action": "reproject_layer",
+                    "params": {"tag": "b3"},
+                    "persist": False,
+                },
                 {
                     "id": "join",
                     "action": "clip_layer",
-                    "params": {"input_path": "$b1.output_path", "mask_path": "$b2.output_path", "extra": "$b3.output_path"},
+                    "params": {
+                        "input_path": "$b1.output_path",
+                        "mask_path": "$b2.output_path",
+                        "extra": "$b3.output_path",
+                    },
                     "persist": True,
                 },
             ],
@@ -115,16 +138,29 @@ def test_workflow_executes_independent_branches_in_parallel():
     assert peak >= 2, "independent DAG branches should run concurrently"
     assert res["step_count"] == 4
     assert res["steps"]["b1"]["output_path"].startswith("mem://wf_")
-    assert "mem://wf_" in res["steps"]["join"]["result"].get("output_path", "") or res["steps"]["join"]["output_path"]
+    assert (
+        "mem://wf_" in res["steps"]["join"]["result"].get("output_path", "")
+        or res["steps"]["join"]["output_path"]
+    )
 
 
-def test_workflow_validation_rejects_cycles_unknown_deps_and_duplicate_outputs(tmp_path):
+def test_workflow_validation_rejects_cycles_unknown_deps_and_duplicate_outputs(
+    tmp_path,
+):
     with pytest.raises(ProcessingError, match="cycle"):
         workflow.run_workflow(
             {
                 "steps": [
-                    {"id": "a", "action": "inspect_layer", "params": {"p": "$b.output_path"}},
-                    {"id": "b", "action": "inspect_layer", "params": {"p": "$a.output_path"}},
+                    {
+                        "id": "a",
+                        "action": "inspect_layer",
+                        "params": {"p": "$b.output_path"},
+                    },
+                    {
+                        "id": "b",
+                        "action": "inspect_layer",
+                        "params": {"p": "$a.output_path"},
+                    },
                 ]
             },
             executor=lambda a, p: {},
@@ -132,7 +168,16 @@ def test_workflow_validation_rejects_cycles_unknown_deps_and_duplicate_outputs(t
 
     with pytest.raises(ProcessingError, match="unknown step"):
         workflow.run_workflow(
-            {"steps": [{"id": "a", "action": "inspect_layer", "params": {}, "depends_on": ["missing"]}]},
+            {
+                "steps": [
+                    {
+                        "id": "a",
+                        "action": "inspect_layer",
+                        "params": {},
+                        "depends_on": ["missing"],
+                    }
+                ]
+            },
             executor=lambda a, p: {},
         )
 
@@ -141,8 +186,16 @@ def test_workflow_validation_rejects_cycles_unknown_deps_and_duplicate_outputs(t
         workflow.run_workflow(
             {
                 "steps": [
-                    {"id": "a", "action": "reproject_layer", "params": {"output_path": str(dup)}},
-                    {"id": "b", "action": "clip_layer", "params": {"output_path": str(dup)}},
+                    {
+                        "id": "a",
+                        "action": "reproject_layer",
+                        "params": {"output_path": str(dup)},
+                    },
+                    {
+                        "id": "b",
+                        "action": "clip_layer",
+                        "params": {"output_path": str(dup)},
+                    },
                 ]
             },
             executor=lambda a, p: {},
@@ -163,7 +216,13 @@ def test_workflow_cache_roundtrip_hits_on_unchanged_inputs(tmp_path, monkeypatch
         Path(params["output_path"]).write_text("gpkg-bytes", encoding="utf-8")
         return {"output_path": params["output_path"]}
 
-    steps = [{"id": "s1", "action": "reproject_layer", "params": {"input_path": str(src), "output_path": str(out)}}]
+    steps = [
+        {
+            "id": "s1",
+            "action": "reproject_layer",
+            "params": {"input_path": str(src), "output_path": str(out)},
+        }
+    ]
     r1 = workflow.run_workflow({"steps": steps, "use_cache": True}, executor=fake_exec)
     assert r1["cache_hit"] is False
     assert calls == 1
@@ -176,7 +235,9 @@ def test_workflow_cache_roundtrip_hits_on_unchanged_inputs(tmp_path, monkeypatch
     assert out.read_text(encoding="utf-8") == "gpkg-bytes"
 
 
-def test_workflow_cache_reuses_intra_workflow_generated_files_and_inline_exports(tmp_path, monkeypatch):
+def test_workflow_cache_reuses_intra_workflow_generated_files_and_inline_exports(
+    tmp_path, monkeypatch
+):
     monkeypatch.setenv("GISMAP_CACHE_DIR", str(tmp_path / "cache"))
     src = tmp_path / "in.geojson"
     src.write_text('{"type": "FeatureCollection", "features": []}', encoding="utf-8")
@@ -208,7 +269,11 @@ def test_workflow_cache_reuses_intra_workflow_generated_files_and_inline_exports
         raise AssertionError(action)
 
     steps = [
-        {"id": "s1", "action": "reproject_layer", "params": {"input_path": str(src), "output_path": str(mid)}},
+        {
+            "id": "s1",
+            "action": "reproject_layer",
+            "params": {"input_path": str(src), "output_path": str(mid)},
+        },
         {
             "id": "s2",
             "action": "create_map_layout",
@@ -216,7 +281,11 @@ def test_workflow_cache_reuses_intra_workflow_generated_files_and_inline_exports
             "params": {
                 "project_path": str(proj),
                 "layers": [{"path": str(mid)}],
-                "export": {"output_dir": str(exp_dir), "filename_prefix": "fig1", "formats": ["png"]},
+                "export": {
+                    "output_dir": str(exp_dir),
+                    "filename_prefix": "fig1",
+                    "formats": ["png"],
+                },
             },
         },
     ]
@@ -224,7 +293,8 @@ def test_workflow_cache_reuses_intra_workflow_generated_files_and_inline_exports
     assert r1["cache_hit"] is False
     assert calls == 2
 
-    # Mutate generated intermediate file (simulating overwrite) and remove inline export PNG
+    # Mutate generated intermediate file (simulating overwrite) and remove inline
+    # export PNG
     mid.write_text("mid-overwritten-same-workflow", encoding="utf-8")
     png.unlink()
     r2 = workflow.run_workflow({"steps": steps, "use_cache": True}, executor=fake_exec)
@@ -345,7 +415,9 @@ def test_preset_library_stat_cache_hits_and_invalidates(tmp_path):
 
     # Adding a user override invalidates the cached library automatically
     override = user_dir / "palettes.json"
-    override.write_text(json.dumps({"palettes": {"custom": ["#000000", "#FFFFFF"]}}), encoding="utf-8")
+    override.write_text(
+        json.dumps({"palettes": {"custom": ["#000000", "#FFFFFF"]}}), encoding="utf-8"
+    )
     lib3 = load_presets(user_dir)
     assert lib3 is not lib1
     assert "custom" in lib3.palettes
@@ -353,7 +425,9 @@ def test_preset_library_stat_cache_hits_and_invalidates(tmp_path):
 
 def test_desktop_auto_discover_missing_file_skips_tcp_timeout(tmp_path):
     missing = tmp_path / "no_bridge.json"
-    backend = DesktopBridgeBackend(state_file=missing, auto_discover=True, health_timeout=5.0)
+    backend = DesktopBridgeBackend(
+        state_file=missing, auto_discover=True, health_timeout=5.0
+    )
     t0 = time.perf_counter()
     try:
         assert backend.is_available() is False
@@ -390,7 +464,9 @@ def test_headless_backend_overflow_pool_runs_concurrent_requests():
             self._reply_out = _os.fdopen(w_fd, "wb", buffering=0)
             self._req_in = _os.fdopen(in_r, "rb", buffering=0)
 
-            ready = b'@@GISMAP-RPC@@{"jsonrpc":"2.0","id":null,"ok":true,"event":"ready"}\n'
+            ready = (
+                b'@@GISMAP-RPC@@{"jsonrpc":"2.0","id":null,"ok":true,"event":"ready"}\n'
+            )
             self._reply_out.write(ready)
             self._reply_out.flush()
             threading.Thread(target=self._serve, daemon=True).start()
@@ -404,7 +480,14 @@ def test_headless_backend_overflow_pool_runs_concurrent_requests():
                 if req["action"] == "shutdown":
                     break
                 time.sleep(0.08)
-                resp = json.dumps({"jsonrpc": "2.0", "id": req["id"], "ok": True, "result": {"worker_id": id(self)}}).encode("utf-8")
+                resp = json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req["id"],
+                        "ok": True,
+                        "result": {"worker_id": id(self)},
+                    }
+                ).encode("utf-8")
                 self._reply_out.write(b"@@GISMAP-RPC@@" + resp + b"\n")
                 self._reply_out.flush()
             self._alive = False
@@ -537,7 +620,10 @@ def test_real_qgis_workflow_search_parity_and_mem_execution(tmp_path):
                     {
                         "type": "Feature",
                         "properties": {"name": f"p{i}", "w": float(i + 1)},
-                        "geometry": {"type": "Point", "coordinates": [112.9 + 0.05 * i, 28.15]},
+                        "geometry": {
+                            "type": "Point",
+                            "coordinates": [112.9 + 0.05 * i, 28.15],
+                        },
                     }
                     for i in range(4)
                 ],
@@ -556,7 +642,15 @@ def test_real_qgis_workflow_search_parity_and_mem_execution(tmp_path):
                         "properties": {"zone": "Z1"},
                         "geometry": {
                             "type": "Polygon",
-                            "coordinates": [[[112.8, 28.0], [113.2, 28.0], [113.2, 28.3], [112.8, 28.3], [112.8, 28.0]]],
+                            "coordinates": [
+                                [
+                                    [112.8, 28.0],
+                                    [113.2, 28.0],
+                                    [113.2, 28.3],
+                                    [112.8, 28.3],
+                                    [112.8, 28.0],
+                                ]
+                            ],
                         },
                     }
                 ],
@@ -565,9 +659,13 @@ def test_real_qgis_workflow_search_parity_and_mem_execution(tmp_path):
         encoding="utf-8",
     )
 
-    backend = HeadlessWorkerBackend(installation=inst, timeout=120.0, startup_timeout=120.0, pool_size=1)
+    backend = HeadlessWorkerBackend(
+        installation=inst, timeout=120.0, startup_timeout=120.0, pool_size=1
+    )
     try:
-        search = backend.execute("search_qgis_algorithms", {"keyword": "workflow", "provider": "gismap"})
+        search = backend.execute(
+            "search_qgis_algorithms", {"keyword": "workflow", "provider": "gismap"}
+        )
         assert any(a["id"] == "gismap:workflow" for a in search["algorithms"])
 
         out_dir = tmp_path / "wf_out"
@@ -580,25 +678,39 @@ def test_real_qgis_workflow_search_parity_and_mem_execution(tmp_path):
                         {
                             "id": "proj_poly",
                             "action": "reproject_layer",
-                            "params": {"input_path": str(poly), "target_crs": "EPSG:4526"},
+                            "params": {
+                                "input_path": str(poly),
+                                "target_crs": "EPSG:4526",
+                            },
                             "persist": True,
                         },
                         {
                             "id": "proj_pts",
                             "action": "reproject_layer",
-                            "params": {"input_path": str(pts), "target_crs": "EPSG:4526"},
+                            "params": {
+                                "input_path": str(pts),
+                                "target_crs": "EPSG:4526",
+                            },
                             "persist": False,
                         },
                         {
                             "id": "clip_pts",
                             "action": "clip_layer",
-                            "params": {"input_path": "$proj_pts.output_path", "mask_path": "$proj_poly.output_path"},
+                            "params": {
+                                "input_path": "$proj_pts.output_path",
+                                "mask_path": "$proj_poly.output_path",
+                            },
                             "persist": False,
                         },
                         {
                             "id": "kde",
                             "action": "kernel_density",
-                            "params": {"input_path": "$clip_pts.output_path", "radius": 8000.0, "pixel_size": 500.0, "fill_nodata": True},
+                            "params": {
+                                "input_path": "$clip_pts.output_path",
+                                "radius": 8000.0,
+                                "pixel_size": 500.0,
+                                "fill_nodata": True,
+                            },
                             "persist": False,
                         },
                         {
@@ -626,13 +738,34 @@ def test_real_qgis_workflow_search_parity_and_mem_execution(tmp_path):
                             "action": "create_map_layout",
                             "params": {
                                 "layers": [
-                                    {"path": "$proj_poly.output_path", "name": "Zone", "style": {"renderer": "single", "color": "transparent", "stroke_color": "#0F172A", "stroke_width": 0.4}},
-                                    {"path": "$score.output_path", "name": "Score", "style": {"renderer": "singleband_pseudocolor", "palette": "crameri_batlow"}},
+                                    {
+                                        "path": "$proj_poly.output_path",
+                                        "name": "Zone",
+                                        "style": {
+                                            "renderer": "single",
+                                            "color": "transparent",
+                                            "stroke_color": "#0F172A",
+                                            "stroke_width": 0.4,
+                                        },
+                                    },
+                                    {
+                                        "path": "$score.output_path",
+                                        "name": "Score",
+                                        "style": {
+                                            "renderer": "singleband_pseudocolor",
+                                            "palette": "crameri_batlow",
+                                        },
+                                    },
                                 ],
                                 "project_path": str(out_dir / "map.qgz"),
                                 "preset": "cn_journal_double_portrait",
                                 "title": "Turbo Workflow Test",
-                                "export": {"formats": ["png"], "dpi": 100, "output_dir": str(out_dir), "filename": "turbo_map"},
+                                "export": {
+                                    "formats": ["png"],
+                                    "dpi": 100,
+                                    "output_dir": str(out_dir),
+                                    "filename": "turbo_map",
+                                },
                             },
                         },
                     ]

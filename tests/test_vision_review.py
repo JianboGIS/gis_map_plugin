@@ -21,14 +21,18 @@ def test_transect_includes_endpoints_and_validates_crs_coordinates():
             transect(dict(cfg, **bad), extent)
 
 
-@pytest.mark.parametrize("changes", [{"layers": []}, {"chart_size": "giant"}, {}, {"project_path": "x"}])
+@pytest.mark.parametrize(
+    "changes", [{"layers": []}, {"chart_size": "giant"}, {}, {"project_path": "x"}]
+)
 def test_reviewer_cannot_change_data(changes):
     with pytest.raises(ValueError):
         parse_reply(json.dumps(dict(decision="revise", finding="x", changes=changes)),
                     {"chart_size": ["large"]})
 
 
-@pytest.mark.parametrize("case", ["accept", "unavailable", "regression", "same", "bad", "limit"])
+@pytest.mark.parametrize(
+    "case", ["accept", "unavailable", "regression", "same", "bad", "limit"]
+)
 def test_sampled_rerender(tmp_path, case):
     calls = []
 
@@ -37,9 +41,16 @@ def test_sampled_rerender(tmp_path, case):
         path = Path(args["project_path"])
         png = path.with_suffix(".png")
         Image.new("RGB", (30, 20), 10 if case == "same" else len(calls)).save(png)
-        return dict(ok=True, project_path=str(path), export={"exports": [dict(format="png", path=str(png))]},
-                    review_required=False, quality_loop=dict(plan=dict(purpose="statistics"),
-                    final=dict(labels=1 if case == "regression" and len(calls)>1 else 3)))
+        return dict(
+            ok=True,
+            project_path=str(path),
+            export={"exports": [dict(format="png", path=str(png))]},
+            review_required=False,
+            quality_loop=dict(
+                plan=dict(purpose="statistics"),
+                final=dict(labels=1 if case == "regression" and len(calls) > 1 else 3),
+            ),
+        )
 
     class Session:
         def check_client_capability(self, cap):
@@ -49,16 +60,27 @@ def test_sampled_rerender(tmp_path, case):
             assert messages[-1].content.mimeType == "image/png"
             assert kwargs["include_context"] == "none"
             edit = len(calls) == 1 or case == "limit"
-            reply = dict(decision="revise" if edit else "accept", finding="small text",
-                         changes={"chart_size": "large" if len(calls)%2 else "normal"} if edit else {})
-            return SimpleNamespace(content=SimpleNamespace(text="?" if case == "bad" else json.dumps(reply)),
-                                   model="fixture")
+            reply = dict(
+                decision="revise" if edit else "accept",
+                finding="small text",
+                changes={"chart_size": "large" if len(calls) % 2 else "normal"}
+                if edit
+                else {},
+            )
+            return SimpleNamespace(
+                content=SimpleNamespace(
+                    text="?" if case == "bad" else json.dumps(reply)
+                ),
+                model="fixture",
+            )
 
     args = dict(project_path=str(tmp_path/"map.qgz"), quality_loop={},
                 map_statistics={"charts": ["bars"], "values": [4, 5]})
     data, image = asyncio.run(review(args, render, Session(), "sampling"))
     assert image and Path(data["vision_path"]).is_file()
-    assert len(calls) == (3 if case == "limit" else 1 if case in ("bad", "unavailable") else 2)
+    assert len(calls) == (
+        3 if case == "limit" else 1 if case in ("bad", "unavailable") else 2
+    )
     assert data["review_required"] == (case != "accept")
     assert all(a["map_statistics"]["values"] == [4, 5] for a in calls)
     if case == "regression":

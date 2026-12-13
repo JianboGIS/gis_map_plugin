@@ -8,17 +8,36 @@ from gismap_mcp.qgis_worker.layout import LayoutError
 
 
 def job(*layers, **opts):
-    return dict(layers=[{"path": p} for p in layers], auto_recipe=dict(plan_only=True, **opts),
-                project_path="result.qgz")
+    return dict(
+        layers=[{"path": p} for p in layers],
+        auto_recipe=dict(plan_only=True, **opts),
+        project_path="result.qgz",
+    )
 
 
 @pytest.fixture
 def profiles(monkeypatch, tmp_path):
     monkeypatch.setenv("GISMAP_PRESETS_DIR", str(tmp_path))
-    vector = dict(kind="vector", count=30, geometry="polygon", numeric=["a_ha", "b_ha", "c_ha", "total_ha"],
-                  strings=["place"], metres=True, crs="EPSG:32649", role=None)
-    raster = dict(kind="raster", codes=[0, 2, 9], categories={2: "forest"}, limits=[0, 9],
-                  metres=True, crs="EPSG:32649", role=None, stem="land")
+    vector = dict(
+        kind="vector",
+        count=30,
+        geometry="polygon",
+        numeric=["a_ha", "b_ha", "c_ha", "total_ha"],
+        strings=["place"],
+        metres=True,
+        crs="EPSG:32649",
+        role=None,
+    )
+    raster = dict(
+        kind="raster",
+        codes=[0, 2, 9],
+        categories={2: "forest"},
+        limits=[0, 9],
+        metres=True,
+        crs="EPSG:32649",
+        role=None,
+        stem="land",
+    )
     options = {"units": vector, "town": dict(vector, count=1), "land": raster,
                "dem": dict(raster, stem="dem_10", codes=None, limits=[-10, 12]),
                "temp": dict(raster, stem="temp", codes=None, limits=[0, 42])}
@@ -58,7 +77,9 @@ def test_statistics_and_profile(profiles):
     assert match["workflow"] == "statistics"
     assert result["map_statistics"]["charts"] == ["bars"]
     result, match, _ = auto_map.resolve(job("dem", "land", line=[[0, 0], [1, 1]]))
-    assert result["layers"][result["map_statistics"]["profile"]["layer"]]["path"] == "dem"
+    assert (
+        result["layers"][result["map_statistics"]["profile"]["layer"]]["path"] == "dem"
+    )
     profiles["land"]["metres"] = False
     with pytest.raises(LayoutError):
         auto_map.resolve(job("land", request="占比"))
@@ -69,7 +90,9 @@ def test_shared_scale_and_surface(profiles):
     assert auto_map.resolve(job("dem"))[1]["workflow"] == "terrain"
     with pytest.raises(LayoutError):
         auto_map.resolve(job("temp", "dem", request="对比"))
-    result, match, _ = auto_map.resolve(job("temp", "dem", request="对比", metric="test"))
+    result, match, _ = auto_map.resolve(
+        job("temp", "dem", request="对比", metric="test")
+    )
     assert match["recipe"]["range"] == [-10, 42]
     assert result["panel_labels"] == ["temp", "dem_10"]
 

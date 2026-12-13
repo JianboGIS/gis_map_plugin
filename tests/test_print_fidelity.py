@@ -5,7 +5,9 @@ from gismap_mcp.fidelity import compare
 from gismap_mcp.qgis_worker.ranked import summarize
 from gismap_mcp.qgis_worker.print_quality import evaluate
 
-CFG = dict(components={"a": "A", "b": "B", "c": "C"}, name_field="name", unit="ha", top=2)
+CFG = dict(
+    components={"a": "A", "b": "B", "c": "C"}, name_field="name", unit="ha", top=2
+)
 
 
 def test_stacks_share_order_and_include_all_in_totals():

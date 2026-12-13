@@ -55,5 +55,13 @@ def test_render(tmp_path):
         pytest.skip(str(exc))
     src = Path(__file__).resolve().parents[1] / "src"
     env = installation.build_env(extra_pythonpath=[src])
-    subprocess.run([str(installation.python_executable), str(Path(__file__).with_name("test_p72_color_render.py").resolve())],
-                   cwd=tmp_path, env=env, check=True, timeout=90)
+    subprocess.run(
+        [
+            str(installation.python_executable),
+            str(Path(__file__).with_name("test_p72_color_render.py").resolve()),
+        ],
+        cwd=tmp_path,
+        env=env,
+        check=True,
+        timeout=90,
+    )

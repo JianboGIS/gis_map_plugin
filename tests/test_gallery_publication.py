@@ -33,7 +33,12 @@ def test_approval_reorders_and_forgets(catalog):
     design, _, votes = gallery.select(brief)
     assert len(votes) == 1 and design["reference_id"] == "b"
     assert publication.compose(brief,design,votes,{}) == board
-    assert publication.compose(dict(brief,board={"placement":"right"}),design,votes,{})["placement"] == "right"
+    assert (
+        publication.compose(
+            dict(brief, board={"placement": "right"}), design, votes, {}
+        )["placement"]
+        == "right"
+    )
     assert gallery.select(dict(brief,memory=False))[0]["reference_id"] == "a"
     assert not gallery.recall("地形")
     gallery.feedback(catalog, "avoid")
@@ -76,11 +81,18 @@ def test_sample_advice_is_bounded(catalog):
         def check_client_capability(self, cap):
             return True
         async def create_message(self, **kw):
-            assert kw["include_context"] == "none" and kw["messages"][1].content.type=="image"
-            return SimpleNamespace(model="test",content=SimpleNamespace(text=json.dumps(self.result)))
+            assert (
+                kw["include_context"] == "none"
+                and kw["messages"][1].content.type == "image"
+            )
+            return SimpleNamespace(
+                model="test", content=SimpleNamespace(text=json.dumps(self.result))
+            )
+
     session=Session()
     session.result=dict(placement="right",order="workflow-first",evidence="side panel")
-    call=lambda: asyncio.run(gallery.advise(session,catalog/"a.png","水稻"))
+    def call():
+        return asyncio.run(gallery.advise(session,catalog/"a.png","水稻"))
     choice=call()
     assert choice["state"]=="sampled"
     brief=dict(board={"steps":["a","b"]})
@@ -90,7 +102,9 @@ def test_sample_advice_is_bounded(catalog):
     assert asyncio.run(gallery.advise(None,"",""))["state"]=="unavailable"
 
 
-@pytest.mark.parametrize("spec", [{"width_mm":10},{"min_pt":True},{"dpi":300.5},{"other":1}])
+@pytest.mark.parametrize(
+    "spec", [{"width_mm": 10}, {"min_pt": True}, {"dpi": 300.5}, {"other": 1}]
+)
 def test_invalid_print_profiles(spec):
     with pytest.raises(ValueError):
         publication.target(spec)
@@ -101,8 +115,17 @@ def test_preflight_alerts(tmp_path):
     (tmp_path/"a.pdf").write_bytes(b"missing header")
     entry = dict(project="a.qgz", png="a.png", pdf="a.pdf",style={},
                  page_mm=dict(width_mm=140,height_mm=400))
-    issues = publication.preflight(tmp_path,entry,dict(layout={}),publication.target({}))["issues"]
-    assert set(issues)=={"page_width","page_height","small_text","resolution","pdf_header","project"}
+    issues = publication.preflight(
+        tmp_path, entry, dict(layout={}), publication.target({})
+    )["issues"]
+    assert set(issues) == {
+        "page_width",
+        "page_height",
+        "small_text",
+        "resolution",
+        "pdf_header",
+        "project",
+    }
 
 
 def test_board_constraints():

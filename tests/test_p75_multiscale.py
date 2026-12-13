@@ -20,24 +20,49 @@ def test_print(tools, backend, sample_data, tmp_path, count):
     if count:
         centers = [CITIES[i][1:3] for i in (0, 4, 3, 1, 2, 7)]
         boxes = [[x-1, y-1, x+1, y+1] for x, y in centers[:count]]
-        params.update(preset="journal_detail_pair", panel_extents=[None, *boxes],
-                      locator={"auto": True, "layers": [0]},
-                      quality_loop=dict(print_width_mm=180, mode="fast", dpi=100, paper_style=True))
+        params.update(
+            preset="journal_detail_pair",
+            panel_extents=[None, *boxes],
+            locator={"auto": True, "layers": [0]},
+            quality_loop=dict(
+                print_width_mm=180, mode="fast", dpi=100, paper_style=True
+            ),
+        )
     else:
         layers = []
         for i in range(4):
             grid = tmp_path / f"scenario{i}.asc"
-            rows = [" ".join(str(1 + x + y + 8*i) for x in range(36)) for y in range(40)]
-            grid.write_text("ncols 36\nnrows 40\nxllcorner 88\nyllcorner 18\ncellsize 1\n"
-                            + "\n".join(rows) + "\n", encoding="ascii")
+            rows = [
+                " ".join(str(1 + x + y + 8 * i) for x in range(36)) for y in range(40)
+            ]
+            grid.write_text(
+                "ncols 36\nnrows 40\nxllcorner 88\nyllcorner 18\ncellsize 1\n"
+                + "\n".join(rows)
+                + "\n",
+                encoding="ascii",
+            )
             grid.with_suffix(".prj").write_text(
-                'GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],'
-                'PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]', encoding="ascii")
-            layers.append(dict(path=str(grid), name="Index",
-                               style=dict(renderer="pseudocolor", min_value=0, max_value=100)))
-        params.update(preset="journal_series_4", panel_layers=[[i] for i in range(4)],
-                      layers=layers, lang="zh",
-                      panel_labels=[f"({letter}) 情景 Scenario {i}" for i, letter in enumerate("abcd")])
+                'GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,'
+                '298.257223563]],'
+                'PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]',
+                encoding="ascii",
+            )
+            layers.append(
+                dict(
+                    path=str(grid),
+                    name="Index",
+                    style=dict(renderer="pseudocolor", min_value=0, max_value=100),
+                )
+            )
+        params.update(
+            preset="journal_series_4",
+            panel_layers=[[i] for i in range(4)],
+            layers=layers,
+            lang="zh",
+            panel_labels=[
+                f"({letter}) 情景 Scenario {i}" for i, letter in enumerate("abcd")
+            ],
+        )
     result = tools["create_map_layout"].fn(**params)
     assert result["ok"], result
     assert Path(result["qpt_path"]).is_file()

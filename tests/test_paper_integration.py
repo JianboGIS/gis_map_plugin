@@ -38,17 +38,41 @@ ds = None
 """, str(source)], env=install.build_env(), check=True, timeout=60)
     args = dict(
         layers=[
-            dict(path=str(source), role="dem", name="Height", style=dict(
-                renderer="pseudocolor", min_value=0, max_value=1, palette="journal_relief")),
-            dict(path=str(source), role="classes", name="Land use", style=dict(
-                renderer="paletted", classes=[
-                    dict(value=0, color="#dfc27d", label="Built"),
-                    dict(value=1, color="#35978f", label="Green"),
-                ])),
+            dict(
+                path=str(source),
+                role="dem",
+                name="Height",
+                style=dict(
+                    renderer="pseudocolor",
+                    min_value=0,
+                    max_value=1,
+                    palette="journal_relief",
+                ),
+            ),
+            dict(
+                path=str(source),
+                role="classes",
+                name="Land use",
+                style=dict(
+                    renderer="paletted",
+                    classes=[
+                        dict(value=0, color="#dfc27d", label="Built"),
+                        dict(value=1, color="#35978f", label="Green"),
+                    ],
+                ),
+            ),
         ],
-        project_path=str(tmp_path / "city.qgz"), lang="en",
-        quality_loop=dict(mode="fast", dpi=100, paper=dict(
-            request="Urban zoning and terrain", figures=["zoning", "terrain"], memory=False)),
+        project_path=str(tmp_path / "city.qgz"),
+        lang="en",
+        quality_loop=dict(
+            mode="fast",
+            dpi=100,
+            paper=dict(
+                request="Urban zoning and terrain",
+                figures=["zoning", "terrain"],
+                memory=False,
+            ),
+        ),
     )
     server = create_server()
     try:
@@ -76,4 +100,6 @@ ds = None
         png = artifact.with_suffix(".png")
         with Image.open(bundle / png) as original, Image.open(rebuilt / png) as replay:
             assert original.size == replay.size
-            assert original.convert("RGBA").tobytes() == replay.convert("RGBA").tobytes()
+            assert (
+                original.convert("RGBA").tobytes() == replay.convert("RGBA").tobytes()
+            )
