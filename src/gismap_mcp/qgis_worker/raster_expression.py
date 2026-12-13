@@ -202,5 +202,8 @@ def evaluate_raster_ast(
                 return fn(*args)
         raise ValueError(f"Unsupported AST syntax: {type(node).__name__}")
 
-    result = _eval(tree)
+    try:
+        result = _eval(tree)
+    finally:
+        resolved_vars.clear()  # The recursive closure can outlive this block.
     return np.asarray(result, dtype=np.float32)
