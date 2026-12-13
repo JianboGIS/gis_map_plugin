@@ -63,8 +63,8 @@ def _controls(args, purpose):
         available["palette"] = ["crameri_batlow", "journal_relief"]
     stats = args.get("map_statistics") or {}
     if "ranked" in stats:
-        return {"title_pt": available["title_pt"]}
-    if any(k in stats.get("charts", []) for k in ("bars", "profile")):
+        available = {"title_pt": available["title_pt"]}
+    elif any(k in stats.get("charts", []) for k in ("bars", "profile")):
         available["chart_size"] = ["normal", "large"]
     for key in {**args["quality_loop"].get("visual_feedback", {}), **args["quality_loop"].get("design", {})}:
         available.pop(key, None)

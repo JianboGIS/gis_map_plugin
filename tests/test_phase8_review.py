@@ -15,6 +15,14 @@ from gismap_mcp.vision import PublicationRouter, options, parse_reply, review
 from gismap_mcp.qgis_worker.quality_loop import _revise_layers, plan
 
 
+def test_ranked_review_respects_explicit_title_size():
+    args = dict(map_statistics={"ranked": {}}, quality_loop={})
+    result = dict(quality_loop=dict(plan=dict(purpose="statistics")))
+    assert set(options(args, result)) == {"title_pt"}
+    args["quality_loop"]["design"] = {"title_pt": 11}
+    assert options(args, result) == {}
+
+
 def test_context_and_thematic_layers_are_independent():
     layers = [
         dict(path="data.tif", style=dict(renderer="pseudocolor")),
