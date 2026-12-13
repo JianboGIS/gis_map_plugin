@@ -64,7 +64,9 @@ def write_points(path: Path) -> Path:
     ]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        json.dumps({"type": "FeatureCollection", "features": features}, ensure_ascii=False),
+        json.dumps(
+            {"type": "FeatureCollection", "features": features}, ensure_ascii=False
+        ),
         encoding="utf-8",
     )
     return path
@@ -107,7 +109,9 @@ def write_grid_polygons(path: Path, *, shift: float = 0.0) -> Path:
             )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        json.dumps({"type": "FeatureCollection", "features": features}, ensure_ascii=False),
+        json.dumps(
+            {"type": "FeatureCollection", "features": features}, ensure_ascii=False
+        ),
         encoding="utf-8",
     )
     return path
@@ -213,9 +217,15 @@ DEMO_SPECS = [
     {
         "name": "cn_journal_double",
         "preset": "cn_journal_double",
-        "title": "\u4e2d\u56fd\u5730\u5f62\u4e0e\u57ce\u5e02\u4eba\u53e3\u4e13\u9898\u56fe",
-        "subtitle": "\u6570\u636e\u6765\u6e90\uff1a\u793a\u4f8b\u683c\u7f51\u4e0e\u57ce\u5e02\u70b9\uff08\u4ec5\u7528\u4e8e\u6e32\u67d3\u9a8c\u8bc1\uff09",
-        "footer": "\u5ba1\u56fe\u53f7\uff1aGS(2026)0000\u53f7 | \u5e95\u56fe\uff1a\u793a\u4f8b\u6570\u636e\uff0c\u6b63\u5f0f\u53d1\u5e03\u9700\u4f7f\u7528\u6807\u51c6\u5730\u56fe",
+        "title": (
+            "中国地形与城市人口专题图"
+        ),
+        "subtitle": (
+            "数据来源：示例格网与城市点（仅用于渲染验证）"
+        ),
+        "footer": (
+            "审图号：GS(2026)0000号 | 底图：示例数据，正式发布需使用标准地图"
+        ),
         "legend_title": "\u56fe\u4f8b",
         "dpi": 300,
     },
@@ -224,7 +234,9 @@ DEMO_SPECS = [
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out-dir", default=None, help="output directory (default: a temp dir)")
+    parser.add_argument(
+        "--out-dir", default=None, help="output directory (default: a temp dir)"
+    )
     parser.add_argument("--dpi", type=int, default=None, help="override the preset DPI")
     parser.add_argument("--only", default=None, help="render one demo by name")
     args = parser.parse_args(argv)
@@ -339,7 +351,8 @@ def main(argv: list[str] | None = None) -> int:
 
     for spec, created, exported in outputs:
         png = next(
-            (item["path"] for item in exported["exports"] if item["format"] == "png"), ""
+            (item["path"] for item in exported["exports"] if item["format"] == "png"),
+            "",
         )
         print(f"[{spec['name']}]")
         print(f"  project : {created['project_path']}")

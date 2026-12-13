@@ -154,7 +154,9 @@ def cases(paths, baseline):
 def crosses_frame(start, end, rect):
     """Clip a segment to the open frame interior, ignoring tangencies."""
     lo, hi = 0.0, 1.0
-    for a, b, axis, size in zip(start, end, ("x_mm", "y_mm"), ("width_mm", "height_mm")):
+    for a, b, axis, size in zip(
+        start, end, ("x_mm", "y_mm"), ("width_mm", "height_mm")
+    ):
         low, high = rect[axis], rect[axis] + rect[size]
         if a == b:
             if not low < a < high:
@@ -244,7 +246,9 @@ def check(row, root, *, baseline=False):
                                 for a, z in zip(points, points[1:])
                             ), f'{m["name"]} crosses {other["name"]}')
                 else:
-                    require(leader.get("reason") == "no_clear_path", "unexplained omission")
+                    require(
+                        leader.get("reason") == "no_clear_path", "unexplained omission"
+                    )
             a = np.array(m["extent"])
             require(
                 np.allclose(a[:2] + a[2:], np.add(b[:2], b[2:]), rtol=0, atol=0.01)

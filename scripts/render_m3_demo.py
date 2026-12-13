@@ -65,7 +65,9 @@ def build_sample(path: Path) -> Path:
     ]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        json.dumps({"type": "FeatureCollection", "features": features}, ensure_ascii=False),
+        json.dumps(
+            {"type": "FeatureCollection", "features": features}, ensure_ascii=False
+        ),
         encoding="utf-8",
     )
     return path
@@ -94,11 +96,21 @@ def main(argv: list[str] | None = None) -> int:
         created = backend.execute(
             "create_map_layout",
             {
-                "layers": [{"path": str(sample), "name": "\u4e2d\u56fd\u4e3b\u8981\u57ce\u5e02", "style": STYLE}],
+                "layers": [
+                    {
+                        "path": str(sample),
+                        "name": "\u4e2d\u56fd\u4e3b\u8981\u57ce\u5e02",
+                        "style": STYLE,
+                    }
+                ],
                 "project_path": str(out_dir / "map.qgz"),
                 "preset": args.preset,
-                "title": "\u4e2d\u56fd\u4e3b\u8981\u57ce\u5e02\u4eba\u53e3\u4e13\u9898\u56fe",
-                "subtitle": "\u6570\u636e\u6765\u6e90\uff1a\u793a\u4f8b\u6570\u636e\uff08\u4ec5\u7528\u4e8e\u6e32\u67d3\u9a8c\u8bc1\uff09",
+                "title": (
+                    "中国主要城市人口专题图"
+                ),
+                "subtitle": (
+                    "数据来源：示例数据（仅用于渲染验证）"
+                ),
                 "legend_title": "\u56fe\u4f8b",
             },
         )

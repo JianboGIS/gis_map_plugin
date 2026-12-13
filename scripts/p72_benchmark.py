@@ -139,15 +139,18 @@ def source(folder, key, year=None):
             style = {
                 "renderer": "paletted",
                 "classes": [
-                    {"value": i, "label": l, "color": c}
-                    for i, (l, c) in enumerate(zip(labels, colors))
+                    {"value": i, "label": label, "color": c}
+                    for i, (label, c) in enumerate(zip(labels, colors))
                 ],
             }
         np.savetxt(
             path,
             values,
             fmt="%.5f" if key in ("dem", "poi") else "%d",
-            header="ncols 160\nnrows 120\nxllcorner 110\nyllcorner 30\ncellsize 0.001\nNODATA_value -9999",
+            header=(
+                "ncols 160\nnrows 120\nxllcorner 110\nyllcorner 30\ncellsize "
+                "0.001\nNODATA_value -9999"
+            ),
             comments="",
         )
         path.with_suffix(".prj").write_text(
@@ -241,11 +244,11 @@ def inspect_case(folder, width):
             archive.read(next(n for n in archive.namelist() if n.endswith(".qgs")))
         )
     layers = xml.findall("./projectlayers/maplayer")
-    names = [l.findtext("layername") for l in layers]
+    names = [layer.findtext("layername") for layer in layers]
     visible = [
-        l.get("name")
-        for l in xml.findall("./layer-tree-group//layer-tree-layer")
-        if l.get("checked") == "Qt::Checked"
+        layer.get("name")
+        for layer in xml.findall("./layer-tree-group//layer-tree-layer")
+        if layer.get("checked") == "Qt::Checked"
     ]
     style = spec["style"]
     target = style["classes"]
@@ -312,7 +315,12 @@ def inspect_case(folder, width):
 def report(root):
     rows = []
     html = [
-        '<!doctype html><meta charset="utf-8"><title>P7.2 synthetic</title><style>body{font:16px sans-serif;background:#eef2f4}main{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}article{background:white;padding:12px}img{max-width:100%;display:block;margin:auto}b{color:#a34821}</style><h1>合成示意 · P7.2</h1>全部需人工核对标注、图例和比例尺重叠。点击缩略图查看原图。<main>'
+        '<!doctype html><meta charset="utf-8"><title>P7.2 synthetic</title><style>'
+        'body{font:16px sans-serif;background:#eef2f4}main{display:grid;'
+        'grid-template-columns:repeat(3,1fr);gap:12px}article{background:white;'
+        'padding:12px}img{max-width:100%;display:block;margin:auto}b{color:#a34821}</'
+        'style><h1>合成示意 · P7.2</h1>全部需人工核对标注、图例和比例尺重叠。点击缩略'
+        '图查看原图。<main>'
     ]
     for key, year, width, stem in cases():
         folder = root / stem
@@ -329,7 +337,9 @@ def report(root):
             row.update(inspect_case(folder, width))
             issues = [k for k, v in row["checks"].items() if not v]
             html.append(
-                f'<article>{SCENES[key]} {year or ""} · {width} mm <a href="{stem}/print.pdf">PDF</a> <b>{" ".join(issues)}</b><a href="{stem}/print.png"><img src="{stem}/thumb.png" alt="{stem}"></a></article>'
+                f'<article>{SCENES[key]} {year or ""} · {width} mm <a href="{stem}/'
+                f'print.pdf">PDF</a> <b>{" ".join(issues)}</b><a href="{stem}/'
+                f'print.png"><img src="{stem}/thumb.png" alt="{stem}"></a></article>'
             )
         except Exception as exc:  # noqa: BLE001 - preserve per-case failures
             row["error"] = str(exc)

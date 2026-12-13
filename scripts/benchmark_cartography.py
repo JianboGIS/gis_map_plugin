@@ -41,12 +41,19 @@ def measure(worker, params, root, mode, repeats):
         digest = hashlib.sha256(im.convert("RGBA").tobytes()).hexdigest()
         size = im.size
     report = first["quality_loop"]
-    return dict(first_s=elapsed, hits_s=timing, median_hit_s=median(timing) if timing else None,
-                speedup_on_hit=elapsed / median(timing) if timing else None,
-                response_bytes=len(json.dumps(first, ensure_ascii=False).encode()),
-                previews=report["preview_count"], selected=report["selected"],
-                review_required=first["review_required"], labels=report["final"]["labels"],
-                pixels=size, rgba_sha256=digest)
+    return dict(
+        first_s=elapsed,
+        hits_s=timing,
+        median_hit_s=median(timing) if timing else None,
+        speedup_on_hit=elapsed / median(timing) if timing else None,
+        response_bytes=len(json.dumps(first, ensure_ascii=False).encode()),
+        previews=report["preview_count"],
+        selected=report["selected"],
+        review_required=first["review_required"],
+        labels=report["final"]["labels"],
+        pixels=size,
+        rgba_sha256=digest,
+    )
 
 
 def main():
@@ -56,7 +63,10 @@ def main():
     parser.add_argument("--repeats", type=int, default=5)
     args = parser.parse_args()
     params = json.loads(args.request.read_text(encoding="utf-8-sig"))
-    if any(isinstance(layer, dict) and layer.get("style_path") for layer in params["layers"]):
+    if any(
+        isinstance(layer, dict) and layer.get("style_path")
+        for layer in params["layers"]
+    ):
         parser.error("Remove style output paths before benchmarking")
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -69,8 +79,16 @@ def main():
             results[mode] = row
             row["same_pixels"] = (row["pixels"], row["rgba_sha256"]) == (
                 results["legacy"]["pixels"], results["legacy"]["rgba_sha256"])
-            (root / "benchmark.json").write_text(json.dumps(results, indent=2), encoding="utf8")
-            print(mode, round(row["first_s"], 3), row["median_hit_s"], row["same_pixels"], flush=True)
+            (root / "benchmark.json").write_text(
+                json.dumps(results, indent=2), encoding="utf8"
+            )
+            print(
+                mode,
+                round(row["first_s"], 3),
+                row["median_hit_s"],
+                row["same_pixels"],
+                flush=True,
+            )
     finally:
         worker.close()
 

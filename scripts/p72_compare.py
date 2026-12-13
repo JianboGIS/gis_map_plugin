@@ -37,7 +37,8 @@ def compare(baseline, current):
     parts.append("</nav>")
     for scene, year, width, stem in cases():
         parts.append(
-            f'<section data-width="{width}"><h2>{SCENES[scene]} {year or ""} · {width} mm</h2><div>'
+            f'<section data-width="{width}"><h2>{SCENES[scene]} {year or ""} · {width} '
+            'mm</h2><div>'
         )
         for title, folder, rows in zip(("7.1", "7.2"), (baseline, current), runs):
             proof = rows[stem]["prepress"]

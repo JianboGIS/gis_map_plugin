@@ -7,14 +7,19 @@ from urllib.request import urlopen
 from gismap_mcp.visual_index import DIGEST, NAME, model_file
 
 
-URL = "https://media.githubusercontent.com/media/onnx/models/main/validated/vision/classification/squeezenet/model/" + NAME
+URL = (
+    "https://media.githubusercontent.com/media/onnx/models/main/validated/vision/classification/squeezenet/model/"
+    + NAME
+)
 
 
 def install():
     dest = model_file()
     if dest.exists():
         if sha256(dest.read_bytes()).hexdigest() != DIGEST:
-            raise ValueError("Existing model differs. Choose another GISMAP_VISUAL_MODEL path.")
+            raise ValueError(
+                "Existing model differs. Choose another GISMAP_VISUAL_MODEL path."
+            )
         return dest
     with urlopen(URL, timeout=45) as response:
         data = response.read(5_000_000)
