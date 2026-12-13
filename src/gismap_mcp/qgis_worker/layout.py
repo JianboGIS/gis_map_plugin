@@ -1690,9 +1690,6 @@ def build_layout(
             if target_bottom - leg_bottom > 4.0:
                 removed_height = round(target_bottom - leg_bottom, 2)
 
-    if leader_obstacles is not None:
-        _add_detail_leaders(layout, map_reports, detail_colors, leader_obstacles)
-
     if "donut" in charts:
         rect, mask = map_rects[0], masks[0]
         preferred = (30, rect["height_mm"] - 56)
@@ -1783,6 +1780,9 @@ def build_layout(
         map_reports[0]["locator"] = add_locator(
             layout, layers, map_items[0], map_rects[0], masks[0], preset.map["locator"]
         )
+    if leader_obstacles is not None:
+        _add_detail_leaders(layout, map_reports, detail_colors, leader_obstacles)
+
     adjustments.extend(cartography_review.prepare_layout(layout))
     bounds = _layout_item_bounds(layout, preset)
     report = {
@@ -1810,7 +1810,7 @@ def build_layout(
     return layout, report
 
 
-def _combined_extent(layers: Sequence[Any], *, target_crs=None):
+def _combined_extent(layers: Sequence[Any], *, target_crs=None, strict=False):
     from qgis.core import QgsCoordinateTransform, QgsProject, QgsRectangle
 
     # ISSUE-024: QGIS 3.44 renamed QgsRectangle.combinedExtent() to
@@ -1834,7 +1834,8 @@ def _combined_extent(layers: Sequence[Any], *, target_crs=None):
                 )
                 extent = transform.transformBoundingBox(extent)
             except Exception:
-                pass
+                if strict:
+                    raise
         if combined.isNull():
             combined = QgsRectangle(extent)
         else:
@@ -2075,18 +2076,27 @@ def _auto_style(spec, default_palette="crameri_batlow", relief_gamma=None):
 
 
 def _series_legend(layers, assignments, legend_layers):
-    """Only collapse matching thematic rasters after checking their actual breaks."""
+    """Only collapse matching thematic layers after checking their actual breaks."""
     from qgis.core import QgsPalettedRasterRenderer, QgsSingleBandPseudoColorRenderer
 
     def signature(layer):
         renderer = layer.renderer()
+        from qgis.core import QgsGraduatedSymbolRenderer, QgsCategorizedSymbolRenderer
+        if isinstance(renderer, QgsGraduatedSymbolRenderer):
+            return "graduated", tuple((r.lowerValue(), r.upperValue(), r.label(),
+                                       r.symbol().color().rgba(), r.renderState())
+                                      for r in renderer.ranges())
+        if isinstance(renderer, QgsCategorizedSymbolRenderer):
+            return "categorized", tuple((repr(c.value()), c.label(), c.symbol().color().rgba(),
+                                         c.renderState()) for c in renderer.categories())
         if isinstance(renderer, QgsPalettedRasterRenderer):
             entries = renderer.classes()
             kind = "paletted"
         elif isinstance(renderer, QgsSingleBandPseudoColorRenderer):
             shader = renderer.shader().rasterShaderFunction()
             entries = shader.colorRampItemList()
-            kind = shader.colorRampTypeAsQString()
+            kind = (shader.colorRampTypeAsQString(), shader.clip(),
+                    renderer.classificationMin(), renderer.classificationMax())
         else:
             return None
         return kind, tuple((e.value, e.color.rgba(), e.label) for e in entries)
@@ -2094,7 +2104,7 @@ def _series_legend(layers, assignments, legend_layers):
     keys = [signature(layer) for layer in layers]
     signatures = [tuple(keys[i] for i in panel if keys[i]) for panel in assignments]
     if len(set(signatures)) > 1:
-        raise LayoutError("Series maps require matching raster ranges, breaks, colors and labels",
+        raise LayoutError("Series maps require matching raster ranges or vector classes, breaks, colors and labels",
                           code="INVALID_PARAMETER")
     # Only deduplicate corresponding slots across panels, never two different
     # variables in a single panel just because their color scales match.
@@ -2118,7 +2128,7 @@ def _series_legend(layers, assignments, legend_layers):
 
 
 def _dedupe_shared_legend(layers, assignments, legend_layers):
-    """Collapse matching thematic rasters across comparison panels without raising."""
+    """Collapse matching thematic layers across comparison panels without raising."""
     if not assignments or len(assignments) < 2:
         return legend_layers, False
     try:
@@ -2307,8 +2317,9 @@ def _render_layout(params, variant=None):
     if preset and preset.name == "journal_detail_pair" and params.get("panel_extents"):
         preset = detail_grid(preset, len(params["panel_extents"]) - 1)
     if params.get("locator") is not None:
-        if not preset or preset.map_count != 1 or (params.get("map_statistics") or {}).get("ranked"):
-            raise LayoutError("Locator requires a single map preset", code="INVALID_PARAMETER")
+        if (not preset or (preset.map_count != 1 and preset.name != "journal_detail_pair")
+                or (params.get("map_statistics") or {}).get("ranked")):
+            raise LayoutError("Locator requires a single map or journal_detail_pair", code="INVALID_PARAMETER")
         preset = replace(preset, map={**preset.map, "locator": params["locator"], "adaptive_furniture": True})
     if preset and params.get("_paper_style"):
         from .series_style import harmonize
@@ -2370,7 +2381,14 @@ def _render_layout(params, variant=None):
                    isinstance(params.get("map_statistics"), dict) and "board" in params["map_statistics"]):
         from .board import reserve
         try:
-            preset = reserve(preset, params.get("_print_width"), params.get("map_statistics"))
+            width = params.get("_print_width")
+            stats = params.get("map_statistics")
+            # Linked details share one legend and use a two-column overview.
+            if (preset.name == "journal_detail_pair" and preset.columns == 4
+                    and not stats and width and width >= 180):
+                preset = replace(preset, page=dict(preset.page, width_mm=width))
+            else:
+                preset = reserve(preset, width, stats)
         except ValueError as exc:
             raise LayoutError(str(exc), code="INVALID_PARAMETER") from exc
     automatic = template_path is None and (params.get("preset") or params.get("layout_preset")) == "auto"

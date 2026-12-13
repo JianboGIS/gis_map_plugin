@@ -37,32 +37,71 @@ def detail_grid(preset, count):
 
 def add_locator(layout, layers, main, rect, mask, config):
     from .layout import (LayoutError, _point, _qcolor, _size, _empty_position,
-                         _bbox_from_layers, fit_extent_to_aspect)
+                         _combined_extent, fit_extent_to_aspect)
     from qgis.core import QgsLayoutItemMap, QgsLayoutMeasurement, QgsRectangle
 
-    if not isinstance(config, dict) or set(config) - {"layers", "size_mm", "extent"}:
+    if not isinstance(config, dict) or set(config) - {"layers", "size_mm", "extent", "auto"}:
         raise LayoutError("Invalid locator options", code="INVALID_PARAMETER")
+    auto = config.get("auto", False)
+    if type(auto) is not bool:
+        raise LayoutError("locator.auto must be boolean", code="INVALID_PARAMETER")
     indices = config.get("layers", list(range(len(layers))))
-    size = config.get("size_mm", min(30, rect["width_mm"] * .25))
+    size = config.get("size_mm", max(12, min(30, rect["width_mm"] * .25)))
     if (not isinstance(indices, list) or not indices or any(
             type(i) is not int or not 0 <= i < len(layers) for i in indices)
             or type(size) not in (int, float) or not 12 <= size <= 55):
         raise LayoutError("Invalid locator layers or size_mm", code="INVALID_PARAMETER")
     context = [layers[i] for i in indices]
     box = config.get("extent", None)
-    if box is None:
-        box = _bbox_from_layers(context, target_crs=main.crs())
+    explicit = box is not None
+    study = main.extent()
+    if not main.crs().isValid() or any(not layer.crs().isValid() for layer in context):
+        return dict(visible=False, reason="invalid_context_crs")
+    from qgis.core import QgsCsException
+    try:
+        areas = [_combined_extent([layer], target_crs=main.crs(), strict=True) for layer in context]
+    except QgsCsException:
+        return dict(visible=False, reason="context_transform_failed")
+    areas = [area for area in areas if area and not area.isNull()]
+    if not areas:
+        return dict(visible=False, reason="empty_context")
+    overlap = any(area.intersects(study) for area in areas)
+    if not explicit:
+        box = [min(a.xMinimum() for a in areas), min(a.yMinimum() for a in areas),
+               max(a.xMaximum() for a in areas), max(a.yMaximum() for a in areas)]
     if (not isinstance(box, (list, tuple)) or len(box) != 4 or
             not all(type(v) in (int, float) and math.isfinite(v) for v in box) or
             box[0] >= box[2] or box[1] >= box[3]):
         raise LayoutError("Invalid locator extent", code="INVALID_PARAMETER")
     region = QgsRectangle(*box)
-    region.combineExtentWith(main.extent())
+    if auto and not overlap:
+        return dict(visible=False, reason="context_outside_main")
+    if auto and explicit and not region.contains(study):
+        raise LayoutError("locator.extent must contain the main map frame", code="INVALID_PARAMETER")
+    region.combineExtentWith(study)
+    if auto and not explicit:
+        expanded = QgsRectangle(study)
+        expanded.scale(1.8)
+        region.combineExtentWith(expanded)
     bounds = [region.xMinimum(), region.yMinimum(), region.xMaximum(), region.yMaximum()]
-    extent = fit_extent_to_aspect(bounds, size, size, padding=.10)
-    position = _empty_position(mask, size, size, (rect["width_mm"]-size-3, 3)) if mask is not None else None
-    if position is None:
-        return {"visible": False, "reason": "no_clear_space"}
+    extent = fit_extent_to_aspect(bounds, size, size, padding=0 if explicit else .10)
+    if mask is None:
+        return dict(visible=False, reason="occupancy_unavailable")
+    for left, top, right, bottom in _furniture(layout):
+        x, y = rect["x_mm"], rect["y_mm"]
+        mask[max(0, int((top-y)*3)):max(0, math.ceil((bottom-y)*3)),
+             max(0, int((left-x)*3)):max(0, math.ceil((right-x)*3))] = True
+    sizes = [size]
+    if auto and "size_mm" not in config:
+        sizes.extend(s for s in (24, 18, 12) if s < size)
+    for size in sizes:
+        position = _empty_position(mask, size, size, (rect["width_mm"]-size-3, 3))
+        if position is not None:
+            break
+    else:
+        return dict(visible=False, reason="no_clear_space", attempted_sizes_mm=sizes)
+    if auto and min(study.width(), study.height()) * size / (extent[2]-extent[0]) < 1:
+        return dict(visible=False, reason="main_frame_too_small")
     x, y = rect["x_mm"] + position[0], rect["y_mm"] + position[1]
     inset = QgsLayoutItemMap(layout)
     inset.setId("Locator")
@@ -71,6 +110,21 @@ def add_locator(layout, layers, main, rect, mask, config):
     layout.addLayoutItem(inset)
     inset.setKeepLayerSet(True)
     inset.setLayers(context)
+    if auto:
+        from qgis.core import QgsMapLayerStyle, QgsVectorLayer
+        overrides = {}
+        for layer in context:
+            clone = layer.clone()
+            if isinstance(clone, QgsVectorLayer):
+                clone.setLabelsEnabled(False)
+                clone.setOpacity(clone.opacity() * .55)
+            elif clone.renderer():
+                clone.renderer().setOpacity(clone.renderer().opacity() * .55)
+            style = QgsMapLayerStyle()
+            style.readFromLayer(clone)
+            overrides[layer.id()] = style.xmlData()
+        inset.setKeepLayerStyles(True)
+        inset.setLayerStyleOverrides(overrides)
     inset.setCrs(main.crs())
     inset.setExtent(QgsRectangle(*extent))
     inset.setBackgroundEnabled(True)
@@ -85,7 +139,18 @@ def add_locator(layout, layers, main, rect, mask, config):
             max(0, int(top * 3) - 3) : math.ceil((top + size) * 3) + 3,
             max(0, int(left * 3) - 3) : math.ceil((left + size) * 3) + 3,
         ] = True
-    return dict(visible=True, x_mm=x, y_mm=y, size_mm=size, extent=extent, layers=indices)
+    return dict(visible=True, x_mm=x, y_mm=y, size_mm=size, extent=extent, layers=indices,
+                auto=auto, source="explicit" if explicit else "layers",
+                crs=main.crs().authid(), context_intersects=overlap)
+
+
+def _furniture(layout):
+    from qgis.core import QgsLayoutItem, QgsLayoutItemMap, QgsLayoutItemPage
+    for item in layout.items():
+        if (isinstance(item, QgsLayoutItem) and item.isVisible()
+                and not isinstance(item, (QgsLayoutItemPage, QgsLayoutItemMap))):
+            box = item.mapRectToScene(item.rect())
+            yield box.left(), box.top(), box.right(), box.bottom()
 
 
 def resolve_panel_extents(preset, rects, bbox, panel_extents):
@@ -117,8 +182,8 @@ def resolve_panel_extents(preset, rects, bbox, panel_extents):
     return extents
 
 
-def _leader_segment(source, target, obstacles, previous):
-    """Choose a short straight leader clear of map furniture and earlier lines."""
+def _leader_segment(source, target, obstacles, previous, *, limits=None):
+    """Choose a straight or gutter-routed leader clear of map furniture and earlier lines."""
     left, top, right, bottom = source
     end = target["x_mm"]
     if end <= right:
@@ -129,6 +194,7 @@ def _leader_segment(source, target, obstacles, previous):
         return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
 
     def blocked(line):
+        right, end = line[0][0], line[1][0]
         for x0, y0, x1, y1 in obstacles:
             lo, hi = max(right, x0 - 1), min(end, x1 + 1)
             if lo <= hi:
@@ -150,6 +216,48 @@ def _leader_segment(source, target, obstacles, previous):
             if not blocked(line):
                 penalty = abs(start - .5) * 5 + abs(finish - .5) * 10
                 candidates.append((math.dist(*line) + penalty, line))
+    if candidates:
+        return min(candidates)[1]
+
+    # A short initial turn can clear a neighboring study rectangle.
+    for turn in (right + 2, right + 4, right + 7):
+        if turn >= end:
+            continue
+        for y in (top - 2, bottom + 2, top - 5, bottom + 5):
+            if limits and not limits[0] <= y <= limits[1]:
+                continue
+            for finish in (.5, .2, .8):
+                path = [(right, top if y < top else bottom), (turn, y),
+                        (end, target["y_mm"] + target["height_mm"] * finish)]
+                legs = list(zip(path, path[1:]))
+                if not any(blocked(leg) for leg in legs):
+                    candidates.append((sum(math.dist(*leg) for leg in legs), path))
+    # Enter a second column through the horizontal gutter. Keep each leg
+    # increasing in x so the same intersection test applies to prior legs.
+    top_edge = target["y_mm"]
+    bottom_edge = top_edge + target["height_mm"]
+    for edge, sign in ((top_edge, -1), (bottom_edge, 1)):
+        neighbors = [box for box in obstacles if right < box[0] < box[2] < end
+                     and box[1] < bottom_edge and box[3] > top_edge]
+        if not neighbors:
+            continue
+        near = min(box[0] for box in neighbors) - 1.5
+        far = max(box[2] for box in neighbors) + 1.5
+        if not right < near < far < end:
+            continue
+        for offset in (1.5, 2.5, 3.5, 5):
+            y = edge + sign * offset
+            if y < 1 or (limits and not limits[0] <= y <= limits[1]):
+                continue
+            for start in (.5, .1, .9):
+                for bend in (near, right + 3, right + 6):
+                    if bend > near:
+                        continue
+                    path = [(right, top + (bottom-top)*start), (bend, y), (far, y),
+                            (end, edge - sign * 2)]
+                    legs = list(zip(path, path[1:]))
+                    if not any(blocked(leg) for leg in legs):
+                        candidates.append((sum(math.dist(*leg) for leg in legs), path))
     return min(candidates)[1] if candidates else None
 
 
@@ -176,13 +284,21 @@ def _add_detail_leaders(layout, reports, colors, obstacles):
             x, y = box_obj["x_mm"], box_obj["y_mm"]
             obstacles.append((x, y, x + box_obj.get("width_mm", box_obj.get("size_mm", 0)),
                               y + box_obj.get("height_mm", box_obj.get("size_mm", 0))))
+    obstacles.extend(_furniture(layout))
+    frames = []
+    for panel in reports[1:]:
+        frame = panel["rect_mm"]
+        x, y = frame["x_mm"], frame["y_mm"]
+        frames.append((x, y, x + frame["width_mm"], y + frame["height_mm"]))
     previous = []
     for i, (panel, color) in enumerate(zip(reports[1:], colors)):
-        line = _leader_segment(boxes[i], panel["rect_mm"], obstacles + boxes[:i] + boxes[i+1:], previous)
+        line = _leader_segment(boxes[i], panel["rect_mm"], obstacles + boxes[:i] + boxes[i+1:]
+                               + frames[:i] + frames[i+1:], previous,
+                               limits=(r["y_mm"], r["y_mm"] + r["height_mm"]))
         if not line:
             panel["leader"] = {"visible": False, "reason": "no_clear_path"}
             continue
-        previous.append(line)
+        previous.extend(zip(line, line[1:]))
         item = QgsLayoutItemPolyline(QPolygonF([QPointF(*p) for p in line]), layout)
         symbol = QgsLineSymbol.createSimple({"line_color": "#ffffff", "line_width": "0.68", "capstyle": "round"})
         stroke = QgsLineSymbol.createSimple({"line_color": color, "line_width": "0.28", "capstyle": "round"})

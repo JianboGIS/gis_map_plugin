@@ -194,16 +194,20 @@ def analysis_row(layout, summary, width, y, height, large=False):
     if "bars" in charts:
         _text(layout, "Area share (%)" if english else "各分区面积占比（%）", 5, y+2, split-5, 8, bold=True)
         classes = summary["classes"]
-        step = (height-10)/len(classes)
-        maximum = max(c["percent"] for c in classes)
+        step = (height - 10) / max(1, len(classes))
+        maximum = max((c["percent"] for c in classes), default=0.0)
         for i, c in enumerate(classes):
-            cy = y+8+(i+.5)*step
-            right = 32+(split-46)*c["percent"]/maximum
-            _text(layout, c["label"], 4, cy-1.7, 27, font)
+            cy = y + 8 + (i + 0.5) * step
+            right = 32 + ((split - 46) * c["percent"] / maximum if maximum > 0 else 0.0)
+            _text(layout, c["label"], 4, cy - 1.7, 27, font, align="right")
             if right > 32:
-                _polygon(layout, f"Class {c['value']}", [(32,cy-1.3),(right,cy-1.3),
-                         (right,cy+1.3),(32,cy+1.3)], c["color"])
-            _text(layout, f"{c['percent']:.2f}", right+.4, cy-1.7, 10, font)
+                _polygon(
+                    layout,
+                    f"Class {c['value']}",
+                    [(32, cy - 1.3), (right, cy - 1.3), (right, cy + 1.3), (32, cy + 1.3)],
+                    c["color"],
+                )
+            _text(layout, f"{c['percent']:.2f}", right + 0.6, cy - 1.7, 11, font, align="left")
     if "profile" in charts:
         profile = summary["profile"]
         values = profile["elevations_m"]
@@ -235,22 +239,30 @@ def analysis_row(layout, summary, width, y, height, large=False):
                 _text(layout, f"{profile['distance_km']*f:.1f}", px-7, bottom+1, 14, font)
 
 
-def _polygon(layout, name, points, color):
+def _polygon(layout, name, points, color, outline_color=None, outline_width=0.14):
     from qgis.core import QgsLayoutItemPolygon, QgsFillSymbol
     from qgis.PyQt.QtCore import QPointF
     from qgis.PyQt.QtGui import QPolygonF
 
     item = QgsLayoutItemPolygon(QPolygonF([QPointF(x, y) for x, y in points]), layout)
-    item.setSymbol(QgsFillSymbol.createSimple({"color": color, "outline_style": "no"}))
+    props = {"color": color, "outline_style": "no"}
+    if outline_color:
+        props = {
+            "color": color,
+            "outline_color": outline_color,
+            "outline_width": str(outline_width),
+            "outline_style": "solid",
+        }
+    item.setSymbol(QgsFillSymbol.createSimple(props))
     item.setId(name)
     layout.addLayoutItem(item)
 
 
-def _text(layout, text, x, y, width, size=7, color="#26394d", bold=False):
+def _text(layout, text, x, y, width, size=7, color="#26394d", bold=False, align="center"):
     from .layout import _add_label
 
     rect = {"x_mm": x, "y_mm": y, "width_mm": width, "height_mm": 5}
-    _add_label(layout, text, rect, size, align="center", color=color, bold=bold)
+    _add_label(layout, text, rect, size, align=align, color=color, bold=bold)
 
 
 def donut(layout, summary, x, y):
