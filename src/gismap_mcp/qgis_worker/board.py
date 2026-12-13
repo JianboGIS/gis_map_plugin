@@ -88,41 +88,10 @@ def bars_label_width(classes, span: float, separate_bars: bool) -> float:
     return round(max(15.0, min(24.0, span * 0.34, widest + 2.4)), 2)
 
 
-def _polish_layout_legends(layout) -> None:
-    """Replace QGIS's default 0-mm cosmetic raster swatch pen with a 0.15 mm stroke."""
-    try:
-        from qgis.core import QgsLayoutItemLegend
-        from qgis.PyQt.QtGui import QColor
-    except Exception:
-        return
-    if layout is None or not hasattr(layout, "items"):
-        return
-    border = QColor("#5f6c72")
-    for item in layout.items():
-        if not isinstance(item, QgsLayoutItemLegend):
-            continue
-        for setter, value in (
-            ("setDrawRasterStroke", True),
-            ("setRasterStrokeWidth", 0.15),
-            ("setRasterStrokeColor", border),
-        ):
-            method = getattr(item, setter, None)
-            if method is not None:
-                try:
-                    method(value)
-                except Exception:
-                    pass
-        try:
-            item.refresh()
-        except Exception:
-            pass
-
-
 def draw(layout, preset, rect, summary, config):
     from .layout import _add_label, _size, _text_format, cjk_font
     from .map_charts import _line, _polygon
 
-    _polish_layout_legends(layout)
     order = config["modules"]
     steps = config.get("steps", [])
     side = config["placement"] == "right"
@@ -133,6 +102,10 @@ def draw(layout, preset, rect, summary, config):
     track = "#edf2f5"
     accent = summary["accent"]
     width, height = preset.width_mm, preset.height_mm
+    compact_page = width <= 95.0
+    heading_pt = float(preset.panel_label_pt or (8.0 if compact_page else 8.5))
+    body_pt = (6.8 if en else 6.6) if compact_page else 7.0
+    header_pt = 6.4 if compact_page else 6.8
     stack = not side and width < 55 * len(order) + 6
     gap = 5.0 if side else (3.5 if stack else 6.0)
     x, y = (width + 1, rect["y_mm"]) if side else (6, height - 3.5)
@@ -180,19 +153,20 @@ def draw(layout, preset, rect, summary, config):
     layout.pageCollection().pages()[0].setPageSize(_size(width, height))
     sections = []
 
-    def text(value, dx, dy, wide, pt=7, bold=False, align="left", color=ink):
+    def text(value, dx, dy, wide, pt=None, bold=False, align="left", color=ink):
+        size_pt = body_pt if pt is None else pt
         item = _add_label(
             layout,
             value,
             {"x_mm": x + dx, "y_mm": y + dy, "width_mm": wide, "height_mm": 5},
-            pt,
+            size_pt,
             align=align,
             color=color,
             bold=bold,
         )
         if en:
             item.setTextFormat(
-                _text_format(cjk_font(pt, bold=bold, family="Arial"), color)
+                _text_format(cjk_font(size_pt, bold=bold, family="Arial"), color)
             )
         item.setId(f"board-{key}-{dx}-{dy}")
 
@@ -223,7 +197,7 @@ def draw(layout, preset, rect, summary, config):
         }
         sections.append(section)
         heading = headings[key] if key in headings else config["plots"][key]["title"]
-        text(f"{panel}  {heading}", 0, 0, span, 8.5, True)
+        text(f"{panel}  {heading}", 0, 0, span, heading_pt, True)
         if key == "summary":
             series = summary["west_to_east_km2"]
             peak = max(series)
@@ -253,9 +227,9 @@ def draw(layout, preset, rect, summary, config):
         elif key == "bars":
             label_width = bars_label_width(classes, span, separate_bars)
             bar_max = span if separate_bars else max(10.0, span - 30.0 - label_width)
-            text("Class" if en else "类别", 0, 5.0, label_width, 6.8, color=muted)
-            text("km²", span - 30, 5.0, 17, 6.8, align="right", color=muted)
-            text("%", span - 13, 5.0, 13, 6.8, align="right", color=muted)
+            text("Class" if en else "类别", 0, 5.0, label_width, header_pt, color=muted)
+            text("km²", span - 30, 5.0, 17, header_pt, align="right", color=muted)
+            text("%", span - 13, 5.0, 13, header_pt, align="right", color=muted)
             rule("header", 0, 9.2, span, 0.2, "#99aab4")
             max_pct = max(c["percent"] for c in classes)
             for i, c in enumerate(classes):

@@ -108,7 +108,8 @@ def render_plot(layout, section, text, rule, line, polygon):
     """Draw at final print size. All coordinates below are millimetres."""
     data, kind = section["plot"], section["module"]
     x, y, span = section["x_mm"], section["y_mm"], section["width_mm"]
-    left, right, top, bottom = 10.5, span - 4.0, 11.5, section["height_mm"] - 10.0
+    left = 9.5 if span < 50.0 else 10.5
+    right, top, bottom = span - 4.0, 11.5, section["height_mm"] - 10.0
     xmin, xmax, ymin, ymax = data["bounds"]
     ink, fill = "#215c74", "#b7d9dc"
     axis_ink, muted = "#26414f", "#4a5d68"

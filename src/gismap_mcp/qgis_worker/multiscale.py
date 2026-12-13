@@ -22,11 +22,16 @@ def detail_grid(preset, count):
         cells[0]["row_span"] = rows
         for i, cell in enumerate(cells[1:]):
             cell.update(row=i%2, col=2+i//2)
+    page_w = float(preset.page.get("width_mm", 180))
+    if page_w <= 130:
+        target_h = 132 if count == 1 else 165
+    else:
+        target_h = 148 if count == 1 else 195
     return replace(
         preset, columns=columns, rows=rows, map_cells=tuple(cells),
         map={**preset.map, "detail_colors": colors[:count]},
         panel_labels=tuple(f"({chr(97+i)})" for i in range(count+1)),
-        page={**preset.page, "height_mm": 148 if count == 1 else 195},
+        page={**preset.page, "height_mm": target_h},
     )
 
 
