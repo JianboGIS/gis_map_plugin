@@ -2,7 +2,13 @@
 from pathlib import Path
 
 import pytest
-from tests.test_cartography_integration import CITIES, backend, qgis_installation, sample_data, tools  # noqa: F401
+from tests import test_cartography_integration as cartography
+
+CITIES = cartography.CITIES
+backend = cartography.backend
+qgis_installation = cartography.qgis_installation
+sample_data = cartography.sample_data
+tools = cartography.tools
 
 pytestmark = pytest.mark.integration
 

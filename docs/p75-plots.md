@@ -37,8 +37,9 @@ Built-in map-derived modules `summary` (west-to-east area profile), `bars`
 
 ### Violin KDE (`violin`)
 - Uses Gaussian kernel density estimation (`gaussian_kde_profile`) evaluated on
-  a 49-point grid over `[min, max]` (with automatic 512-bin fine aggregation for
-  `n > 4096` up to `100,000` samples).
+  a 49-point grid over `[min, max]`. Each grid point uses all observations
+  in blocks of 4,096, up to 100,000 per group. A bandwidth much smaller than
+  the grid spacing can still hide peaks between plotted samples.
 - Explicit bandwidth selection:
   - `"silverman"` (default): $h = 0.9 \min(\hat{\sigma}, \text{IQR}/1.34) n^{-1/5}$.
   - Zero-IQR non-constant fallback (`bandwidth_method="silverman_std_fallback"`):

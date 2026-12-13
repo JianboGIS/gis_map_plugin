@@ -139,6 +139,14 @@ Use `list_cartography_presets(category="journal")` for the 600 DPI journal
 layouts. Choose `journal_study_area` for a DEM with separate boundary and
 hillshade layers. Clip the display DEM first if surrounding terrain is unwanted.
 Use `journal_detail_pair` with `panel_extents=[None, site_a, site_b]` in map CRS.
+Supply one to six detail extents at 180 mm. Check each detail's `leader` record.
+When `reason="no_clear_path"`, match the colored frames or reorder the details.
+For a locator, supply a regional layer and set `locator={"auto":true,"layers":[1]}`
+when the regional layer is second. Check `layout.maps[0].locator.visible` before
+describing the inset as present. Confirm that the regional features cover the study area.
+Use `map_statistics.board.plots` with `scatter.regression="linear"`,
+`violin.groups` or `histogram.colors` for measured data supplied by the caller.
+Do not infer observations or interval meanings from map colors.
 For comparable dates or scenarios use `quality_loop={"purpose":"series","dpi":600}`
 with one nonempty `panel_layers` list and caption per panel, in row-major order.
 The corresponding presets are `journal_series_2`, `journal_series_3`,

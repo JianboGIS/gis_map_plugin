@@ -221,8 +221,8 @@ def render_plot(layout, section, text, rule, line, polygon):
     y_ticks = (ymin, (ymin + ymax) / 2.0, ymax)
     y_tick_strs = [format_tick(v) for v in y_ticks]
     max_ytick_w = max(estimate_text_mm(t, tick_pt) for t in y_tick_strs)
-    left = round(max(9.5, min(15.5, max_ytick_w + 2.4)), 2)
-    right = span - 3.6
+    left = round(max(10.5, min(15.5, max_ytick_w + 2.4)), 2)
+    right = span - 4.0
     top = 11.8
     bottom = height - 10.4
 

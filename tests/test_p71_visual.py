@@ -208,7 +208,9 @@ def test_bars_label_width_adapts_to_cjk_and_separate_modes():
     en_classes = [{"label": "Very high suitability"}]
     assert bars_label_width(zh_classes, 77.0, False) == 15.0
     assert bars_label_width(en_classes, 77.0, False) == 24.0
-    assert bars_label_width(zh_classes, 52.0, True) == 22.0
+    # P7.5 starts the numeric column 31.5 mm from the right edge.
+    # Keep a full millimetre between its box and the label, including CJK.
+    assert bars_label_width(zh_classes, 52.0, True) == 52.0 - 31.5 - 1.0
 
 
 def test_render_plot_centers_xlabel_adds_midpoint_tick_and_safe_strokes():

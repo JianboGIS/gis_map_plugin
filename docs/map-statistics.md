@@ -58,12 +58,14 @@ labels for each. These series are independent of the map extent.
 
 | Module | Data fields |
 | --- | --- |
-| histogram | Equally spaced ascending `edges` and integer `counts` for 1–40 bins |
-| scatter | Equal-length `x`, `y` vectors of up to 256 finite values |
+| histogram | Equally spaced ascending `edges` and integer `counts` for 1–40 bins. Optional `colors` supplies one hex color per bin |
+| scatter | Equal-length `x`, `y` vectors of up to 256 finite values. Optional `regression="linear"` fits an ordinary least-squares line |
+| violin | Raw samples in `groups`. Set `bandwidth` to `silverman`, `scott` or a positive value in the measurement units |
 | error | As for scatter, with absolute `low`, `high` bounds and an `interval` label defining them |
 | time | Strictly increasing numeric `x` and corresponding `y` values. Optional interval as above |
 | box | `groups` maps up to five short names to raw sample arrays. Whiskers are minimum and maximum. Boxes show the quartiles and median |
 
+See [plot statistics and validation](p75-plots.md) for numerical conventions.
 The QGIS project contains editable shapes, lines, and labels. Inspect
 `layout.map_statistics.sections` for panel geometry and plot data.
 Run `scripts/phase7_boards.py` with the CZT results directory as its argument

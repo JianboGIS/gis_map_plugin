@@ -9,7 +9,11 @@ bench = runpy.run_path(str(Path(__file__).parents[1] / "scripts/p75_benchmark.py
 def test_matrix():
     old, full = [dict(bench["cases"](list("abcd"), flag)) for flag in (True, False)]
     assert full.keys() - old.keys() == {"auto", "override", "new"}
-    assert all(full[k] == v for k, v in old.items())
+    for key, job in old.items():
+        if key in ("detail4", "detail5", "detail6"):
+            assert job["quality_loop"]["print_width_mm"] == 200
+            job["quality_loop"]["print_width_mm"] = 180
+        assert full[key] == job
     assert {
         len(v["panel_extents"]) - 1 for v in old.values() if "panel_extents" in v
     } == set(range(1, 7))
@@ -38,3 +42,12 @@ def test_unrelated_error_does_not_pass_conflict():
     }
     bench["check"](row, None)
     assert row["errors"]
+
+
+def test_leader_crossing_and_tangency():
+    rect = dict(x_mm=2, y_mm=3, width_mm=4, height_mm=5)
+    crosses = bench["crosses_frame"]
+    assert crosses((8, 5), (0, 5), rect)
+    assert crosses((3, 0), (3, 9), rect)
+    assert not crosses((1, 2), (2, 3), rect)
+    assert not crosses((1, 8), (7, 8), rect)

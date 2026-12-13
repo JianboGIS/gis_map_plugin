@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 
 import numpy as np
 import pytest
@@ -143,6 +142,22 @@ def test_scatter_without_regression_preserves_existing_contract():
     assert "regression" not in plot
     assert "slope" not in plot
     assert "r_squared" not in plot
+
+
+def test_violin_unit_invariance_and_narrow_peaks():
+    from gismap_mcp.qgis_worker.plot_stats import gaussian_kde_profile, format_tick
+
+    for method in ("silverman", "scott"):
+        normal = gaussian_kde_profile([0, 1, 2], bandwidth=method)
+        tiny = gaussian_kde_profile([0, 1e-13, 2e-13], bandwidth=method)
+        assert not tiny["degenerate"]
+        assert tiny["bandwidth"] * 1e13 == pytest.approx(normal["bandwidth"])
+        assert tiny["density"] == pytest.approx(normal["density"])
+    assert float(format_tick(1e-13)) > 0
+    peaks = gaussian_kde_profile([0, 1] * 2500, bandwidth=1e-5)
+    assert not peaks["degenerate"]
+    assert peaks["density"][0] == peaks["density"][-1] == 1
+    assert peaks["density"][24] == 0
 
 
 def test_violin_kde_bandwidth_and_degenerate_cases():

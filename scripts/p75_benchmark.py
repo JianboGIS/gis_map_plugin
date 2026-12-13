@@ -145,13 +145,27 @@ def cases(paths, baseline):
         yield (
             f"detail{n}",
             dict(
-                base(180 if n <= 3 else 200, "zh", "journal_detail_pair"),
+                base(200 if baseline and n > 3 else 180, "zh", "journal_detail_pair"),
                 panel_extents=[None, *boxes[:n]],
             ),
         )
 
 
-def check(row, root):
+def crosses_frame(start, end, rect):
+    """Clip a segment to the open frame interior, ignoring tangencies."""
+    lo, hi = 0.0, 1.0
+    for a, b, axis, size in zip(start, end, ("x_mm", "y_mm"), ("width_mm", "height_mm")):
+        low, high = rect[axis], rect[axis] + rect[size]
+        if a == b:
+            if not low < a < high:
+                return False
+            continue
+        t0, t1 = sorted(((low - a) / (b - a), (high - a) / (b - a)))
+        lo, hi = max(lo, t0), min(hi, t1)
+    return lo < hi
+
+
+def check(row, root, *, baseline=False):
     import xml.etree.ElementTree as ET
     from zipfile import ZipFile
 
@@ -218,6 +232,19 @@ def check(row, root):
             "links",
         )
         for m, b in zip(maps[1:], boxes[1:]):
+            if not baseline:
+                leader = m.get("leader", {})
+                if leader.get("visible"):
+                    points = leader["points_mm"]
+                    require(len(points) >= 2, "empty leader")
+                    for other in maps[1:]:
+                        if other is not m:
+                            require(not any(
+                                crosses_frame(a, z, other["rect_mm"])
+                                for a, z in zip(points, points[1:])
+                            ), f'{m["name"]} crosses {other["name"]}')
+                else:
+                    require(leader.get("reason") == "no_clear_path", "unexplained omission")
             a = np.array(m["extent"])
             require(
                 np.allclose(a[:2] + a[2:], np.add(b[:2], b[2:]), rtol=0, atol=0.01)
@@ -353,7 +380,7 @@ def main():
                     row["width"] = (
                         float(PdfReader(pdf).pages[0].mediabox.width) * 25.4 / 72
                     )
-                check(row, root)
+                check(row, root, baseline=baseline)
             except Exception as exc:  # noqa: BLE001 - record each independent case
                 row["errors"].append(repr(exc))
             print(name, row["errors"], flush=True)

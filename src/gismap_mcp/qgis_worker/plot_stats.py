@@ -93,8 +93,6 @@ def _silverman_bandwidth(values: np.ndarray, q25: float, q75: float) -> tuple[fl
     else:
         return 0.0, "degenerate"
     bw = 0.9 * scale * (n ** (-0.2))
-    span = float(np.max(values) - np.min(values))
-    bw = max(bw, max(1e-9, span * 1e-4))
     return float(bw), method
 
 
@@ -105,8 +103,6 @@ def _scott_bandwidth(values: np.ndarray) -> tuple[float, str]:
     if std <= 0.0:
         return 0.0, "degenerate"
     bw = 1.06 * std * (n ** (-0.2))
-    span = float(np.max(values) - np.min(values))
-    bw = max(bw, max(1e-9, span * 1e-4))
     return float(bw), "scott"
 
 
@@ -116,16 +112,13 @@ def _evaluate_gaussian_kde(
     """Evaluate a 1-D Gaussian KDE at ``grid`` with explicit ``bandwidth``."""
     n = values.size
     inv_norm = 1.0 / (bandwidth * math.sqrt(2.0 * math.pi))
-    if n <= 4096:
-        diff = (grid[:, None] - values[None, :]) / bandwidth
-        return np.mean(np.exp(-0.5 * diff * diff), axis=1) * inv_norm
-    # For large samples (up to 100,000), bin onto a fine 512-bin grid before Gaussian summation
-    vmin, vmax = float(np.min(values)), float(np.max(values))
-    hist_counts, hist_edges = np.histogram(values, bins=512, range=(vmin, vmax))
-    centers = 0.5 * (hist_edges[:-1] + hist_edges[1:])
-    weights = hist_counts.astype(np.float64) / float(n)
-    diff = (grid[:, None] - centers[None, :]) / bandwidth
-    return (np.exp(-0.5 * diff * diff) @ weights) * inv_norm
+    # Moving observations to bin centres can erase modes narrower than a bin.
+    # Sum exact contributions in bounded blocks instead.
+    total = np.zeros_like(grid, dtype=np.float64)
+    for start in range(0, n, 4096):
+        diff = (grid[:, None] - values[None, start:start + 4096]) / bandwidth
+        total += np.exp(-0.5 * diff * diff).sum(axis=1)
+    return total / n * inv_norm
 
 
 def gaussian_kde_profile(
@@ -187,7 +180,7 @@ def gaussian_kde_profile(
             "max_density": 0.0,
         }
 
-    if math.isclose(vmin, vmax, rel_tol=0.0, abs_tol=1e-12):
+    if vmin == vmax:
         return {
             "n": n,
             "dropped_nonfinite": dropped,
@@ -249,7 +242,7 @@ def gaussian_kde_profile(
 
 def format_tick(value: float) -> str:
     """Format an axis tick value concisely without negative zero or noisy exponents."""
-    v = 0.0 if abs(value) < 1e-12 else float(value)
+    v = 0.0 if value == 0 else float(value)
     av = abs(v)
     if av >= 1e6:
         return f"{v / 1e6:.3g}M"
@@ -260,7 +253,7 @@ def format_tick(value: float) -> str:
 
 def format_x_tick(value: float) -> str:
     """Format an x-axis tick value preserving 4-digit years and concise decimals."""
-    v = 0.0 if abs(value) < 1e-12 else float(value)
+    v = 0.0 if value == 0 else float(value)
     av = abs(v)
     if av >= 1e6:
         return f"{v / 1e6:.3g}M"

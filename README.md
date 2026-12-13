@@ -3,6 +3,10 @@
 Try the [synthetic map API example, PDF report and verification checklist](docs/synthetic-maps.md)
 with a local QGIS installation and no external datasets.
 
+For editable journal figures, see [statistical plots](docs/p75-plots.md),
+[locator and detail maps](docs/p75-multiscale.md) and the
+[offline print verification examples](docs/p75-benchmark.md).
+
 Publication-grade GIS analysis and journal cartography for **QGIS**, exposed
 through the Model Context Protocol (MCP). GISMap runs real QGIS Processing
 algorithms headlessly (PyQGIS worker, qgis_process), writes editable .qgz
