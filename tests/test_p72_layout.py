@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from gismap_mcp.qgis_worker.layout import _legend_opening
 from gismap_mcp.qgis_worker.layout_furniture import (
