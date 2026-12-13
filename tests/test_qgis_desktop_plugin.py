@@ -19,7 +19,10 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from qgis_desktop_plugin.gismap_bridge import PLUGIN_VERSION, classFactory
-from qgis_desktop_plugin.gismap_bridge.actions import DesktopActionRouter, _desktop_environment
+from qgis_desktop_plugin.gismap_bridge.actions import (
+    DesktopActionRouter,
+    _desktop_environment,
+)
 from qgis_desktop_plugin.gismap_bridge.bridge_server import (
     BridgeConfig,
     BridgeError,
@@ -43,8 +46,17 @@ def http(server, method="GET", path="/health", body=None, headers=None):
 
 def rpc(server, action, params=None):
     return http(
-        server, "POST", "/rpc",
-        json.dumps({"jsonrpc": "2.0", "id": "request-1", "action": action, "params": params if params is not None else {}}),
+        server,
+        "POST",
+        "/rpc",
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": "request-1",
+                "action": action,
+                "params": params if params is not None else {},
+            }
+        ),
         {"Content-Type": "application/json", "Authorization": f"Bearer {server.token}"},
     )
 
@@ -53,7 +65,9 @@ def rpc(server, action, params=None):
 def conf(tmp_path, monkeypatch):
     monkeypatch.setenv("GISMAP_BRIDGE_HOST", "127.0.0.1")
     monkeypatch.setenv("GISMAP_BRIDGE_PORT", "0")
-    monkeypatch.setenv("GISMAP_BRIDGE_STATE_FILE", str(tmp_path / "state" / "bridge.json"))
+    monkeypatch.setenv(
+        "GISMAP_BRIDGE_STATE_FILE", str(tmp_path / "state" / "bridge.json")
+    )
     monkeypatch.delenv("GISMAP_BRIDGE_ALLOW_REMOTE", raising=False)
     monkeypatch.delenv("GISMAP_BRIDGE_TOKEN", raising=False)
     monkeypatch.delenv("GISMAP_BRIDGE_AUTOSTART", raising=False)
@@ -71,7 +85,12 @@ def server(conf):
 
 
 def test_metadata():
-    path = Path(__file__).resolve().parents[1] / "qgis_desktop_plugin" / "gismap_bridge" / "metadata.txt"
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "qgis_desktop_plugin"
+        / "gismap_bridge"
+        / "metadata.txt"
+    )
     metadata = configparser.ConfigParser()
     metadata.read(path, encoding="utf-8")
     general = metadata["general"]
@@ -202,7 +221,10 @@ def test_discovery_cleanup_preserves_new_server(conf):
         first.start()
         second.start()
         first.stop()
-        assert json.loads(second.state_path.read_text(encoding="utf-8"))["token"] == second.token
+        assert (
+            json.loads(second.state_path.read_text(encoding="utf-8"))["token"]
+            == second.token
+        )
     finally:
         first.stop()
         second.stop()
@@ -215,7 +237,9 @@ def test_token_precedence(conf, monkeypatch):
     assert BridgeHTTPServer(conf, None, lambda callback: callback()).token == "explicit"
 
 
-@pytest.mark.parametrize("authorization", [None, "Bearer incorrect", "Basic token", "Bearer caf\u00e9"])
+@pytest.mark.parametrize(
+    "authorization", [None, "Bearer incorrect", "Basic token", "Bearer caf\u00e9"]
+)
 def test_unauthorized(server, authorization):
     headers = {"Content-Type": "application/json"}
     if authorization is not None:
@@ -371,7 +395,9 @@ class FakeProject:
         return FakeCrs()
 
     def layerTreeRoot(self):
-        return SimpleNamespace(findLayer=lambda key: SimpleNamespace(isVisible=lambda: True))
+        return SimpleNamespace(
+            findLayer=lambda key: SimpleNamespace(isVisible=lambda: True)
+        )
 
     def mapLayers(self):
         return self.layers
@@ -390,7 +416,9 @@ class FakeProject:
         del self.layers[key]
 
     def layoutManager(self):
-        return SimpleNamespace(layoutByName=lambda name: self.layout if name == "Test layout" else None)
+        return SimpleNamespace(
+            layoutByName=lambda name: self.layout if name == "Test layout" else None
+        )
 
     def read(self, filename):
         self.filename = filename
@@ -447,7 +475,9 @@ def desktop(monkeypatch):
     package.core = core
     monkeypatch.setitem(sys.modules, "qgis", package)
     monkeypatch.setitem(sys.modules, "qgis.core", core)
-    iface = SimpleNamespace(mapCanvas=lambda: canvas, openLayoutDesigner=opened_layouts.append)
+    iface = SimpleNamespace(
+        mapCanvas=lambda: canvas, openLayoutDesigner=opened_layouts.append
+    )
     return iface, project, canvas, opened_layouts
 
 
@@ -523,7 +553,9 @@ def test_live_actions_are_dispatched_on_the_main_thread(conf, desktop, tmp_path)
                 "project_path": "already-open.qgz", "project_crs": "EPSG:4326",
                 "extent": [-180, -90, 180, 90], "scale": 42.0, "layers": [],
             }
-            first = call("desktop_sync_layer", {"path": str(vector), "style_path": str(style)})
+            first = call(
+                "desktop_sync_layer", {"path": str(vector), "style_path": str(style)}
+            )
             assert first["zoomed"] and first["type"] == "vector"
             assert project.mapLayer(first["id"]).styled == str(style)
             assert call("desktop_get_state")["extent"] == [10, 20, 30, 40]
@@ -545,21 +577,54 @@ def test_live_actions_are_dispatched_on_the_main_thread(conf, desktop, tmp_path)
             assert call("desktop_zoom_to", {
                 "bbox": [1, 2, 3, 4], "crs": "EPSG:3857",
             })["extent"] == [2, 4, 6, 8]
-            assert call("desktop_zoom_to", {"layer_id": second["id"]})["extent"] == [10, 20, 30, 40]
-            assert call("desktop_zoom_to", {"layer_name": "renamed"})["extent"] == [10, 20, 30, 40]
-            assert call("desktop_zoom_to", {"full_extent": True})["extent"] == [-180, -90, 180, 90]
-            assert call("desktop_refresh_canvas", {"layout_name": "Test layout"})["layout_opened"]
+            assert call("desktop_zoom_to", {"layer_id": second["id"]})["extent"] == [
+                10,
+                20,
+                30,
+                40,
+            ]
+            assert call("desktop_zoom_to", {"layer_name": "renamed"})["extent"] == [
+                10,
+                20,
+                30,
+                40,
+            ]
+            assert call("desktop_zoom_to", {"full_extent": True})["extent"] == [
+                -180,
+                -90,
+                180,
+                90,
+            ]
+            assert call("desktop_refresh_canvas", {"layout_name": "Test layout"})[
+                "layout_opened"
+            ]
             assert opened_layouts == [project.layout]
-            assert call("desktop_load_project", {"path": str(qgs)})["project_path"] == str(qgs)
-            delegated = call("buffer_layer", {"input_path": str(vector), "sync_to_canvas": True})
-            assert delegated["buffered"] and delegated["synced_layers"][0]["type"] == "raster"
+            assert call("desktop_load_project", {"path": str(qgs)})[
+                "project_path"
+            ] == str(qgs)
+            delegated = call(
+                "buffer_layer", {"input_path": str(vector), "sync_to_canvas": True}
+            )
+            assert (
+                delegated["buffered"]
+                and delegated["synced_layers"][0]["type"] == "raster"
+            )
             assert second["id"] in project.layers
             assert vector.read_text(encoding="utf-8") == "test file"
             assert canvas.refreshes >= 8
             assert call("unknown", error="UNKNOWN_ACTION") == {}
             assert call("ping", [], error="INVALID_PARAMS") == {}
-            assert call("desktop_zoom_to", {"bbox": [0, 0]}, error="INVALID_PARAMS") == {}
-            assert call("desktop_sync_layer", {"path": str(tmp_path / "missing.tif")}, error="ACTION_ERROR") == {}
+            assert (
+                call("desktop_zoom_to", {"bbox": [0, 0]}, error="INVALID_PARAMS") == {}
+            )
+            assert (
+                call(
+                    "desktop_sync_layer",
+                    {"path": str(tmp_path / "missing.tif")},
+                    error="ACTION_ERROR",
+                )
+                == {}
+            )
     finally:
         server.stop()
 
@@ -571,7 +636,13 @@ def test_environment_fallback(monkeypatch):
     assert result["backend_mode"] == "desktop"
     assert result["active_project_path"] == ""
     assert result["canvas_layer_count"] == 0
-    assert {"qgis_version", "proj_version", "gdal_version", "processing_providers", "chinese_fonts"} <= result.keys()
+    assert {
+        "qgis_version",
+        "proj_version",
+        "gdal_version",
+        "processing_providers",
+        "chinese_fonts",
+    } <= result.keys()
 
 
 @pytest.mark.parametrize(
@@ -595,7 +666,9 @@ def test_desktop_environment_detects_cjk_fonts(monkeypatch, desktop, qt6, family
     assert report["layout_font_family"] == family
 
 
-def test_sync_layer_replaces_symlinked_source_and_preserves_provider_uris(desktop, tmp_path):
+def test_sync_layer_replaces_symlinked_source_and_preserves_provider_uris(
+    desktop, tmp_path
+):
     iface, project, _, _ = desktop
     vector = tmp_path / "input.geojson"
     vector.touch()
@@ -604,11 +677,15 @@ def test_sync_layer_replaces_symlinked_source_and_preserves_provider_uris(deskto
         alias.symlink_to(vector)
     except OSError as exc:
         if getattr(exc, "winerror", None) == 1314:
-            pytest.skip("Creating symlinks requires Developer Mode or elevated privileges")
+            pytest.skip(
+                "Creating symlinks requires Developer Mode or elevated privileges"
+            )
         raise
 
     linked = project.addMapLayer(FakeVector(str(alias), "input", "ogr"))
-    selected = project.addMapLayer(FakeVector(f"{vector}|layername=selected", "input", "ogr"))
+    selected = project.addMapLayer(
+        FakeVector(f"{vector}|layername=selected", "input", "ogr")
+    )
     memory = project.addMapLayer(FakeVector("Point?crs=EPSG:4326", "input", "memory"))
     result = DesktopActionRouter(iface).dispatch("desktop_sync_layer", {
         "path": str(vector), "replace_existing": True, "zoom_to": False,
@@ -637,7 +714,9 @@ def test_real_layout_delegation_isolates_project(monkeypatch, desktop):
     monkeypatch.setitem(sys.modules, headless.__name__, headless)
     router = DesktopActionRouter(iface)
     for action in ("create_map_layout", "export_map"):
-        assert router.dispatch(action, {"project_path": "separate.qgz"}) == {"isolated": True}
+        assert router.dispatch(action, {"project_path": "separate.qgz"}) == {
+            "isolated": True
+        }
         assert calls[-2:] == [(action, {"project_path": "separate.qgz"}), "close"]
     assert project.fileName() == "already-open.qgz"
 

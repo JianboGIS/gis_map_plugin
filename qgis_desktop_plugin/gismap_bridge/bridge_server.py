@@ -109,8 +109,12 @@ class QtMainThreadInvoker:
 
 @dataclass
 class BridgeConfig:
-    host: str = field(default_factory=lambda: os.environ.get("GISMAP_BRIDGE_HOST", "127.0.0.1"))
-    port: int = field(default_factory=lambda: int(os.environ.get("GISMAP_BRIDGE_PORT", "18765")))
+    host: str = field(
+        default_factory=lambda: os.environ.get("GISMAP_BRIDGE_HOST", "127.0.0.1")
+    )
+    port: int = field(
+        default_factory=lambda: int(os.environ.get("GISMAP_BRIDGE_PORT", "18765"))
+    )
     token: str | None = field(default=None, repr=False)
     state_file: str | Path = field(
         default_factory=lambda: os.environ.get(
@@ -181,13 +185,18 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self._method_not_allowed()
             return
         self._send_json(
-            code, _error_payload(None, "BRIDGE_PROTOCOL_ERROR", message or "Invalid HTTP request")
+            code,
+            _error_payload(
+                None, "BRIDGE_PROTOCOL_ERROR", message or "Invalid HTTP request"
+            ),
         )
 
     def _method_not_allowed(self):
         allow = "GET" if self.path.partition("?")[0] == "/health" else "POST"
         self._send_json(
-            405, _error_payload(None, "BRIDGE_PROTOCOL_ERROR", "Method not allowed"), allow=allow
+            405,
+            _error_payload(None, "BRIDGE_PROTOCOL_ERROR", "Method not allowed"),
+            allow=allow,
         )
 
     def do_GET(self):
@@ -216,7 +225,10 @@ class _RequestHandler(BaseHTTPRequestHandler):
             provided.encode("utf-8"), bridge.token.encode("utf-8")
         ):
             self._send_json(
-                401, _error_payload(None, "BRIDGE_UNAUTHORIZED", "Invalid or missing bearer token")
+                401,
+                _error_payload(
+                    None, "BRIDGE_UNAUTHORIZED", "Invalid or missing bearer token"
+                ),
             )
             return
 
@@ -224,7 +236,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
         try:
             request = self._read_request(bridge.config.max_body_bytes)
             request_id = request.get("id")
-            if isinstance(request_id, bool) or not isinstance(request_id, (str, int, type(None))):
+            if isinstance(request_id, bool) or not isinstance(
+                request_id, (str, int, type(None))
+            ):
                 request_id = None
                 raise ValueError("id must be a string, integer, or null")
             if request.get("jsonrpc") != "2.0" or "id" not in request:
@@ -234,19 +248,27 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 raise ValueError("action must be a non-empty string")
             params = request.get("params", {})
         except (ValueError, RecursionError, TimeoutError) as exc:
-            self._send_json(400, _error_payload(request_id, "BRIDGE_PROTOCOL_ERROR", str(exc)))
+            self._send_json(
+                400, _error_payload(request_id, "BRIDGE_PROTOCOL_ERROR", str(exc))
+            )
             return
 
         try:
             result = bridge._dispatch(self.server.stopping, action, params)
-            self._send_json(200, {"jsonrpc": "2.0", "id": request_id, "ok": True, "result": result})
+            self._send_json(
+                200, {"jsonrpc": "2.0", "id": request_id, "ok": True, "result": result}
+            )
         except BridgeError as exc:
-            self._send_json(200, _error_payload(request_id, exc.code, str(exc), exc.details))
+            self._send_json(
+                200, _error_payload(request_id, exc.code, str(exc), exc.details)
+            )
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             LOGGER.debug("HTTP client disconnected while receiving a bridge response")
         except Exception:
             LOGGER.exception("Unexpected failure handling a desktop bridge request")
-            self._send_json(500, _error_payload(request_id, "ACTION_ERROR", "Internal bridge error"))
+            self._send_json(
+                500, _error_payload(request_id, "ACTION_ERROR", "Internal bridge error")
+            )
 
     def _read_request(self, max_body_bytes):
         if self.headers.get_content_type() != "application/json":
@@ -261,7 +283,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
             raise ValueError("A valid Content-Length header is required")
         length = int(lengths[0])
         if not 0 < length <= max_body_bytes:
-            raise ValueError(f"Body length must be between 1 and {max_body_bytes} bytes")
+            raise ValueError(
+                f"Body length must be between 1 and {max_body_bytes} bytes"
+            )
         body = self.rfile.read(length)
         if len(body) != length:
             raise ValueError("Incomplete request body")
@@ -283,9 +307,13 @@ class BridgeHTTPServer:
         self._state_path = Path(config.state_file).expanduser().absolute()
         self._token = config.token
         if self._token is None:
-            self._token = os.environ.get("GISMAP_BRIDGE_TOKEN") or secrets.token_urlsafe(32)
+            self._token = os.environ.get(
+                "GISMAP_BRIDGE_TOKEN"
+            ) or secrets.token_urlsafe(32)
         if not self._token or any(not 33 <= ord(char) <= 126 for char in self._token):
-            raise ValueError("The bearer token must contain visible ASCII characters only")
+            raise ValueError(
+                "The bearer token must contain visible ASCII characters only"
+            )
 
     @property
     def state_path(self):
@@ -320,7 +348,9 @@ class BridgeHTTPServer:
                 return
             host = self.config.host.lower()
             if host not in LOOPBACK_HOSTS and not self.config.allow_remote:
-                raise ValueError("The bridge only binds to loopback unless allow_remote is enabled")
+                raise ValueError(
+                    "The bridge only binds to loopback unless allow_remote is enabled"
+                )
             if not 0 <= self.config.port <= 65535 or self.config.max_body_bytes <= 0:
                 raise ValueError("Invalid bridge port or body size limit")
             bind_host = "127.0.0.1" if host == "localhost" else host
@@ -414,5 +444,7 @@ class BridgeHTTPServer:
                     try:
                         close_router()
                     except Exception:
-                        LOGGER.debug("Ignoring error closing bridge router", exc_info=True)
+                        LOGGER.debug(
+                            "Ignoring error closing bridge router", exc_info=True
+                        )
                 LOGGER.info("Desktop bridge stopped")

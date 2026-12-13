@@ -170,10 +170,17 @@ class MockBridgeHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
         path = self.path.split("?", 1)[0]
         self.config.requests.append(
-            {"method": "GET", "path": path, "headers": dict(self.headers), "payload": None}
+            {
+                "method": "GET",
+                "path": path,
+                "headers": dict(self.headers),
+                "payload": None,
+            }
         )
         if path != "/health":
-            self._json(404, {"ok": False, "error": error_payload("NOT_FOUND", "no route")})
+            self._json(
+                404, {"ok": False, "error": error_payload("NOT_FOUND", "no route")}
+            )
             return
         if self.config.health_delay:
             time.sleep(self.config.health_delay)
@@ -206,7 +213,9 @@ class MockBridgeHandler(BaseHTTPRequestHandler):
             }
         )
         if path != "/rpc":
-            self._json(404, {"ok": False, "error": error_payload("NOT_FOUND", "no route")})
+            self._json(
+                404, {"ok": False, "error": error_payload("NOT_FOUND", "no route")}
+            )
             return
         if self.config.rpc_delay:
             time.sleep(self.config.rpc_delay)
@@ -222,7 +231,10 @@ class MockBridgeHandler(BaseHTTPRequestHandler):
         if not isinstance(payload, dict):
             self._json(
                 400,
-                {"ok": False, "error": error_payload(BRIDGE_PROTOCOL_ERROR, "bad envelope")},
+                {
+                    "ok": False,
+                    "error": error_payload(BRIDGE_PROTOCOL_ERROR, "bad envelope"),
+                },
             )
             return
 
@@ -341,7 +353,9 @@ def bridge():
         server.stop()
 
 
-def make_backend(bridge: MockBridge, tmp_path: Path, **overrides) -> DesktopBridgeBackend:
+def make_backend(
+    bridge: MockBridge, tmp_path: Path, **overrides
+) -> DesktopBridgeBackend:
     options = {
         "host": bridge.host,
         "port": bridge.port,
@@ -564,7 +578,9 @@ def test_auto_discover_false_ignores_state_file(bridge, tmp_path):
 
 def test_rediscovery_after_state_file_change_on_connection_error(bridge, tmp_path):
     state_file = tmp_path / "bridge.json"
-    write_state(state_file, {"host": "127.0.0.1", "port": free_port(), "token": "stale"})
+    write_state(
+        state_file, {"host": "127.0.0.1", "port": free_port(), "token": "stale"}
+    )
     backend = DesktopBridgeBackend(
         state_file=state_file, timeout=0.5, health_timeout=0.5
     )
@@ -600,7 +616,9 @@ def test_health_check_roundtrip_sends_bearer_token(bridge, tmp_path):
     assert payload["protocol_version"] == BRIDGE_PROTOCOL_VERSION
     health_requests = [r for r in bridge.config.requests if r["path"] == "/health"]
     assert health_requests
-    assert health_requests[0]["headers"].get("Authorization") == f"Bearer {SERVER_TOKEN}"
+    assert (
+        health_requests[0]["headers"].get("Authorization") == f"Bearer {SERVER_TOKEN}"
+    )
 
 
 def test_execute_ping_roundtrip(bridge, tmp_path):

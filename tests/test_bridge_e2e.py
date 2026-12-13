@@ -246,7 +246,10 @@ class _FakeHeadlessBackend(QGISBackend):
     def execute(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
         self.calls.append((action, params))
         if action == "check_environment":
-            return {"qgis_version": "3.44.15-Headless", "processing_algorithm_count": 440}
+            return {
+                "qgis_version": "3.44.15-Headless",
+                "processing_algorithm_count": 440,
+            }
         return {"source": "headless", "action": action, "params": params}
 
     def close(self) -> None:
@@ -289,7 +292,9 @@ def live_bridge_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
     def fake_buffer(params: dict[str, Any]) -> dict[str, Any]:
         out = Path(params["output_path"])
-        out.write_text('{"type": "FeatureCollection", "features": []}', encoding="utf-8")
+        out.write_text(
+            '{"type": "FeatureCollection", "features": []}', encoding="utf-8"
+        )
         return {"output_path": str(out), "feature_count": 1}
 
     router = DesktopActionRouter(
@@ -326,7 +331,9 @@ def live_bridge_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         server.stop()
 
 
-def test_e2e_discovery_auth_and_desktop_actions(live_bridge_env, monkeypatch: pytest.MonkeyPatch):
+def test_e2e_discovery_auth_and_desktop_actions(
+    live_bridge_env, monkeypatch: pytest.MonkeyPatch
+):
     """Real DesktopBridgeBackend auto-discovers and drives real BridgeHTTPServer."""
 
     state_file: Path = live_bridge_env["state_file"]
@@ -341,7 +348,9 @@ def test_e2e_discovery_auth_and_desktop_actions(live_bridge_env, monkeypatch: py
     monkeypatch.delenv("GISMAP_BRIDGE_TOKEN", raising=False)
 
     layer_file = tmp_path / "cities.geojson"
-    layer_file.write_text('{"type": "FeatureCollection", "features": []}', encoding="utf-8")
+    layer_file.write_text(
+        '{"type": "FeatureCollection", "features": []}', encoding="utf-8"
+    )
     style_file = tmp_path / "cities.qml"
     style_file.write_text("<qgis/>", encoding="utf-8")
     project_file = tmp_path / "study.qgz"
@@ -382,12 +391,14 @@ def test_e2e_discovery_auth_and_desktop_actions(live_bridge_env, monkeypatch: py
         assert refreshed["refreshed"] is True
         assert refreshed["layout_opened"] is True
 
-        # Convenience wrapper sends project_path; server accepts both path and project_path.
+        # Convenience wrapper sends project_path; server accepts both path and
+        # project_path.
         loaded = client.desktop_load_project(str(project_file))
         assert loaded["loaded"] is True
         assert loaded["project_path"] == str(project_file.resolve())
 
-        # Delegated worker action with sync_to_canvas adds output directly to live project.
+        # Delegated worker action with sync_to_canvas adds output directly to live
+        # project.
         buffered_out = tmp_path / "buffered.geojson"
         buffered = client.execute(
             "buffer_layer",
@@ -437,7 +448,8 @@ def test_e2e_hybrid_auto_uses_desktop_then_falls_back_when_stopped(live_bridge_e
         assert env_live["qgis_version"] == "3.44.15-DesktopStub"
         assert headless.calls == []
 
-        # Stop QGIS Desktop plugin -> discovery file removed and port closed -> falls back!
+        # Stop QGIS Desktop plugin -> discovery file removed and port closed ->
+        # falls back!
         server.stop()
         assert not state_file.exists()
 
@@ -451,7 +463,8 @@ def test_e2e_hybrid_auto_uses_desktop_then_falls_back_when_stopped(live_bridge_e
 def test_e2e_mcp_server_in_desktop_mode_serves_tool_over_bridge(
     live_bridge_env, monkeypatch: pytest.MonkeyPatch
 ):
-    """create_server() with GISMAP_BACKEND=desktop serves check_qgis_environment via real HTTP bridge."""
+    """create_server() with GISMAP_BACKEND=desktop serves check_qgis_environment
+    via real HTTP bridge."""
 
     state_file: Path = live_bridge_env["state_file"]
     monkeypatch.setenv("GISMAP_BACKEND", "desktop")
@@ -468,4 +481,6 @@ def test_e2e_mcp_server_in_desktop_mode_serves_tool_over_bridge(
     assert result["ok"] is True
     assert result["backend_mode"] == "desktop"
     assert result["qgis_version"] == "3.44.15-DesktopStub"
-    assert isinstance(create_backend("desktop", state_file=state_file), DesktopBridgeBackend)
+    assert isinstance(
+        create_backend("desktop", state_file=state_file), DesktopBridgeBackend
+    )

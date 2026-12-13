@@ -37,7 +37,9 @@ class GISMapBridgePlugin:
                 ("Bridge Status / Copy Token", self.show_status),
             ):
                 action = QAction(label, self.iface.mainWindow())
-                action.triggered.connect(lambda checked=False, callback=callback: callback())
+                action.triggered.connect(
+                    lambda checked=False, callback=callback: callback()
+                )
                 self.iface.addPluginToMenu(MENU, action)
                 self.iface.addToolBarIcon(action)
                 self._actions.append(action)
@@ -55,7 +57,9 @@ class GISMapBridgePlugin:
                 qt_invoker = invoker = QtMainThreadInvoker()
             config = BridgeConfig(qgis_version=_qgis_version())
             server = BridgeHTTPServer(
-                config, DesktopActionRouter(self.iface, reuse_isolated_worker=True), invoker
+                config,
+                DesktopActionRouter(self.iface, reuse_isolated_worker=True),
+                invoker,
             )
             server.start()
         except Exception as exc:

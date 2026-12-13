@@ -61,7 +61,9 @@ def _flag(params, key, default=False):
 def _local_path(params, key, suffixes=None):
     path = Path(_text(params, key, required=True)).expanduser().resolve()
     if suffixes and path.suffix.lower() not in suffixes:
-        raise _invalid(f"{key} must use one of these extensions: {', '.join(sorted(suffixes))}")
+        raise _invalid(
+            f"{key} must use one of these extensions: {', '.join(sorted(suffixes))}"
+        )
     if not path.is_file():
         raise _failed(f"File not found: {path}")
     return path
@@ -92,7 +94,9 @@ def _geometry(core, params):
         or value[0] >= value[2]
         or value[1] >= value[3]
     ):
-        raise _invalid("bbox must contain four finite coordinates in xmin, ymin, xmax, ymax order")
+        raise _invalid(
+            "bbox must contain four finite coordinates in xmin, ymin, xmax, ymax order"
+        )
     return core.QgsRectangle(*value)
 
 
@@ -126,7 +130,9 @@ def _desktop_environment():
         registry = QgsApplication.processingRegistry()
         if registry is not None:
             report["processing_algorithm_count"] = len(registry.algorithms())
-            report["processing_providers"] = sorted(provider.id() for provider in registry.providers())
+            report["processing_providers"] = sorted(
+                provider.id() for provider in registry.providers()
+            )
     except (ImportError, AttributeError):
         pass
     try:
@@ -273,11 +279,27 @@ class DesktopActionRouter:
         }
 
     def _sync_layer(self, params):
-        path_key = "path" if "path" in params else "layer_path" if "layer_path" in params else "path"
+        path_key = (
+            "path"
+            if "path" in params
+            else "layer_path"
+            if "layer_path" in params
+            else "path"
+        )
         path = _local_path(params, path_key)
-        name_key = "name" if "name" in params else "layer_name" if "layer_name" in params else "name"
+        name_key = (
+            "name"
+            if "name" in params
+            else "layer_name"
+            if "layer_name" in params
+            else "name"
+        )
         name = _text(params, name_key) or path.stem
-        style = _local_path(params, "style_path", {".qml"}) if "style_path" in params else None
+        style = (
+            _local_path(params, "style_path", {".qml"})
+            if "style_path" in params
+            else None
+        )
         zoom = _flag(params, "zoom_to", True)
         replace = _flag(params, "replace_existing", True)
         core, project, canvas = self._desktop()
@@ -309,7 +331,10 @@ class DesktopActionRouter:
 
     @staticmethod
     def _set_extent(canvas, extent):
-        if extent.xMinimum() == extent.xMaximum() or extent.yMinimum() == extent.yMaximum():
+        if (
+            extent.xMinimum() == extent.xMaximum()
+            or extent.yMinimum() == extent.yMaximum()
+        ):
             canvas.zoomToFeatureExtent(extent)
         else:
             canvas.setExtent(extent)
@@ -317,13 +342,21 @@ class DesktopActionRouter:
     @staticmethod
     def _transform_extent(core, project, canvas, extent, source_crs):
         destination_crs = canvas.mapSettings().destinationCrs()
-        if source_crs.isValid() and destination_crs.isValid() and source_crs != destination_crs:
-            transform = core.QgsCoordinateTransform(source_crs, destination_crs, project)
+        if (
+            source_crs.isValid()
+            and destination_crs.isValid()
+            and source_crs != destination_crs
+        ):
+            transform = core.QgsCoordinateTransform(
+                source_crs, destination_crs, project
+            )
             return transform.transformBoundingBox(extent)
         return extent
 
     def _layer_extent(self, core, project, canvas, layer):
-        return self._transform_extent(core, project, canvas, layer.extent(), layer.crs())
+        return self._transform_extent(
+            core, project, canvas, layer.extent(), layer.crs()
+        )
 
     def _zoom_to(self, params):
         full_extent = _flag(params, "full_extent")
@@ -331,8 +364,12 @@ class DesktopActionRouter:
         layer_name = _text(params, "layer_name")
         crs = _text(params, "crs")
         has_bbox = "bbox" in params
-        if sum((has_bbox, full_extent, bool(layer_id or layer_name))) != 1 or (crs and not has_bbox):
-            raise _invalid("Specify a bbox, a layer, or full_extent (crs applies only to bbox)")
+        if sum((has_bbox, full_extent, bool(layer_id or layer_name))) != 1 or (
+            crs and not has_bbox
+        ):
+            raise _invalid(
+                "Specify a bbox, a layer, or full_extent (crs applies only to bbox)"
+            )
         core, project, canvas = self._desktop()
         if full_extent:
             canvas.zoomToFullExtent()
@@ -342,7 +379,9 @@ class DesktopActionRouter:
                 source_crs = core.QgsCoordinateReferenceSystem(crs)
                 if not source_crs.isValid():
                     raise _invalid(f"Unknown CRS: {crs}")
-                extent = self._transform_extent(core, project, canvas, extent, source_crs)
+                extent = self._transform_extent(
+                    core, project, canvas, extent, source_crs
+                )
             self._set_extent(canvas, extent)
         else:
             layer = project.mapLayer(layer_id) if layer_id else next(
@@ -352,7 +391,11 @@ class DesktopActionRouter:
                 raise _failed(f"Layer not found: {layer_id or layer_name}")
             self._set_extent(canvas, self._layer_extent(core, project, canvas, layer))
         canvas.refresh()
-        return {"zoomed": True, "extent": _bounds(canvas.extent()), "scale": canvas.scale()}
+        return {
+            "zoomed": True,
+            "extent": _bounds(canvas.extent()),
+            "scale": canvas.scale(),
+        }
 
     def _refresh_canvas(self, params):
         layout_name = _text(params, "layout_name")
@@ -367,7 +410,13 @@ class DesktopActionRouter:
         return {"refreshed": True, "layout_opened": opened}
 
     def _load_project(self, params):
-        path_key = "path" if "path" in params else "project_path" if "project_path" in params else "path"
+        path_key = (
+            "path"
+            if "path" in params
+            else "project_path"
+            if "project_path" in params
+            else "path"
+        )
         path = _local_path(params, path_key, {".qgs", ".qgz"})
         _, project, canvas = self._desktop()
         if not project.read(str(path)):
@@ -397,13 +446,17 @@ class DesktopActionRouter:
 
     def _delegate(self, action, params):
         sync = _flag(params, "sync_to_canvas")
-        worker_params = {key: value for key, value in params.items() if key != "sync_to_canvas"}
+        worker_params = {
+            key: value for key, value in params.items() if key != "sync_to_canvas"
+        }
         handler = self.worker_actions.get(action)
         if handler is not None:
             result = handler(worker_params)
         else:
             try:
-                if action in ISOLATED_ACTIONS or self._is_isolated_workflow(action, worker_params):
+                if action in ISOLATED_ACTIONS or self._is_isolated_workflow(
+                    action, worker_params
+                ):
                     result = self._run_isolated_action(action, worker_params)
                 else:
                     result = self._run_worker_action(action, worker_params)
@@ -414,7 +467,11 @@ class DesktopActionRouter:
         paths = {}
         if path := result.get("output_path"):
             paths[path] = None
-        for path in result.get("output_paths", {}).values() if isinstance(result.get("output_paths"), dict) else []:
+        for path in (
+            result.get("output_paths", {}).values()
+            if isinstance(result.get("output_paths"), dict)
+            else []
+        ):
             paths[path] = None
         if action == "style_layer" and (style_path := result.get("qml_path")):
             paths[result["input_path"]] = style_path
