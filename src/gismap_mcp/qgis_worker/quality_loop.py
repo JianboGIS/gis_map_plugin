@@ -5,10 +5,14 @@ from dataclasses import replace
 from html import escape
 import json
 from pathlib import Path
+import shutil
 from urllib.parse import quote
 from uuid import uuid4
 
+from gismap_mcp.utils.presets import load_presets
+
 from .layout import LayoutError, _auto_preset_name, _canonical, _layer_path, export_map, safe_filename
+from .render_plan import can_curated_have_alternative, candidate_signature
 
 
 def _invalid(message):
@@ -328,6 +332,15 @@ def review_page(report, target, title):
     for key in report["final"].get("unmet_preferences", []):
         label = "指北针" if key == "north_arrow" else "图例"
         audit += f"<p>{label}位置未满足指定偏好，请复核。</p>"
+    skipped = report.get("skipped_candidates") or []
+    if skipped:
+        skip_text = "；".join(
+            f"{names.get(item['name'], item['name'])}（{escape(str(item.get('reason', '')))}"
+            + (f" → {names.get(item['equivalent_to'], item['equivalent_to'])}" if item.get("equivalent_to") else "")
+            + "）"
+            for item in skipped
+        )
+        audit += f"<p>渲染前跳过候选：{skip_text}</p>"
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>候选图比较</title>
 <style>body{{background:#f2f5f5;color:#183442;max-width:1250px;margin:auto;padding:3%;font:16px/1.5 sans-serif}}
@@ -385,82 +398,201 @@ def _render(params, create, decision):
         base["_design"] = {**base.get("_design", {}), **decision["visual_feedback"]}
     trial_layers = [{k: v for k, v in x.items() if k != "style_path"} if isinstance(x, dict) else x
                     for x in base["layers"]]
+    library = load_presets()
     rows = []
+    skipped = []
+    seen_signatures = {}
+
+    def record_skip(name, reason, *, equivalent_to=None):
+        entry = {"name": name, "reason": reason}
+        if equivalent_to:
+            entry["equivalent_to"] = equivalent_to
+        skipped.append(entry)
+
     # OGR may keep GeoPackages open after project.clear() on Windows. Keep the
     # candidates editable and separate from the selected project's dependencies.
     preview_dir = target.parent / (target.stem + "_candidates") / uuid4().hex[:10]
     requested = decision["visual_feedback"]
     if ranked and requested:
         _invalid("ranked uses fixed map furniture")
-    direct = ranked or (mode == "fast" and not requested)
-    if not direct:
-        preview_dir.mkdir(parents=True)
+    direct_fast = ranked or (mode == "fast" and not requested)
+    curated_can_alt, curated_alt_skip = (
+        can_curated_have_alternative(decision, base, library=library)
+        if curated and not ranked
+        else (False, None)
+    )
+    curated_direct = curated and not ranked and not curated_can_alt
     preferences = requested if curated else (suggest({}, requested) if requested else None)
-    variants = ("baseline", "alternative", "repair")
-    for name in variants if curated else (*variants, "visual"):
-        if direct:
-            break
-        variant = _repair(rows, base.get("title")) if name == "repair" else {"name": name}
-        if curated and name == "alternative":
-            variant = _curated_alternative(rows[0], base.get("_design", {}))
-        if not variant:
-            continue
-        if name == "visual":
-            if not preferences:
-                break
-            variant["preferences"] = preferences
-            if rows[-1]["variant"].get("wrap"):
-                variant["wrap"] = rows[-1]["variant"]["wrap"]
-        options = dict(base, layers=trial_layers, project_path=str(preview_dir / f"{name}.qgz"),
-                       export=dict(formats=["png"], dpi=preview_dpi, output_dir=str(preview_dir), filename=name))
-        if "wrap" in variant:
-            options["title"] = variant["wrap"]
-        try:
-            trial = create(options, None if name == "baseline" else variant)
-        except LayoutError as exc:
-            if not exc.code.startswith("EXPORT_"):
-                raise
-            rows.append(dict(variant=variant, warnings={exc.code: 1}, export_ok=False,
-                             penalties={}, error=str(exc)))
-            continue
-        row = assessment(trial, trial["export"])
-        if (decision["purpose"] in ("regional", "terrain", "statistics") and len(trial["layout"]["maps"]) == 1
-                and trial["layout"]["maps"][0]["north_arrow"].get("visible")):
-            evidence = inspect_print(trial, trial["export"])
-            row["visual"] = evidence
-            if not curated and name == "baseline" and evidence["available"]:
-                proposed = suggest(evidence, requested)
-                if requested or mismatches(evidence, proposed):
-                    preferences = proposed
-            if preferences:
-                missing = mismatches(evidence, preferences)
-                row["penalties"]["placement"] = sum(12 if k in decision["visual_feedback"] else 3 for k in missing)
-        rows.append({**row, "variant": variant, "preview": trial["export"]["exports"][0]["path"],
-                     "project_path": trial["project_path"]})
-        matched = (base.get("_design") and requested and row.get("visual", {}).get("available")
-                   and not mismatches(row["visual"], preferences or {}))
-        if (mode == "standard" and name == "baseline" and (not preferences or matched)
-                and row["export_ok"] and not row["warnings"] and not row["layout_problems"]
-                and not trial["export"]["review_required"] and not row["penalties"]["font_reduction"]
-                and not row["print_quality"]["flags"] and row["frame_fraction"] >= .6):
-            break
-    choice = rank(rows)["variant"] if rows else {"name": "baseline"}
-    if "wrap" in choice:
-        base["title"] = choice["wrap"]
-    final = create(base, None if choice["name"] == "baseline" else choice)
-    # Re-open from disk to check that saved layer and layout bindings survived.
-    turbo.set_loaded_project_sig(None)
-    exported = export_map(dict(project_path=str(target), layout_name=final["layout_name"],
-                               output_dir=str(target.parent), filename=target.stem,
-                               dpi=decision["dpi"], formats=["png", "pdf"]))
-    checked = assessment(final, exported)
-    if direct:
-        rows.append({**checked, "variant": choice, "preview": exported["exports"][0]["path"],
-                     "project_path": final["project_path"]})
-        if checked["export_ok"]:
-            rank(rows)
+    actual_preview_count = 0
+    final = None
+    exported = None
+    checked = None
+
+    if direct_fast:
+        skip_reason = "ranked_fixed_furniture" if ranked else "fast_direct"
+        for skip_name in (("alternative", "repair") if curated else ("alternative", "repair", "visual")):
+            record_skip(skip_name, skip_reason)
+    elif curated_direct:
+        record_skip("alternative", curated_alt_skip or "no_movable_furniture")
+        baseline_variant = {"name": "baseline"}
+        seen_signatures[candidate_signature(base, variant=None, library=library)] = "baseline"
+        final = create(base, None)
+        # Re-open from disk to check that saved layer and layout bindings survived.
+        turbo.set_loaded_project_sig(None)
+        exported = export_map(dict(project_path=str(target), layout_name=final["layout_name"],
+                                   output_dir=str(target.parent), filename=target.stem,
+                                   dpi=decision["dpi"], formats=["png", "pdf"]))
+        checked = assessment(final, exported)
+        baseline_row = {**checked, "variant": baseline_variant,
+                        "preview": exported["exports"][0]["path"], "project_path": final["project_path"]}
+        rows.append(baseline_row)
+        repair_variant = _repair(rows, base.get("title"))
+        if not repair_variant:
+            record_skip("repair", "no_applicable_repair" if checked["warnings"] else "no_repair_triggers")
+            if checked["export_ok"]:
+                rank(rows)
+            else:
+                rows[0]["score"] = None
         else:
-            rows[0]["score"] = None
+            repair_sig = candidate_signature(base, variant=repair_variant, library=library)
+            if repair_sig in seen_signatures:
+                record_skip("repair", "equivalent_layout_and_style", equivalent_to=seen_signatures[repair_sig])
+                if checked["export_ok"]:
+                    rank(rows)
+                else:
+                    rows[0]["score"] = None
+            else:
+                seen_signatures[repair_sig] = "repair"
+                preview_dir.mkdir(parents=True, exist_ok=True)
+                # Preserve baseline artifacts before repair may overwrite target.
+                saved_base_png = preview_dir / "baseline.png"
+                saved_base_qgz = preview_dir / "baseline.qgz"
+                shutil.copy2(exported["exports"][0]["path"], saved_base_png)
+                shutil.copy2(final["project_path"], saved_base_qgz)
+                baseline_row["preview"] = str(saved_base_png)
+                baseline_row["project_path"] = str(saved_base_qgz)
+                options = dict(base, layers=trial_layers, project_path=str(preview_dir / "repair.qgz"),
+                               export=dict(formats=["png"], dpi=preview_dpi, output_dir=str(preview_dir), filename="repair"))
+                if "wrap" in repair_variant:
+                    options["title"] = repair_variant["wrap"]
+                try:
+                    trial = create(options, repair_variant)
+                except LayoutError as exc:
+                    if not exc.code.startswith("EXPORT_"):
+                        raise
+                    rows.append(dict(variant=repair_variant, warnings={exc.code: 1}, export_ok=False,
+                                     penalties={}, error=str(exc)))
+                    actual_preview_count += 1
+                else:
+                    row = assessment(trial, trial["export"])
+                    rows.append({**row, "variant": repair_variant,
+                                 "preview": trial["export"]["exports"][0]["path"],
+                                 "project_path": trial["project_path"]})
+                    actual_preview_count += 1
+                choice = rank(rows)["variant"]
+                if choice["name"] != "baseline":
+                    if "wrap" in choice:
+                        base["title"] = choice["wrap"]
+                    final = create(base, choice)
+                    turbo.set_loaded_project_sig(None)
+                    exported = export_map(dict(project_path=str(target), layout_name=final["layout_name"],
+                                               output_dir=str(target.parent), filename=target.stem,
+                                               dpi=decision["dpi"], formats=["png", "pdf"]))
+                    checked = assessment(final, exported)
+    else:
+        preview_dir.mkdir(parents=True)
+        if curated:
+            sequence = ("baseline", "alternative", "repair")
+        elif mode == "fast":
+            record_skip("alternative", "fast_mode_skips_alternative")
+            sequence = ("baseline", "repair", "visual")
+        else:
+            sequence = ("baseline", "alternative", "repair", "visual")
+        for idx, name in enumerate(sequence):
+            variant = _repair(rows, base.get("title")) if name == "repair" else {"name": name}
+            if curated and name == "alternative":
+                variant = _curated_alternative(rows[0], base.get("_design", {}))
+                if not variant:
+                    has_pos = bool(rows[0].get("visual", {}).get("positions"))
+                    record_skip("alternative", "furniture_locked_by_design" if has_pos else "no_movable_furniture")
+                    continue
+            if name == "repair" and not variant:
+                has_warn = any(row.get("warnings") for row in rows)
+                record_skip("repair", "no_applicable_repair" if has_warn else "no_repair_triggers")
+                continue
+            if name == "visual":
+                if not preferences:
+                    record_skip("visual", "no_visual_preferences")
+                    break
+                variant["preferences"] = preferences
+                if rows[-1]["variant"].get("wrap"):
+                    variant["wrap"] = rows[-1]["variant"]["wrap"]
+            if not variant:
+                continue
+            sig = candidate_signature(base, variant=None if name == "baseline" else variant, library=library)
+            if sig in seen_signatures:
+                record_skip(name, "equivalent_layout_and_style", equivalent_to=seen_signatures[sig])
+                continue
+            seen_signatures[sig] = name
+            options = dict(base, layers=trial_layers, project_path=str(preview_dir / f"{name}.qgz"),
+                           export=dict(formats=["png"], dpi=preview_dpi, output_dir=str(preview_dir), filename=name))
+            if "wrap" in variant:
+                options["title"] = variant["wrap"]
+            try:
+                trial = create(options, None if name == "baseline" else variant)
+            except LayoutError as exc:
+                if not exc.code.startswith("EXPORT_"):
+                    raise
+                rows.append(dict(variant=variant, warnings={exc.code: 1}, export_ok=False,
+                                 penalties={}, error=str(exc)))
+                actual_preview_count += 1
+                continue
+            actual_preview_count += 1
+            row = assessment(trial, trial["export"])
+            if (decision["purpose"] in ("regional", "terrain", "statistics") and len(trial["layout"]["maps"]) == 1
+                    and trial["layout"]["maps"][0]["north_arrow"].get("visible")):
+                evidence = inspect_print(trial, trial["export"])
+                row["visual"] = evidence
+                if not curated and name == "baseline" and evidence["available"]:
+                    proposed = suggest(evidence, requested)
+                    if requested or mismatches(evidence, proposed):
+                        preferences = proposed
+                if preferences:
+                    missing = mismatches(evidence, preferences)
+                    row["penalties"]["placement"] = sum(12 if k in decision["visual_feedback"] else 3 for k in missing)
+            rows.append({**row, "variant": variant, "preview": trial["export"]["exports"][0]["path"],
+                         "project_path": trial["project_path"]})
+            matched = (base.get("_design") and requested and row.get("visual", {}).get("available")
+                       and not mismatches(row["visual"], preferences or {}))
+            if (mode == "standard" and name == "baseline" and (not preferences or matched)
+                    and row["export_ok"] and not row["warnings"] and not row["layout_problems"]
+                    and not trial["export"]["review_required"] and not row["penalties"]["font_reduction"]
+                    and not row["print_quality"]["flags"] and row["frame_fraction"] >= .6):
+                for remaining in sequence[idx + 1:]:
+                    record_skip(remaining, "standard_early_exit")
+                break
+    if final is None:
+        choice = rank(rows)["variant"] if rows else {"name": "baseline"}
+        if "wrap" in choice:
+            base["title"] = choice["wrap"]
+        final = create(base, None if choice["name"] == "baseline" else choice)
+        # Re-open from disk to check that saved layer and layout bindings survived.
+        turbo.set_loaded_project_sig(None)
+        exported = export_map(dict(project_path=str(target), layout_name=final["layout_name"],
+                                   output_dir=str(target.parent), filename=target.stem,
+                                   dpi=decision["dpi"], formats=["png", "pdf"]))
+        checked = assessment(final, exported)
+        if direct_fast:
+            rows.append({**checked, "variant": choice, "preview": exported["exports"][0]["path"],
+                         "project_path": final["project_path"]})
+            if checked["export_ok"]:
+                rank(rows)
+            else:
+                rows[0]["score"] = None
+    else:
+        choice = next((row["variant"] for row in rows if row.get("score") is not None), rows[0]["variant"])
+        if len(rows) > 1:
+            choice = rank(rows)["variant"]
     winner = next(row for row in rows if row["variant"] is choice)
     if (preferences or base.get("_adaptive_furniture")) and len(final["layout"]["maps"]) == 1:
         checked["visual"] = inspect_print(final, exported)
@@ -489,9 +621,9 @@ def _render(params, create, decision):
         else:
             cause = max(row["penalties"], key=lambda k: row["penalties"][k] - winner["penalties"].get(k, 0))
         reasons[row["variant"]["name"]] = cause
-    report = dict(plan=decision, mode=mode, preview_dpi=None if direct else preview_dpi,
-                  preview_count=0 if direct else len(rows), candidates=rows, selected=choice["name"],
-                  rejected_because=reasons, final=checked,
+    report = dict(plan=decision, mode=mode, preview_dpi=None if actual_preview_count == 0 else preview_dpi,
+                  preview_count=actual_preview_count, candidates=rows, skipped_candidates=skipped,
+                  selected=choice["name"], rejected_because=reasons, final=checked,
                   review_required=bool(exported["review_required"] or checked["lost_labels"]
                                        or any(k.endswith("_clearance_unverified") for k in checked["warnings"])
                                        or checked["print_quality"]["flags"] or checked.get("unmet_preferences")))
