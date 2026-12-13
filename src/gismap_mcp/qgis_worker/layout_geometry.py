@@ -347,7 +347,9 @@ def map_cell_rects(preset: LayoutPreset) -> list[dict[str, Any]]:
     # label top/bottom) so every map frame keeps an identical footprint.
     grid_config = preset.grid if isinstance(preset.grid, Mapping) else {}
     if grid_config.get("visible", True) and grid_config.get("annotations", True):
-        allowance = float(grid_config.get("annotation_margin_mm", 4.0) or 0.0)
+        default_allowance = 3.6 if preset.width_mm <= 95.0 else 4.0
+        raw_allowance = grid_config.get("annotation_margin_mm")
+        allowance = float(default_allowance if raw_allowance is None else raw_allowance or 0.0)
         content_left += allowance
         content_right -= allowance
         content_top += allowance
@@ -404,10 +406,11 @@ def legend_rect(preset: LayoutPreset) -> dict[str, float]:
             gap += float(preset.grid.get("annotation_margin_mm", 0))
     if position == "right":
         map_right = max((rect["x_mm"] + rect["width_mm"] for rect in rects), default=left)
-        x = min(preset.width_mm - right - width, map_right + gap)
+        x = max(map_right + gap, preset.width_mm - right - width)
+        x = min(x, max(left, preset.width_mm - right - 1.0))
         y = top
-        height = preset.height_mm - top - bottom - footer_height
-        width = max(width, preset.width_mm - right - x)
+        height = max(1.0, preset.height_mm - top - bottom - footer_height)
+        width = max(1.0, preset.width_mm - right - x)
     elif position == "left":
         map_left = min((rect["x_mm"] for rect in rects), default=left)
         width = max(width, 1.0)

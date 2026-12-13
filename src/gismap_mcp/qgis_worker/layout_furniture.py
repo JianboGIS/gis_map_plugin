@@ -124,17 +124,22 @@ def _add_grid(
             "line": QgsLayoutItemMapGrid.LineBorder,
             "none": QgsLayoutItemMapGrid.NoFrame,
         }.get(frame_name, QgsLayoutItemMapGrid.Zebra)
+        frame_pen_mm = max(0.15, float(grid_config.get("frame_pen_mm", 0.20)))
         if frame_name == "interior_ticks":
             from qgis.core import QgsLayoutMeasurement
 
             grid.setStyle(QgsLayoutItemMapGrid.FrameAnnotationsOnly)
             frame = QgsLayoutItemMapGrid.InteriorTicks
             map_item.setFrameEnabled(True)
-            map_item.setFrameStrokeWidth(QgsLayoutMeasurement(float(grid_config["frame_pen_mm"])))
+            map_item.setFrameStrokeWidth(QgsLayoutMeasurement(frame_pen_mm))
         grid.setFrameStyle(frame)
         try:
             grid.setFrameWidth(float(grid_config.get("frame_width_mm", 0.5)))
-            grid.setFramePenSize(float(grid_config.get("frame_pen_mm", 0.15)))
+            grid.setFramePenSize(frame_pen_mm)
+            if hasattr(grid, "setAnnotationFrameDistance"):
+                grid.setAnnotationFrameDistance(
+                    float(grid_config.get("annotation_distance_mm", 1.0))
+                )
         except Exception:
             pass
         grid.setAnnotationEnabled(bool(grid_config.get("annotations", True)))
@@ -319,9 +324,10 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
     # ~3 mm tall with 3 mm label gap and 1 mm box padding; at 300 DPI its white
     # backing covered a quarter of a small comparison panel.  A shorter bar,
     # tight label gap and tight box padding keep the backing minimal.
-    scale_height = float(config.get("height_mm", 2.0))
-    label_gap = float(config.get("label_bar_space_mm", 1.0))
-    box_space = float(config.get("box_content_space_mm", 0.4))
+    narrow = float(rect["width_mm"]) < 85.0
+    scale_height = float(config.get("height_mm", 1.6 if narrow else 1.8))
+    label_gap = float(config.get("label_bar_space_mm", 0.85 if narrow else 1.0))
+    box_space = float(config.get("box_content_space_mm", 0.35 if narrow else 0.4))
     for setter, value in (
         ("setHeight", scale_height),
         ("setLabelBarSpace", label_gap),
@@ -352,7 +358,7 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
         ("setFillColor", fill_color),
         ("setFillColor2", _qcolor(config["alternate_fill_color"]) if config.get("alternate_fill_color") else fill_color),
         ("setLineColor", line_color),
-        ("setLineWidth", 0.2),
+        ("setLineWidth", max(0.15, float(config.get("line_width_mm", 0.22)))),
         ("setTextColor", line_color),
     ):
         method = getattr(bar, setter, None)
@@ -381,6 +387,8 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
     # count, so it must run *before* any explicit sizing, otherwise the labels
     # collapse to "0 100200 km".
     bar.applyDefaultSize(units)
+    max_fraction = float(config.get("max_fraction") or (0.38 if narrow else 0.32))
+    limit = 0.0
     if scale > 0:
         metres = target_width_mm * scale / 1000.0
         if units_are_km:
@@ -388,12 +396,11 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
         else:
             value = nice_interval(metres, max(1, segments))
         try:
-            if config.get("max_fraction"):
-                limit = rect["width_mm"] * float(config["max_fraction"]) * scale / 1000
-                if units_are_km:
-                    limit /= 1000
-                if value * segments > limit > 0:
-                    value = scale_segment_limit(limit / segments)
+            limit = rect["width_mm"] * max_fraction * scale / 1000.0
+            if units_are_km:
+                limit /= 1000.0
+            if value * segments > limit > 0:
+                value = scale_segment_limit(limit / segments)
             bar.setUnitsPerSegment(float(value))
         except Exception:
             pass
@@ -441,8 +448,11 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
     # a single segment so "0 / total km" stays legible.
     if width / max(1, segments) < 11.0 and segments > 1:
         try:
+            current_seg = float(bar.unitsPerSegment())
             bar.setNumberOfSegments(1)
             bar.setNumberOfSegmentsLeft(0)
+            if current_seg > 0 and (limit <= 0 or current_seg * 2 <= limit * 1.05):
+                bar.setUnitsPerSegment(scale_segment_limit(current_seg * 2))
             segments = 1
             actual = bar.sizeWithUnits()
             if actual is not None and actual.width() > 0:

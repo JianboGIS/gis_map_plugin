@@ -108,9 +108,10 @@ def render_plot(layout, section, text, rule, line, polygon):
     """Draw at final print size. All coordinates below are millimetres."""
     data, kind = section["plot"], section["module"]
     x, y, span = section["x_mm"], section["y_mm"], section["width_mm"]
-    left, right, top, bottom = 11, span - 5, 12, section["height_mm"] - 11
+    left, right, top, bottom = 10.5, span - 4.0, 11.5, section["height_mm"] - 10.0
     xmin, xmax, ymin, ymax = data["bounds"]
     ink, fill = "#215c74", "#b7d9dc"
+    axis_ink, muted = "#26414f", "#4a5d68"
 
     def px(v):
         return left + (v - xmin) / (xmax - xmin) * (right - left)
@@ -124,20 +125,32 @@ def render_plot(layout, section, text, rule, line, polygon):
         )
 
     desc = data.get("interval") or ("min–max" if kind == "box" else "")
-    text(data["ylabel"] + (" · " + desc if desc else ""), 0, 5, span)
-    for v in (ymin, (ymin + ymax) / 2, ymax):
+    text(data["ylabel"] + (" · " + desc if desc else ""), 0, 5.2, span, 6.8, color=muted)
+    for idx, v in enumerate((ymin, (ymin + ymax) / 2, ymax)):
         tick = f"{v / 1000:.3g}k" if 1e4 <= abs(v) < 1e6 else f"{v:.3g}"
-        text(tick, 0, py(v) - 1.7, left - 1, 6.8, align="right")
-        path("grid", [(left, py(v)), (right, py(v))], "#c8d5da", 0.15)
+        text(tick, 0, py(v) - 1.7, left - 1.3, 6.8, align="right", color=axis_ink)
+        path(f"ytick-{idx}", [(left - 0.8, py(v)), (left, py(v))], axis_ink, 0.18)
+        if idx > 0:
+            path(f"grid-{idx}", [(left, py(v)), (right, py(v))], "#d4e0e5", 0.15)
     if kind != "box":
-        for v in (xmin, xmax):
-            text(f"{v:.5g}", px(v) - 5, bottom + 1, 10, 6.8, align="center")
-    text(data["xlabel"], 0, bottom + 5, span, align="center")
+        x_ticks = (
+            (xmin, (xmin + xmax) / 2, xmax)
+            if (right - left) >= 28
+            else (xmin, xmax)
+        )
+        for idx, v in enumerate(x_ticks):
+            tx = px(v)
+            path(f"xtick-{idx}", [(tx, bottom), (tx, bottom + 0.8)], axis_ink, 0.18)
+            box_x = max(0.0, min(span - 8.0, tx - 4.0))
+            text(f"{v:.5g}", box_x, bottom + 1.2, 8.0, 6.8, align="center", color=axis_ink)
+    text(data["xlabel"], left, bottom + 5.0, right - left, 6.9, align="center", color=axis_ink)
     if kind == "histogram":
         for i, count in enumerate(data["counts"]):
             if count:
                 l, r = px(data["edges"][i]), px(data["edges"][i + 1])
-                rule(str(i), l, py(count), (r - l) * 0.94, bottom - py(count), ink)
+                bar_w = (r - l) * 0.90
+                bar_x = l + (r - l - bar_w) * 0.5
+                rule(str(i), bar_x, py(count), bar_w, bottom - py(count), ink)
     elif kind == "box":
         delta = (right - left) / len(data["boxes"])
         for i, (label, values) in enumerate(data["boxes"].items(), 1):
@@ -149,7 +162,7 @@ def render_plot(layout, section, text, rule, line, polygon):
             if b > c:
                 rule("iqr" + str(i), cx - w, c, 2 * w, b - c, fill)
             path("median", [(cx - w, m), (cx + w, m)], width=0.45)
-            text(label, cx - delta / 2, bottom + 1, delta, 6.8, align="center")
+            text(label, cx - delta / 2, bottom + 1.2, delta, 6.8, align="center", color=axis_ink)
     else:
         points = [(px(a), py(b)) for a, b in zip(data["x"], data["y"])]
         if kind == "time":
@@ -183,4 +196,4 @@ def render_plot(layout, section, text, rule, line, polygon):
                     ],
                     ink,
                 )
-    path("axis", [(left, top), (left, bottom), (right, bottom)], width=0.2)
+    path("axis", [(left, top), (left, bottom), (right, bottom)], axis_ink, 0.22)

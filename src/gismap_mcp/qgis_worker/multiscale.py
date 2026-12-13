@@ -31,9 +31,9 @@ def detail_grid(preset, count):
 
 
 def add_locator(layout, layers, main, rect, mask, config):
-    from .layout import (LayoutError, _point, _size, _empty_position,
+    from .layout import (LayoutError, _point, _qcolor, _size, _empty_position,
                          _bbox_from_layers, fit_extent_to_aspect)
-    from qgis.core import QgsLayoutItemMap, QgsRectangle
+    from qgis.core import QgsLayoutItemMap, QgsLayoutMeasurement, QgsRectangle
 
     if not isinstance(config, dict) or set(config) - {"layers", "size_mm", "extent"}:
         raise LayoutError("Invalid locator options", code="INVALID_PARAMETER")
@@ -54,7 +54,7 @@ def add_locator(layout, layers, main, rect, mask, config):
     region = QgsRectangle(*box)
     region.combineExtentWith(main.extent())
     bounds = [region.xMinimum(), region.yMinimum(), region.xMaximum(), region.yMaximum()]
-    extent = fit_extent_to_aspect(bounds, size, size, padding=.08)
+    extent = fit_extent_to_aspect(bounds, size, size, padding=.10)
     position = _empty_position(mask, size, size, (rect["width_mm"]-size-3, 3)) if mask is not None else None
     if position is None:
         return {"visible": False, "reason": "no_clear_space"}
@@ -68,8 +68,18 @@ def add_locator(layout, layers, main, rect, mask, config):
     inset.setLayers(context)
     inset.setCrs(main.crs())
     inset.setExtent(QgsRectangle(*extent))
+    inset.setBackgroundEnabled(True)
+    inset.setBackgroundColor(_qcolor("#ffffff"))
     inset.setFrameEnabled(True)
-    _link_detail(inset, main, "#a04024", "Study area")
+    inset.setFrameStrokeColor(_qcolor("#2c3e50"))
+    inset.setFrameStrokeWidth(QgsLayoutMeasurement(0.24))
+    _link_detail(inset, main, "#a04024", "Study area", highlight_fill=True)
+    if mask is not None:
+        left, top = position
+        mask[
+            max(0, int(top * 3) - 3) : math.ceil((top + size) * 3) + 3,
+            max(0, int(left * 3) - 3) : math.ceil((left + size) * 3) + 3,
+        ] = True
     return dict(visible=True, x_mm=x, y_mm=y, size_mm=size, extent=extent, layers=indices)
 
 
@@ -152,12 +162,15 @@ def _add_detail_leaders(layout, reports, colors, obstacles):
         x0, y0, x1, y1 = panel["extent"]
         boxes.append((r["x_mm"] + (x0 - west) * sx, r["y_mm"] + (north - y1) * sy,
                       r["x_mm"] + (x1 - west) * sx, r["y_mm"] + (north - y0) * sy))
-    for key in ("north_arrow", "scale_bar", "legend"):
+    for key in ("north_arrow", "scale_bar", "legend", "panel_label", "locator"):
         obj = main.get(key, {})
-        if obj.get("visible") and "x_mm" in obj:
-            x, y = obj["x_mm"], obj["y_mm"]
-            obstacles.append((x, y, x + obj.get("width_mm", obj.get("size_mm", 0)),
-                              y + obj.get("height_mm", obj.get("size_mm", 0))))
+        if not obj or not obj.get("visible"):
+            continue
+        box_obj = obj.get("rect_mm") if isinstance(obj.get("rect_mm"), dict) else obj
+        if "x_mm" in box_obj and "y_mm" in box_obj:
+            x, y = box_obj["x_mm"], box_obj["y_mm"]
+            obstacles.append((x, y, x + box_obj.get("width_mm", box_obj.get("size_mm", 0)),
+                              y + box_obj.get("height_mm", box_obj.get("size_mm", 0))))
     previous = []
     for i, (panel, color) in enumerate(zip(reports[1:], colors)):
         line = _leader_segment(boxes[i], panel["rect_mm"], obstacles + boxes[:i] + boxes[i+1:], previous)
@@ -166,8 +179,8 @@ def _add_detail_leaders(layout, reports, colors, obstacles):
             continue
         previous.append(line)
         item = QgsLayoutItemPolyline(QPolygonF([QPointF(*p) for p in line]), layout)
-        symbol = QgsLineSymbol.createSimple({"line_color": "#ffffff", "line_width": "0.62", "capstyle": "flat"})
-        stroke = QgsLineSymbol.createSimple({"line_color": color, "line_width": "0.24", "capstyle": "flat"})
+        symbol = QgsLineSymbol.createSimple({"line_color": "#ffffff", "line_width": "0.68", "capstyle": "round"})
+        stroke = QgsLineSymbol.createSimple({"line_color": color, "line_width": "0.28", "capstyle": "round"})
         symbol.appendSymbolLayer(stroke.symbolLayer(0).clone())
         item.setSymbol(symbol)
         item.setId("Leader " + panel["name"])
@@ -175,15 +188,39 @@ def _add_detail_leaders(layout, reports, colors, obstacles):
         panel["leader"] = {"visible": True, "points_mm": line, "color": color}
 
 
-def _link_detail(overview_map, detail, color, name):
+def _link_detail(overview_map, detail, color, name, *, highlight_fill=False):
     from qgis.core import QgsFillSymbol, QgsLayoutItemMapOverview
+    from qgis.PyQt.QtGui import QColor
 
     link = QgsLayoutItemMapOverview(name, overview_map)
     link.setLinkedMap(detail)
-    link.setFrameSymbol(QgsFillSymbol.createSimple({
-        "style": "no", "outline_color": color, "outline_width": "0.55",
-        "outline_style": "solid", "joinstyle": "miter",
-    }))
+    if highlight_fill:
+        fill = QColor(str(color))
+        fill.setAlpha(45)
+        symbol = QgsFillSymbol.createSimple({
+            "color": f"{fill.red()},{fill.green()},{fill.blue()},{fill.alpha()}",
+            "outline_color": color,
+            "outline_width": "0.50",
+            "outline_style": "solid",
+            "joinstyle": "miter",
+        })
+    else:
+        symbol = QgsFillSymbol.createSimple({
+            "style": "no",
+            "outline_color": "#ffffff",
+            "outline_width": "0.95",
+            "outline_style": "solid",
+            "joinstyle": "miter",
+        })
+        inner = QgsFillSymbol.createSimple({
+            "style": "no",
+            "outline_color": color,
+            "outline_width": "0.48",
+            "outline_style": "solid",
+            "joinstyle": "miter",
+        })
+        symbol.appendSymbolLayer(inner.symbolLayer(0).clone())
+    link.setFrameSymbol(symbol)
     overview_map.overviews().addOverview(link)
 
 
