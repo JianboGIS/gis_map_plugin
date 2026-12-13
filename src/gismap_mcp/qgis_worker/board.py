@@ -73,21 +73,69 @@ def reserve(preset, width, stats):
     return replace(preset, page=dict(preset.page, width_mm=width))
 
 
+def _estimate_label_width_mm(label: str) -> float:
+    width = 0.0
+    for ch in str(label):
+        width += 2.55 if ord(ch) > 127 else 1.35
+    return width
+
+
+def bars_label_width(classes, span: float, separate_bars: bool) -> float:
+    """Compute a balanced class-label column width in millimetres."""
+    if separate_bars:
+        return max(16.0, span - 30.0)
+    widest = max((_estimate_label_width_mm(c.get("label", "")) for c in classes), default=12.0)
+    return round(max(15.0, min(24.0, span * 0.34, widest + 2.4)), 2)
+
+
+def _polish_layout_legends(layout) -> None:
+    """Replace QGIS's default 0-mm cosmetic raster swatch pen with a 0.15 mm stroke."""
+    try:
+        from qgis.core import QgsLayoutItemLegend
+        from qgis.PyQt.QtGui import QColor
+    except Exception:
+        return
+    if layout is None or not hasattr(layout, "items"):
+        return
+    border = QColor("#5f6c72")
+    for item in layout.items():
+        if not isinstance(item, QgsLayoutItemLegend):
+            continue
+        for setter, value in (
+            ("setDrawRasterStroke", True),
+            ("setRasterStrokeWidth", 0.15),
+            ("setRasterStrokeColor", border),
+        ):
+            method = getattr(item, setter, None)
+            if method is not None:
+                try:
+                    method(value)
+                except Exception:
+                    pass
+        try:
+            item.refresh()
+        except Exception:
+            pass
+
+
 def draw(layout, preset, rect, summary, config):
     from .layout import _add_label, _size, _text_format, cjk_font
     from .map_charts import _line, _polygon
 
+    _polish_layout_legends(layout)
     order = config["modules"]
     steps = config.get("steps", [])
     side = config["placement"] == "right"
     en = config.get("lang", summary["lang"]) == "en"
     classes = summary["classes"]
     ink = "#193847"
+    muted = "#4a5d68"
+    track = "#edf2f5"
     accent = summary["accent"]
     width, height = preset.width_mm, preset.height_mm
     stack = not side and width < 55 * len(order) + 6
-    gap = 3 if side or stack else 6
-    x, y = (width + 1, rect["y_mm"]) if side else (6, height - 3)
+    gap = 5.0 if side else (3.5 if stack else 6.0)
+    x, y = (width + 1, rect["y_mm"]) if side else (6, height - 3.5)
     span = (
         RAIL - 7
         if side
@@ -97,31 +145,36 @@ def draw(layout, preset, rect, summary, config):
     )
     ncols = 2 if span >= 73 and all(len(s) <= 12 for s in steps) else 1
     separate_bars = span < 65
-    row = 8 if separate_bars else 6
+    row = 7.4 if separate_bars else 5.5
     heights = {
-        "summary": 30,
-        "bars": 12 + row * len(classes),
-        "workflow": 7 + row * ((len(steps) + ncols - 1) // ncols),
+        "summary": 30.0,
+        "bars": (11.5 if separate_bars else 10.5) + row * len(classes),
+        "workflow": 7.0 + row * ((len(steps) + ncols - 1) // ncols),
     }
-    heights.update({k: 46 for k in PLOTS})
+    heights.update({k: 46.0 for k in PLOTS})
     if side:
         width += RAIL
         spare = (
             rect["height_mm"] - sum(heights[k] for k in order) - gap * (len(order) - 1)
         )
         if spare > 0:
-            if "bars" in order:
-                row = min(10, 8 + spare / len(classes))
-                heights["bars"] = 12 + row * len(classes)
-                spare -= (row - 8) * len(classes)
+            if "bars" in order and classes:
+                target_row = min(8.0, row + spare / (len(classes) * 2.5))
+                delta = (target_row - row) * len(classes)
+                row = target_row
+                heights["bars"] = 11.5 + row * len(classes)
+                spare = max(0.0, spare - delta)
             flexible = [k for k in order if k in PLOTS or k == "summary"]
-            for k in flexible:
-                heights[k] += min(30, spare / len(flexible))
+            if flexible and spare > 0:
+                per = min(34.0, spare / len(flexible))
+                for k in flexible:
+                    heights[k] += per
     if stack or side:
         bottom = y + sum(heights[k] for k in order) + gap * (len(order) - 1)
     else:
         bottom = y + max(heights[k] for k in order)
-    height = max(height, bottom + 6)
+    bottom_margin = 5.5 if side else 4.5
+    height = max(height, bottom + bottom_margin)
     if height > 400:
         raise ValueError("Too many classes or modules for this board")
     layout.pageCollection().pages()[0].setPageSize(_size(width, height))
@@ -192,34 +245,35 @@ def draw(layout, preset, rect, summary, config):
                         ]
                     )
                 _polygon(layout, "Eastings", [*pts, (x + span, y + base)], accent)
-            rule("axis", 0, base, span, 0.18, ink)
+            rule("axis", 0, base, span, 0.2, ink)
             text("W", 0, base + 0.6, 6)
             text("E", span - 6, base + 0.6, 6, align="right")
             note = "Peak" if en else "峰值"
             text(f"{note} {peak:.3g} km²", 6, base + 0.6, span - 12, align="center")
         elif key == "bars":
-            label_width = span - 30 if separate_bars else min(23, span * 0.32)
-            text("Class" if en else "类别", 0, 5, label_width)
-            text("km²", span - 30, 5, 17, align="right")
-            text("%", span - 13, 5, 13, align="right")
-            rule("header", 0, 9.4, span, 0.18, "#99aab4")
+            label_width = bars_label_width(classes, span, separate_bars)
+            bar_max = span if separate_bars else max(10.0, span - 30.0 - label_width)
+            text("Class" if en else "类别", 0, 5.0, label_width, 6.8, color=muted)
+            text("km²", span - 30, 5.0, 17, 6.8, align="right", color=muted)
+            text("%", span - 13, 5.0, 13, 6.8, align="right", color=muted)
+            rule("header", 0, 9.2, span, 0.2, "#99aab4")
             max_pct = max(c["percent"] for c in classes)
             for i, c in enumerate(classes):
-                dy = 10.5 + row * i
+                dy = 10.2 + row * i
                 text(c["label"], 0, dy, label_width)
-                length = (
-                    (span if separate_bars else span - 29 - label_width)
-                    * c["percent"]
-                    / max_pct
-                )
-                if length:
-                    if separate_bars:
-                        rule(str(i), 0, dy + 4, length, 2.2, c["color"])
-                    else:
-                        rule(str(i), label_width, dy + 0.5, length, 2.5, c["color"])
+                length = bar_max * c["percent"] / max_pct if max_pct > 0 else 0.0
+                if separate_bars:
+                    rule(f"track-{i}", 0, dy + 3.9, bar_max, 2.2, track)
+                    if length > 0:
+                        rule(str(i), 0, dy + 3.9, length, 2.2, c["color"])
+                else:
+                    rule(f"track-{i}", label_width, dy + 0.7, bar_max, 2.4, track)
+                    if length > 0:
+                        rule(str(i), label_width, dy + 0.7, length, 2.4, c["color"])
                 area = summary["area_km2"] * c["percent"] / 100
                 text(f"{area:,.2f}", span - 29, dy, 16, align="right")
                 text(f"{c['percent']:.2f}", span - 13, dy, 13, align="right")
+            rule("footer", 0, 10.2 + row * len(classes) + 0.4, span, 0.16, "#c8d5da")
         elif key == "workflow":
             for i, label in enumerate(steps):
                 dx, dy = (i % ncols) * span / ncols, 6 + 6 * (i // ncols)

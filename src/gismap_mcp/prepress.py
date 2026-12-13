@@ -68,17 +68,80 @@ def proof_colors(path, palettes):
     return results
 
 
-def inspect_pdf(path):
-    """Inspect actual font streams, stroked paths and the current PDF transform."""
+def _multiply_matrix(
+    left: tuple[float, float, float, float, float, float],
+    right: tuple[float, float, float, float, float, float],
+) -> tuple[float, float, float, float, float, float]:
+    a1, b1, c1, d1, e1, f1 = left
+    a2, b2, c2, d2, e2, f2 = right
+    return (
+        a1 * a2 + c1 * b2,
+        b1 * a2 + d1 * b2,
+        a1 * c2 + c1 * d2,
+        b1 * c2 + d1 * d2,
+        a1 * e2 + c1 * f2 + e1,
+        b1 * e2 + d1 * f2 + f1,
+    )
+
+
+def _apply_matrix(
+    matrix: tuple[float, float, float, float, float, float], x: float, y: float
+) -> tuple[float, float]:
+    a, b, c, d, e, f = matrix
+    return a * x + c * y + e, b * x + d * y + f
+
+
+def _path_bbox_mm(
+    points: list[tuple[float, float]],
+    matrix: tuple[float, float, float, float, float, float],
+    page_height_pt: float | None,
+) -> list[float] | None:
+    if not points:
+        return None
+    transformed = [_apply_matrix(matrix, px, py) for px, py in points]
+    xs = [pt[0] for pt in transformed]
+    ys = [pt[1] for pt in transformed]
+    scale = 25.4 / 72.0
+    x0, x1 = min(xs) * scale, max(xs) * scale
+    if page_height_pt is not None:
+        y0 = (page_height_pt - max(ys)) * scale
+        y1 = (page_height_pt - min(ys)) * scale
+    else:
+        y0, y1 = min(ys) * scale, max(ys) * scale
+    return [round(x0, 2), round(y0, 2), round(x1, 2), round(y1, 2)]
+
+
+def inspect_pdf(path, *, thin_threshold_mm: float = 0.08):
+    """Inspect actual font streams, stroked paths and the current PDF transform.
+
+    Distinguishes genuinely invisible strokes (stroke alpha ``/CA <= 0`` or an
+    empty path with no drawing segments) from real visible zero-width hairlines
+    (``0 w``) and thin strokes (``0 < stroke_mm < thin_threshold_mm``). Never
+    hides visible hairline or thin-line risk: ``minimum_stroke_mm`` is computed
+    strictly over all visible stroked paths.
+    """
     from pypdf import PdfReader
     from pypdf.generic import ContentStream
 
     fonts, missing = set(), set()
-    strokes = []
+    visible_strokes: list[float] = []
+    invisible_strokes = 0
+    zero_width_strokes = 0
+    thin_strokes = 0
+    diagnostics_map: dict[tuple[int, str, str, float, float], dict] = {}
     vectors = 0
 
-    def walk(resources, stream, transform=(1, 0, 0, 1), width=1, depth=0):
-        nonlocal vectors
+    def walk(
+        resources,
+        stream,
+        matrix=(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        width=1.0,
+        stroke_alpha=1.0,
+        page_index=1,
+        page_height_pt=None,
+        depth=0,
+    ):
+        nonlocal vectors, invisible_strokes, zero_width_strokes, thin_strokes
         if depth > 12:
             raise ValueError("Too many nested PDF forms")
         for font in (
@@ -100,44 +163,164 @@ def inspect_pdf(path):
                     for key in ("/FontFile", "/FontFile2", "/FontFile3")
                 ):
                     missing.add(label)
+        ext_gstates = (
+            resources.get("/ExtGState", {}).get_object()
+            if "/ExtGState" in resources
+            else {}
+        )
         stack = []
+        path_points: list[tuple[float, float]] = []
+        has_path = False
         for args, op in stream.operations:
             if op == b"q":
-                stack.append((transform, width))
+                stack.append((matrix, width, stroke_alpha))
             elif op == b"Q" and stack:
-                transform, width = stack.pop()
+                matrix, width, stroke_alpha = stack.pop()
             elif op == b"cm":
-                a, b, c, d = transform
-                x, y, z, w = map(float, args[:4])
-                transform = a * x + c * y, b * x + d * y, a * z + c * w, b * z + d * w
+                matrix = _multiply_matrix(
+                    matrix, tuple(float(v) for v in args[:6])
+                )
             elif op == b"w":
                 width = float(args[0])
+            elif op == b"gs":
+                gs_ref = ext_gstates.get(args[0])
+                if gs_ref is not None:
+                    gs_obj = gs_ref.get_object()
+                    if "/CA" in gs_obj:
+                        stroke_alpha = float(gs_obj["/CA"])
+            elif op in (b"m", b"l"):
+                has_path = True
+                if len(args) >= 2:
+                    path_points.append((float(args[0]), float(args[1])))
+            elif op == b"re":
+                has_path = True
+                if len(args) >= 4:
+                    rx, ry, rw, rh = (float(v) for v in args[:4])
+                    path_points.extend([(rx, ry), (rx + rw, ry + rh)])
+            elif op in (b"c", b"v", b"y"):
+                has_path = True
+                for idx in range(0, len(args) - 1, 2):
+                    path_points.append((float(args[idx]), float(args[idx + 1])))
+            elif op == b"n":
+                has_path = False
+                path_points = []
             elif op in (b"S", b"s", b"B", b"B*", b"b", b"b*", b"f", b"f*", b"F"):
                 vectors += 1
                 if op not in (b"f", b"f*", b"F"):
-                    a, b, c, d = transform
-                    strokes.append(width * min(hypot(a, b), hypot(c, d)) * 25.4 / 72)
+                    if not has_path or stroke_alpha <= 0.0:
+                        invisible_strokes += 1
+                    else:
+                        a, b, c, d = matrix[:4]
+                        stroke_mm = width * min(hypot(a, b), hypot(c, d)) * 25.4 / 72.0
+                        visible_strokes.append(stroke_mm)
+                        if stroke_mm <= 0.0:
+                            zero_width_strokes += 1
+                            category = "zero_width"
+                        elif stroke_mm < thin_threshold_mm:
+                            thin_strokes += 1
+                            category = "thin"
+                        else:
+                            category = None
+                        if category is not None:
+                            rounded_mm = round(stroke_mm, 4)
+                            key = (
+                                page_index,
+                                category,
+                                op.decode("ascii"),
+                                rounded_mm,
+                                round(stroke_alpha, 3),
+                            )
+                            bbox = _path_bbox_mm(path_points, matrix, page_height_pt)
+                            entry = diagnostics_map.get(key)
+                            if entry is None:
+                                diagnostics_map[key] = {
+                                    "page": page_index,
+                                    "category": category,
+                                    "operator": op.decode("ascii"),
+                                    "stroke_mm": rounded_mm,
+                                    "stroke_alpha": round(stroke_alpha, 3),
+                                    "count": 1,
+                                    "bbox_mm": bbox,
+                                }
+                            else:
+                                entry["count"] += 1
+                                if bbox is not None:
+                                    if entry["bbox_mm"] is None:
+                                        entry["bbox_mm"] = bbox
+                                    else:
+                                        cur = entry["bbox_mm"]
+                                        entry["bbox_mm"] = [
+                                            round(min(cur[0], bbox[0]), 2),
+                                            round(min(cur[1], bbox[1]), 2),
+                                            round(max(cur[2], bbox[2]), 2),
+                                            round(max(cur[3], bbox[3]), 2),
+                                        ]
+                has_path = False
+                path_points = []
             elif op == b"Do":
-                form = resources["/XObject"][args[0]]
+                xobjects = (
+                    resources.get("/XObject", {}).get_object()
+                    if "/XObject" in resources
+                    else {}
+                )
+                form_ref = xobjects.get(args[0])
+                if form_ref is None:
+                    continue
+                form = form_ref.get_object()
                 if form.get("/Subtype") == "/Form":
+                    form_matrix = matrix
+                    if "/Matrix" in form:
+                        raw = form["/Matrix"]
+                        if len(raw) >= 6:
+                            form_matrix = _multiply_matrix(
+                                matrix, tuple(float(v) for v in raw[:6])
+                            )
                     walk(
-                        form["/Resources"] if "/Resources" in form else resources,
+                        form["/Resources"].get_object()
+                        if "/Resources" in form
+                        else resources,
                         ContentStream(form, pdf),
-                        transform,
+                        form_matrix,
                         width,
+                        stroke_alpha,
+                        page_index,
+                        page_height_pt,
                         depth + 1,
                     )
 
     try:
         with path.open("rb") as source:
             pdf = PdfReader(source)
-            for page in pdf.pages:
-                walk(page["/Resources"], page.get_contents())
+            for page_index, page in enumerate(pdf.pages, start=1):
+                media = page.mediabox
+                page_height_pt = float(media.top - media.bottom) if media else None
+                contents = page.get_contents()
+                if contents is not None:
+                    walk(
+                        page["/Resources"].get_object(),
+                        contents,
+                        page_index=page_index,
+                        page_height_pt=page_height_pt,
+                    )
     except Exception as exc:
         return {"error": type(exc).__name__}
+    diagnostics = sorted(
+        diagnostics_map.values(),
+        key=lambda item: (
+            0 if item["category"] == "zero_width" else 1,
+            item["stroke_mm"],
+            item["page"],
+            -item["count"],
+        ),
+    )
     return dict(
         fonts=sorted(fonts),
         missing_fonts=sorted(missing),
         vector_paths=vectors,
-        minimum_stroke_mm=round(min(strokes), 4) if strokes else None,
+        minimum_stroke_mm=round(min(visible_strokes), 4) if visible_strokes else None,
+        visible_strokes=len(visible_strokes),
+        invisible_strokes=invisible_strokes,
+        zero_width_strokes=zero_width_strokes,
+        thin_strokes=thin_strokes,
+        stroke_diagnostics=diagnostics,
     )
