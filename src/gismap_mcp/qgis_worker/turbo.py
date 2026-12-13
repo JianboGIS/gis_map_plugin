@@ -829,6 +829,7 @@ def evaluate_raster_ast(
         raise ValueError(f"Unsupported AST syntax: {type(node).__name__}")
 
     result = _eval(tree)
+    resolved_vars.clear()  # Recursive closure can outlive this block.
     return np.asarray(result, dtype=np.float32)
 
 
@@ -917,7 +918,7 @@ def fast_raster_calculator(
 
     if not turbo_enabled() or not has_numpy_gdal():
         return None
-    import numpy as np
+    from .raster_blocks import calculate_blocks
 
     started = time.perf_counter()
     try:
@@ -946,8 +947,7 @@ def fast_raster_calculator(
             cs = abs(float(target_gt[1]))
             ext = ref.bbox
 
-        aligned: dict[str, Any] = {}
-        invalid_mask = np.zeros((height, width), dtype=bool)
+        aligned = []
         for alias, mr in loaded:
             if not (
                 mr.shape == (height, width)
@@ -956,18 +956,17 @@ def fast_raster_calculator(
                 and _same_raster_crs(mr.wkt, target_wkt)
             ):
                 mr = _warp_mem_raster_to_target(mr, width, height, target_gt, target_wkt)
-            arr_f = mr.array.astype(np.float32, copy=False)
-            invalid_mask |= ~np.isfinite(arr_f)
-            if mr.nodata is not None:
-                invalid_mask |= (arr_f == np.float32(mr.nodata))
-            aligned[alias] = arr_f
+            aligned.append((alias, mr))
 
-        out_arr = evaluate_raster_ast(
-            expression,
-            aligned,
-            [alias for alias, _ in ordered],
-        )
-        out_arr = np.where(invalid_mask | ~np.isfinite(out_arr), np.float32(DEFAULT_RASTER_NODATA), out_arr).astype(np.float32, copy=False)
+        aliases = [alias for alias, _ in ordered]
+        parsed, tokens = preprocess_qgis_raster_expr(expression, aliases)
+
+        def evaluate(arrays):
+            return evaluate_raster_ast(
+                expression, arrays, aliases, preprocessed=parsed, token_map=tokens
+            )
+
+        out_arr = calculate_blocks(aligned, (height, width), evaluate, DEFAULT_RASTER_NODATA)
         out_mem = MemRaster(
             array=out_arr,
             geotransform=target_gt,
