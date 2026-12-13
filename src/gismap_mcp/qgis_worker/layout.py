@@ -850,7 +850,15 @@ def _add_legend(layout, map_item, preset: LayoutPreset, rect: Mapping[str, float
     legend.setColumnSpace(column_space)
     legend.setBoxSpace(float(config.get("box_space_mm", 1.2)))
     legend.setSymbolWidth(symbol_width)
-    legend.setSymbolHeight(float(config.get("symbol_height_mm", 3.6)))
+    symbol_height = float(config.get("symbol_height_mm", 3.6))
+    if preset.map.get("shared_extent") and config.get("position") == "right" and len(shown_layers) == 1:
+        from qgis.core import QgsSingleBandPseudoColorRenderer
+        renderer = shown_layers[0].renderer()
+        if isinstance(renderer, QgsSingleBandPseudoColorRenderer):
+            shader = renderer.shader().rasterShaderFunction()
+            if shader.colorRampTypeAsQString().upper() == "INTERPOLATED":
+                symbol_height = max(symbol_height, min(16, float(rect["height_mm"]) * .24))
+    legend.setSymbolHeight(symbol_height)
     # Replace QGIS's default 0-mm cosmetic raster swatch pen with a print-safe
     # 0.15 mm stroke across all layouts while preserving explicit configuration.
     draw_raster_stroke = bool(config.get("draw_raster_stroke", True))

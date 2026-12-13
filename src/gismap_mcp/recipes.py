@@ -24,7 +24,7 @@ COLORS = ["#00756a", "#e59227", "#9963aa", "#4086c5", "#c14c56", "#887438", "#71
 RAMP = ["#edf5f3", "#a9dcd5", "#65b7b5", "#27828c", "#124663"]
 LAYOUT_KEYS = {"lang", "locator", "preset", "title", "subtitle", "footer", "legend_title", "panel_labels",
                "panel_layers", "panel_extents", "map_statistics", "scale_adaptive"}
-LAYER_KEYS = {"name", "style", "visible", "legend", "generalize", "opacity", "blend_mode",
+LAYER_KEYS = {"name", "style", "visible", "legend", "generalize", "opacity", "blend_mode", "context_layer",
               "panel", "panel_index", "map_index"}
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -197,6 +197,7 @@ def _builtin(name, opts, layers, labels, extents):
     for layer in layers[start:]:
         role = layer.pop("role", "boundary")
         if role == "background":
+            layer["context_layer"] = True
             layer.setdefault("legend", False)
             layer.setdefault("style", dict(renderer="pseudocolor", classes=8,
                                            palette=["#fbfaf5", "#f5f5ed", "#e3ece6", "#d3e2dc"]))

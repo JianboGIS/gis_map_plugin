@@ -1,7 +1,6 @@
 """Print diagnostics for the generated PDF and class swatches."""
 
 from math import hypot
-from itertools import combinations
 
 # Machado et al. (2009), severity 1.0, applied to linear sRGB.
 MATRICES = {
@@ -24,17 +23,24 @@ MATRICES = {
 }
 
 
-def proof_colors(path, palettes):
+def proof_colors(path, palettes, ramps=None):
     import numpy as np
     from PIL import Image, ImageColor
 
+    from .qgis_worker.styling import _rgb_to_lab
+
     with Image.open(path) as source:
         source.thumbnail((1050, 1050))
-        image = np.asarray(source.convert("RGB"))
+        # PDF proofs are printed on white paper. Transparent PNG pixels may have
+        # arbitrary RGB, which must not become opaque black in a proof.
+        rgba = source.convert("RGBA")
+        paper = Image.new("RGB", source.size, "white")
+        paper.paste(rgba, mask=rgba.getchannel("A"))
+        image = np.asarray(paper)
     results = {}
     for name, matrix in MATRICES.items():
 
-        def simulate(pixels):
+        def simulate(pixels, matrix=matrix):
             rgb = np.asarray(pixels, dtype=np.float32) / 255
             linear = np.where(
                 rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4
@@ -52,19 +58,51 @@ def proof_colors(path, palettes):
         target = path.with_suffix(f".{name}.png")
         Image.fromarray(np.rint(simulate(image)).astype("uint8")).save(target)
         collisions = []
+        closest = {}
+        threshold = 8.0
+        total = 0
         for layer, items in palettes.items():
             if len(items) < 2:
                 continue
             colors = simulate([ImageColor.getrgb(item[2])[:3] for item in items])
-            for i, j in combinations(range(len(items)), 2):
-                # RMS channel distance is a screening heuristic, not a JND.
-                if np.linalg.norm(colors[i] - colors[j]) < 12 * 3**0.5:
-                    collisions.append([layer, items[i][0], items[j][0]])
-                    if len(collisions) >= 20:
-                        break
-            if len(collisions) >= 20:
-                break
-        results[name] = dict(image=target.name, collisions=collisions)
+            lab = np.asarray([_rgb_to_lab(c) for c in colors])
+            nearest = float("inf")
+            for i in range(len(items) - 1):
+                distances = np.linalg.norm(lab[i + 1 :] - lab[i], axis=1)
+                offset = int(distances.argmin())
+                if distances[offset] < nearest:
+                    nearest = float(distances[offset])
+                    closest[layer] = {
+                        "values": [items[i][0], items[i + 1 + offset][0]],
+                        "delta_e76": round(nearest, 3),
+                    }
+                near = np.flatnonzero(distances < threshold)
+                total += len(near)
+                for j in near[: 20 - len(collisions)]:
+                    collisions.append([layer, items[i][0], items[i + 1 + j][0]])
+        gradients = {}
+        for layer, stops in (ramps or {}).items():
+            if len(stops) < 2:
+                continue
+            colors = simulate([ImageColor.getrgb(stop[1])[:3] for stop in stops])
+            lab = np.asarray([_rgb_to_lab(c) for c in colors])
+            differences = np.linalg.norm(np.diff(lab, axis=0), axis=1)
+            nearest = int(differences.argmin())
+            gradients[layer] = {
+                "sampled_stops": len(stops),
+                "lightness_range": round(float(np.ptp(lab[:, 0])), 2),
+                "minimum_adjacent_delta_e76": round(float(differences[nearest]), 3),
+                "values": [stops[nearest][0], stops[nearest+1][0]],
+            }
+        results[name] = {
+            "gradients": gradients,
+            "image": target.name,
+            "collisions": collisions,
+            "collision_count": total,
+            "nearest_pairs": closest,
+            "threshold_delta_e76": threshold,
+            "palette_status": "checked" if closest else "no_comparable_swatches",
+        }
     return results
 
 
@@ -130,18 +168,23 @@ def inspect_pdf(path, *, thin_threshold_mm: float = 0.08):
     thin_strokes = 0
     diagnostics_map: dict[tuple[int, str, str, float, float], dict] = {}
     vectors = 0
+    text_runs = 0
+    image_draws = 0
+    pages = []
 
     def walk(
         resources,
         stream,
         matrix=(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
         width=1.0,
+        fill_alpha=1.0,
         stroke_alpha=1.0,
         page_index=1,
         page_height_pt=None,
         depth=0,
     ):
         nonlocal vectors, invisible_strokes, zero_width_strokes, thin_strokes
+        nonlocal text_runs, image_draws
         if depth > 12:
             raise ValueError("Too many nested PDF forms")
         for font in (
@@ -173,23 +216,32 @@ def inspect_pdf(path, *, thin_threshold_mm: float = 0.08):
         has_path = False
         for args, op in stream.operations:
             if op == b"q":
-                stack.append((matrix, width, stroke_alpha))
+                stack.append((matrix, width, stroke_alpha, fill_alpha))
             elif op == b"Q" and stack:
-                matrix, width, stroke_alpha = stack.pop()
+                matrix, width, stroke_alpha, fill_alpha = stack.pop()
             elif op == b"cm":
-                matrix = _multiply_matrix(
-                    matrix, tuple(float(v) for v in args[:6])
-                )
+                matrix = _multiply_matrix(matrix, tuple(float(v) for v in args[:6]))
             elif op == b"w":
                 width = float(args[0])
             elif op == b"gs":
                 gs_ref = ext_gstates.get(args[0])
                 if gs_ref is not None:
                     gs_obj = gs_ref.get_object()
+                    if "/LW" in gs_obj:
+                        width = float(gs_obj["/LW"])
+                    if "/ca" in gs_obj:
+                        fill_alpha = float(gs_obj["/ca"])
                     if "/CA" in gs_obj:
                         stroke_alpha = float(gs_obj["/CA"])
+            elif op in (b"Tj", b"TJ", b"'", b'"'):
+                strings = args[0] if op == b"TJ" else args[-1:]
+                if any(isinstance(chunk, (str, bytes)) and chunk for chunk in strings):
+                    text_runs += 1
+            elif op == b"INLINE IMAGE":
+                image_draws += 1
             elif op in (b"m", b"l"):
-                has_path = True
+                if op == b"l":
+                    has_path = True
                 if len(args) >= 2:
                     path_points.append((float(args[0]), float(args[1])))
             elif op == b"re":
@@ -205,8 +257,13 @@ def inspect_pdf(path, *, thin_threshold_mm: float = 0.08):
                 has_path = False
                 path_points = []
             elif op in (b"S", b"s", b"B", b"B*", b"b", b"b*", b"f", b"f*", b"F"):
-                vectors += 1
-                if op not in (b"f", b"f*", b"F"):
+                stroke = op not in (b"f", b"f*", b"F")
+                fill = op not in (b"S", b"s")
+                if has_path and (
+                    (stroke and stroke_alpha > 0) or (fill and fill_alpha > 0)
+                ):
+                    vectors += 1
+                if stroke:
                     if not has_path or stroke_alpha <= 0.0:
                         invisible_strokes += 1
                     else:
@@ -267,7 +324,9 @@ def inspect_pdf(path, *, thin_threshold_mm: float = 0.08):
                 if form_ref is None:
                     continue
                 form = form_ref.get_object()
-                if form.get("/Subtype") == "/Form":
+                if form.get("/Subtype") == "/Image":
+                    image_draws += 1
+                elif form.get("/Subtype") == "/Form":
                     form_matrix = matrix
                     if "/Matrix" in form:
                         raw = form["/Matrix"]
@@ -282,6 +341,7 @@ def inspect_pdf(path, *, thin_threshold_mm: float = 0.08):
                         ContentStream(form, pdf),
                         form_matrix,
                         width,
+                        fill_alpha,
                         stroke_alpha,
                         page_index,
                         page_height_pt,
@@ -292,17 +352,35 @@ def inspect_pdf(path, *, thin_threshold_mm: float = 0.08):
         with path.open("rb") as source:
             pdf = PdfReader(source)
             for page_index, page in enumerate(pdf.pages, start=1):
-                media = page.mediabox
-                page_height_pt = float(media.top - media.bottom) if media else None
+                media = page.cropbox
+                unit = float(page.get("/UserUnit", 1))
+                left, bottom, right, top = (float(v) * unit for v in media)
+                rotation = page.rotation % 360
+                base = {
+                    0: (unit, 0, 0, unit, -left, -bottom),
+                    90: (0, -unit, unit, 0, -bottom, right),
+                    180: (-unit, 0, 0, -unit, right, top),
+                    270: (0, unit, -unit, 0, top, -left),
+                }[rotation]
+                page_width_pt, page_height_pt = right - left, top - bottom
+                if rotation in (90, 270):
+                    page_width_pt, page_height_pt = page_height_pt, page_width_pt
+                pages.append(
+                    {
+                        "width_mm": round(page_width_pt * 25.4 / 72, 3),
+                        "height_mm": round(page_height_pt * 25.4 / 72, 3),
+                    }
+                )
                 contents = page.get_contents()
                 if contents is not None:
                     walk(
                         page["/Resources"].get_object(),
                         contents,
+                        matrix=base,
                         page_index=page_index,
                         page_height_pt=page_height_pt,
                     )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - parser failures require manual review
         return {"error": type(exc).__name__}
     diagnostics = sorted(
         diagnostics_map.values(),
@@ -313,14 +391,19 @@ def inspect_pdf(path, *, thin_threshold_mm: float = 0.08):
             -item["count"],
         ),
     )
-    return dict(
-        fonts=sorted(fonts),
-        missing_fonts=sorted(missing),
-        vector_paths=vectors,
-        minimum_stroke_mm=round(min(visible_strokes), 4) if visible_strokes else None,
-        visible_strokes=len(visible_strokes),
-        invisible_strokes=invisible_strokes,
-        zero_width_strokes=zero_width_strokes,
-        thin_strokes=thin_strokes,
-        stroke_diagnostics=diagnostics,
-    )
+    return {
+        "fonts": sorted(fonts),
+        "missing_fonts": sorted(missing),
+        "vector_paths": vectors,
+        "pages": pages,
+        "text_runs": text_runs,
+        "image_draws": image_draws,
+        "minimum_stroke_mm": round(min(visible_strokes), 4)
+        if visible_strokes
+        else None,
+        "visible_strokes": len(visible_strokes),
+        "invisible_strokes": invisible_strokes,
+        "zero_width_strokes": zero_width_strokes,
+        "thin_strokes": thin_strokes,
+        "stroke_diagnostics": diagnostics,
+    }

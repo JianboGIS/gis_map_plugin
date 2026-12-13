@@ -28,11 +28,18 @@ def compose(brief, design, votes, advice):
         raise ValueError("Use the profile layout without a board for transects")
     steps = spec.get("steps")
     defaults = ["summary", "bars"] + (["workflow"] if steps else [])
-    if advice.get("order") == "workflow-first" and steps:
+    structure = (design or {}).get("structure", {})
+    # Only transfer charts backed by supplied observations. Preserve explicit order.
+    plots = spec.get("plots", {})
+    if isinstance(plots,dict) and "modules" not in spec:
+        candidates = (["bars", *plots] if plots else defaults)
+        order = [key for key in structure.get("charts", []) if key in candidates]
+        defaults = list(dict.fromkeys(order + candidates + (["workflow"] if steps else [])))
+    if advice.get("order") == "workflow-first" and steps and not plots:
         defaults = ["workflow", "summary", "bars"]
     images = (design or {}).get("images", [])
     side = "bottom" if images and images[0]["aspect"] > 1.3 else "right"
-    placement = advice.get("placement", side)
+    placement = advice.get("placement", structure.get("placement", side))
     source = "model" if advice.get("placement") else ("reference" if images else "default")
     for vote in votes:
         layout = vote["layout"]
@@ -100,9 +107,18 @@ def preflight(out, entry, result, spec):
         issues.append("pdf_unverified")
     if evidence.get("vector_paths") == 0:
         issues.append("no_vector_paths")
-    if evidence.get("minimum_stroke_mm") is not None and evidence["minimum_stroke_mm"] < .08:
+    if evidence.get("text_runs") == 0:
+        issues.append("no_pdf_text")
+    if "pages" in evidence:
+        pages = evidence["pages"]
+        if len(pages) != 1:
+            issues.append("pdf_page_count")
+        # QGIS rounds PDF dimensions to whole points. Allow half a point.
+        elif abs(pages[0]["width_mm"] - w) > .2 or abs(pages[0]["height_mm"] - h) > .2:
+            issues.append("pdf_page_size")
+    if evidence.get("thin_strokes") or evidence.get("zero_width_strokes"):
         issues.append("thin_stroke")
-    colors = proof_colors(out/entry["png"], style.get("palettes", {}))
+    colors = proof_colors(out/entry["png"], style.get("palettes", {}), style.get("ramps"))
     if any(item["collisions"] for item in colors.values()):
         issues.append("palette_contrast")
     return dict(pdf_evidence=evidence, color_proofs=colors,

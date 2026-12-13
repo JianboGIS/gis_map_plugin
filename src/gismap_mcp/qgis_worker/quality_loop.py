@@ -16,8 +16,23 @@ def _invalid(message):
 
 
 def _continuous(layer):
-    return (isinstance(layer, dict) and isinstance(layer.get("style"), dict)
+    return (isinstance(layer, dict) and not _context(layer) and isinstance(layer.get("style"), dict)
             and layer["style"].get("renderer") in ("pseudocolor", "singleband_pseudocolor"))
+
+
+def _context(layer):
+    return isinstance(layer, dict) and layer.get("context_layer") is True
+
+
+def _revise_layers(layers, design):
+    revised = []
+    for layer in layers:
+        if "context_opacity" in design and _context(layer):
+            layer = dict(layer, opacity=design["context_opacity"])
+        elif design.get("palette") is not None and _continuous(layer):
+            layer = dict(layer, style=dict(layer["style"], palette=design["palette"]))
+        revised.append(layer)
+    return revised
 
 
 def plan(params):
@@ -115,6 +130,12 @@ def plan(params):
             if not isinstance(opts["design"], dict):
                 _invalid("design must be an object")
             design = dict(opts["design"])
+            if "context_opacity" in design:
+                value = design.pop("context_opacity")
+                if type(value) not in (int, float) or not .15 <= value <= .85:
+                    _invalid("context_opacity must be between 0.15 and 0.85")
+                if not any(_context(layer) for layer in layers):
+                    _invalid("Mark background layers with context_layer=true")
             columns = design.pop("legend_columns", 1)
             if type(columns) is not int or not 1 <= columns <= 4:
                 _invalid("legend_columns must be an integer between 1 and 4")
@@ -357,9 +378,7 @@ def _render(params, create, decision):
         base["_paper_style"] = True
     if params["quality_loop"].get("design"):
         base["_design"] = {**base.get("_design", {}), **params["quality_loop"]["design"]}
-        if base["_design"].get("palette") is not None:
-            base["layers"] = [dict(layer, style=dict(layer["style"], palette=base["_design"]["palette"]))
-                              if _continuous(layer) else layer for layer in base["layers"]]
+        base["layers"] = _revise_layers(base["layers"], base["_design"])
     ranked = isinstance(base.get("map_statistics"), dict) and "ranked" in base["map_statistics"]
     if curated and decision["purpose"] in ("regional", "statistics", "terrain") and not ranked:
         base["_adaptive_furniture"] = True

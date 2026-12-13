@@ -116,3 +116,13 @@ editable `.qgz` project by default, and any remaining limitation
 - Start from `list_cartography_presets` to confirm which preset and palette
   names are available, and use `inspect_layer` when a data change may have
   altered the class breaks.
+
+## Host review
+
+Set `quality_loop.vision` to `host` for manual review. Inspect the preview and
+`vision_review.rounds` diagnostics. Submit the same inputs with a
+`quality_loop.patch` drawn from the returned `allowed_changes`. Set
+`context_layer: true` on background layers before requesting changes to
+`context_opacity`. Preserve thematic classes and explicit user settings.
+For opt-in client sampling, use `vision: "sampling"` and check the selected
+round and its preview digest. Report missing sampling support as a manual review.

@@ -90,7 +90,8 @@ def measure(path):
     vertical = _bands(cols, .43*h)
     horizontal = _bands(rows, .43*w)
     thickness = [b-a+1 for a,b in vertical+horizontal if b-a < 6]
-    return dict(measured_ramp=measured, source=path.name, aspect=round(w/h,3), whitespace=round(white/(w*h),3),
+    from .reference_index import describe
+    return dict(grid=describe(bg)["grid"], measured_ramp=measured, source=path.name, aspect=round(w/h,3), whitespace=round(white/(w*h),3),
                 vertical_rules=len(vertical), horizontal_rules=len(horizontal), rings=ring_count(bg),
                 pen_mm=round(max(.14,min(.26,median(thickness)*180/w)),2) if thickness else .2,
                 right_colorbar=any(b-a >= 2 for a,b in _bands(edge,.53*h)),
@@ -117,7 +118,9 @@ def learn(paths):
     hue = Counter(hues).most_common(1)[0][0] if hues else None
     dense = any(i["vertical_rules"] >= 3 and i["horizontal_rules"] >= 2 for i in images)
     measured = next((im["measured_ramp"] for im in images if im["measured_ramp"]), None)
-    return dict(images=images, hue=hue, ramp=measured or (ramp(hue,7) if hue is not None else None),
+    grids = {tuple(im["grid"]) for im in images if im["grid"]}
+    structure = dict(grid=list(next(iter(grids))),grid_source="measured") if len(grids)==1 else {}
+    return dict(structure=structure, images=images, hue=hue, ramp=measured or (ramp(hue,7) if hue is not None else None),
                 ramp_source="colorbar" if measured else "hue" if hue is not None else None,
                 composition=any(i["rings"]>=2 for i in images),
                 frame_mm=median(i["pen_mm"] for i in images), gap_mm=2 if dense else 3.5,
@@ -131,7 +134,10 @@ def transfer(layer, profile):
     if style.get("palette") not in (None,"auto"):
         return layer
     if layer["role"] == "scenario":
-        if not profile.get("ramp"):
+        # Avoid transferring a nominal, cyclic or diverging scale onto an
+        # unspecified numerical metric. Preserve explicit data semantics.
+        semantics = profile.get("structure",{}).get("palette",[])
+        if set(semantics) & {"nominal","cyclic","diverging"} or not profile.get("ramp"):
             return layer
         return {**layer,"style":{**style,"palette":profile["ramp"]}}
     entries = style.get("classes")

@@ -90,7 +90,10 @@ TAGS = {
     "panels": {"detail": r"放大|局部|zoom|detail", "series": r"多期|多面板|对比|series|comparison",
                "locator": r"区位|locator|inset"},
     "charts": {"bars": r"柱状|占比|bar chart|share", "profile": r"剖面|边际|profile|marginal",
-               "histogram": r"直方|histogram", "scatter": r"散点|scatter", "donut": r"环形|donut"},
+               "histogram": r"直方|histogram", "scatter": r"散点|scatter", "donut": r"环形|donut",
+               "box": r"箱线|boxplot", "violin": r"小提琴|violin", "time": r"时序|time series", "error": r"误差棒|error bars"},
+    "palette": {"nominal": r"名义|定性|nominal|categorical", "sequential": r"顺序|sequential",
+                "diverging": r"发散|diverging", "cyclic": r"循环|cyclic"},
     "legend": {"continuous": r"色标|colorbar", "shared": r"共用图例|共享图例|shared legend"},
 }
 
@@ -100,7 +103,7 @@ def structure(text):
             for key, patterns in TAGS.items()}
 
 
-def search(catalog, query, votes=(), example=None, audit=None):
+def search(catalog, query, votes=(), example=None, audit=None, *, cache=True):
     path = Path(catalog).expanduser().resolve(strict=True)
     if path.is_dir():
         path = path/"catalog.json"
@@ -119,15 +122,24 @@ def search(catalog, query, votes=(), example=None, audit=None):
                                    *entry.get("highlights", [])]))
         tags = structure(" ".join([title, entry.get("caption", ""), *entry.get("highlights", [])]))
         declared = entry.get("structure") or {}
+        if not isinstance(declared, dict):
+            raise ValueError("structure must be an object")
         for key in TAGS:
-            if isinstance(declared.get(key), list):
-                tags[key] = sorted(set(declared[key]) & TAGS[key].keys())
+            if key in declared:
+                values = declared[key]
+                if not isinstance(values, list) or not all(isinstance(v,str) and v in TAGS[key] for v in values):
+                    raise ValueError(f"Invalid structure.{key}")
+                tags[key] = list(dict.fromkeys(values))
+        if "placement" in declared:
+            if declared["placement"] not in ("bottom", "right"):
+                raise ValueError("structure.placement must be bottom or right")
+            tags["placement"] = declared["placement"]
         grid = declared.get("grid")
         if grid is not None:
             if (not isinstance(grid, list) or len(grid) != 2 or
                     any(type(v) is not int or not 1 <= v <= 3 for v in grid) or grid[0]*grid[1] not in (1,2,3,4,6)):
                 raise ValueError("structure.grid requires [rows, columns] with 1/2/3/4/6 panels")
-            tags["grid"] = grid
+            tags.update(grid=grid,grid_source="declared")
         shared = {key: sorted(set(tags[key]) & set(wanted[key])) for key in TAGS}
         score = min(6, 2*len(matches)) + min(3, len(words.keys() & context.keys()))
         score += sum(3 for key in shared if shared[key])
@@ -136,18 +148,34 @@ def search(catalog, query, votes=(), example=None, audit=None):
             hits.append((dict(id=entry["id"], title=title, score=round(score+min(8,max(-8,bonus*6)),2),
                               terms=sorted(matches), structure=tags, matched_tags=shared, venue=entry.get("venue")), str(file)))
     if example and hits:
+        from .reference_index import descriptors, similarity
         from .visual_index import compare
+        files = [file for _, file in hits]
+        layouts, cached = descriptors(files, cache=cache)
+        query_layout = descriptors([example], cache=False)[0][0]
+        layout_scores = [similarity(query_layout, layout) for layout in layouts]
+        informative = len(set(layout_scores)) > 1
+        report = dict(state="structure" if informative else "text_only",
+                      layout_cache_hits=cached, compared=len(hits), grid=query_layout["grid"])
+        # Semantic embeddings supplement the geometry score. Keep an offline path
+        # when no network weights or OpenCV installation are available.
+        embeddings = [None]*len(files)
         try:
-            similarities, report = compare(example, [file for _,file in hits])
+            embeddings, details = compare(example, files) if cache else compare(example, files, cache=False)
+            report.update(details, state="hybrid")
         except (ImportError, FileNotFoundError) as exc:
-            if audit is not None:
-                audit.update(state="text_only", reason=type(exc).__name__)
-            return search(catalog, query, votes)
+            report["reason"] = type(exc).__name__
         if audit is not None:
             audit.update(report)
-        for (hit, _), similarity in zip(hits, similarities):
-            hit["similarity"] = similarity
-            hit["score"] = round(hit["score"] + 35*(similarity-.5), 3)
+        for (hit, _), layout, geometry, embedding in zip(hits, layouts, layout_scores, embeddings):
+            if layout["grid"] and "grid" not in hit["structure"]:
+                hit["structure"].update(grid=layout["grid"],grid_source="measured")
+            hit["layout_similarity"] = geometry
+            adjustment = 16*(geometry-.5) if informative else 0
+            if embedding is not None:
+                hit["similarity"] = embedding
+                adjustment += 8*(embedding-.5)
+            hit["score"] = round(hit["score"]+adjustment,3)
     return sorted(hits, key=lambda hit: (-hit[0]["score"], hit[0]["id"]))[:5]
 
 
@@ -159,14 +187,14 @@ def select(brief):
     if brief.get("example") and not (paths or brief.get("gallery")):
         raise ValueError("Visual search requires a gallery")
     if not paths and brief.get("gallery"):
-        hits = search(brief["gallery"], brief["request"], votes, brief.get("example"), audit)
+        hits = search(brief["gallery"], brief["request"], votes, brief.get("example"), audit, cache=brief.get("memory", True))
         if hits:
             paths = [hits[0][1]]
     design = learn(paths) if paths else None
     if design and hits:
         if audit:
             design["visual_search"] = audit
-        design.update(structure=hits[0][0]["structure"], reference_id=hits[0][0]["id"], matches=[x[0] for x in hits])
+        design.update(structure={**design.get("structure",{}), **hits[0][0]["structure"]}, reference_id=hits[0][0]["id"], matches=[x[0] for x in hits])
         if "donut" in design["structure"]["charts"]:
             design["composition"] = True
     if design:

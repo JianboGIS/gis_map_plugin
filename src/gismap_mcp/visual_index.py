@@ -18,7 +18,7 @@ def model_file():
     return Path(os.environ.get("GISMAP_VISUAL_MODEL", default))
 
 
-def compare(query, files):
+def compare(query, files, *, cache=True):
     import cv2
     import numpy as np
 
@@ -26,7 +26,8 @@ def compare(query, files):
     if sha256(model.read_bytes()).hexdigest() != DIGEST:
         raise ValueError("Unexpected SqueezeNet model digest")
     dbfile = location()
-    dbfile.parent.mkdir(parents=True, exist_ok=True)
+    if cache:
+        dbfile.parent.mkdir(parents=True, exist_ok=True)
     net = None
     hits = 0
 
@@ -59,7 +60,7 @@ def compare(query, files):
         db.execute("INSERT OR REPLACE INTO vectors VALUES (?,?)",(key,desc.tobytes()))
         return desc
 
-    with closing(sqlite3.connect(dbfile,timeout=30)) as db, db:
+    with closing(sqlite3.connect(dbfile if cache else ":memory:",timeout=30)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, descriptor BLOB)")
         ref = vector(query)
         scores = [round(float(ref @ vector(f)),5) for f in files]

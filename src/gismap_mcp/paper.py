@@ -153,6 +153,8 @@ def plan(args, profile):
                     style["palette"] = palette
             spec = transfer(spec,profile)
             role = spec.pop("role")
+            if role in ("context", "relief", "background"):
+                spec["context_layer"] = True
             spec.pop("caption",None)
             if role=="dem" and goal=="analysis":
                 spec.update(visible=False,legend=False)
