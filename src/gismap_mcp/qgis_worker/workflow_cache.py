@@ -151,6 +151,14 @@ def workflow_fingerprint(payload: Any) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
 
 
+def _checksum(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def try_load_cached_workflow(key: str, *, cache_dir: Path | None = None) -> dict[str, Any] | None:
     root = cache_dir or default_cache_dir()
     meta_file = root / f"{key}.json"
@@ -158,16 +166,21 @@ def try_load_cached_workflow(key: str, *, cache_dir: Path | None = None) -> dict
         return None
     try:
         data = json.loads(meta_file.read_text(encoding="utf-8"))
-        # Verify every declared persisted output still exists and matches size
+        # Validate all blobs before restoring any target.
         for entry in data.get("_cached_outputs", []):
-            target = Path(entry["path"])
             cached_copy = root / entry["blob"]
             if not cached_copy.is_file() or cached_copy.stat().st_size != entry["size"]:
                 return None
+            if _checksum(cached_copy) != entry.get("sha256"):
+                return None
+        for entry in data["_cached_outputs"]:
+            target = Path(entry["path"])
+            cached_copy = root / entry["blob"]
             if (
                 not target.is_file()
                 or target.stat().st_size != entry["size"]
                 or target.stat().st_mtime_ns != entry.get("target_mtime_ns")
+                or _checksum(target) != entry["sha256"]
             ):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(cached_copy, target)
@@ -195,7 +208,7 @@ def save_cached_workflow(
         blobs_dir.mkdir(parents=True, exist_ok=True)
         for idx, src in enumerate(output_paths):
             if not src.is_file():
-                continue
+                return
             blob_rel = f"{key}/{idx}_{src.name}"
             dst = root / blob_rel
             shutil.copy2(src, dst)
@@ -204,6 +217,7 @@ def save_cached_workflow(
                 {
                     "path": str(src),
                     "blob": blob_rel,
+                    "sha256": _checksum(dst),
                     "size": st.st_size,
                     "target_mtime_ns": st.st_mtime_ns,
                 }

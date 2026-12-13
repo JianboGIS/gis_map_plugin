@@ -1,0 +1,29 @@
+{
+  "rain_mm": {
+    "fonts": [
+      "/MicrosoftYaHei",
+      "/MicrosoftYaHei-Bold"
+    ],
+    "missing_fonts": [],
+    "vector_paths": 142,
+    "minimum_stroke_mm": 0.0232
+  },
+  "canopy_pct": {
+    "fonts": [
+      "/MicrosoftYaHei",
+      "/MicrosoftYaHei-Bold"
+    ],
+    "missing_fonts": [],
+    "vector_paths": 142,
+    "minimum_stroke_mm": 0.0232
+  },
+  "trips_day": {
+    "fonts": [
+      "/MicrosoftYaHei",
+      "/MicrosoftYaHei-Bold"
+    ],
+    "missing_fonts": [],
+    "vector_paths": 142,
+    "minimum_stroke_mm": 0.0232
+  }
+}

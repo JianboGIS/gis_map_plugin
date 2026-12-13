@@ -1,5 +1,8 @@
 # GISMap
 
+Try the [synthetic map API example, PDF report and verification checklist](docs/synthetic-maps.md)
+with a local QGIS installation and no external datasets.
+
 Publication-grade GIS analysis and journal cartography for **QGIS**, exposed
 through the Model Context Protocol (MCP). GISMap runs real QGIS Processing
 algorithms headlessly (PyQGIS worker, qgis_process), writes editable .qgz

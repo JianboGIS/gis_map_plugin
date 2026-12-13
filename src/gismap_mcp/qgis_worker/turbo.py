@@ -179,7 +179,7 @@ class MemoryDatasetStore:
     def __init__(self, max_cached_files: int = 32) -> None:
         self._lock = threading.RLock()
         self._mem: dict[str, MemRaster | MemVector] = {}
-        self._read_cache: dict[str, tuple[tuple[int, int], MemRaster | MemVector]] = {}
+        self._read_cache: dict[str, tuple[tuple[int, ...], MemRaster | MemVector]] = {}
         self._read_order: list[str] = []
         self._max_cached_files = max_cached_files
 
@@ -221,12 +221,34 @@ class MemoryDatasetStore:
             if key in self._read_order:
                 self._read_order.remove(key)
 
+    @staticmethod
+    def _file_signature(path: Path) -> tuple[int, ...]:
+        """Track companion files without scanning the containing directory."""
+        suffix = path.suffix.lower()
+        companions = []
+        if suffix == ".shp":
+            companions = [path.with_suffix(ext) for ext in (".dbf", ".prj", ".qpj", ".shx", ".cpg")]
+        elif suffix in (".gpkg", ".sqlite"):
+            companions = [Path(str(path) + "-wal")]
+        elif suffix in (".tif", ".tiff"):
+            companions = [Path(str(path) + ext) for ext in (".aux.xml", ".msk")]
+            companions.extend(path.with_suffix(ext) for ext in (".tfw", ".tifw", ".wld"))
+        st = path.stat()
+        signature = [st.st_mtime_ns, st.st_size, st.st_ino]
+        for companion in companions:
+            try:
+                st = companion.stat()
+            except FileNotFoundError:
+                signature.extend((-1, -1, -1))
+            else:
+                signature.extend((st.st_mtime_ns, st.st_size, st.st_ino))
+        return tuple(signature)
+
     def get_cached_file(self, path: Path) -> MemRaster | MemVector | None:
         try:
-            st = path.stat()
+            sig = self._file_signature(path)
         except OSError:
             return None
-        sig = (st.st_mtime_ns, st.st_size)
         key = self._norm_key(path)
         with self._lock:
             entry = self._read_cache.get(key)
@@ -236,10 +258,9 @@ class MemoryDatasetStore:
 
     def put_cached_file(self, path: Path, obj: MemRaster | MemVector) -> None:
         try:
-            st = path.stat()
+            sig = self._file_signature(path)
         except OSError:
             return
-        sig = (st.st_mtime_ns, st.st_size)
         key = self._norm_key(path)
         with self._lock:
             self._read_cache[key] = (sig, obj)
@@ -314,6 +335,9 @@ def _gdal_dtype_and_nodata(array: Any, nodata: float | None):
     elif dtype == np.uint16:
         gtype = gdal.GDT_UInt16
         dname = "UInt16"
+    elif dtype == np.uint32:
+        gtype = gdal.GDT_UInt32
+        dname = "UInt32"
     elif dtype == np.int32:
         gtype = gdal.GDT_Int32
         dname = "Int32"
@@ -608,15 +632,11 @@ def materialize_to_disk(uri_or_path: str | Path, workdir: Path, stem: str, *, ki
         return Path(uri_or_path)
     if kind == "raster":
         target = workdir / f"{stem}_{uuid.uuid4().hex[:8]}.tif"
-        write_raster_mem_or_disk(load_mem_raster(uri_or_uri_str(uri_or_path)), target)
+        write_raster_mem_or_disk(load_mem_raster(str(uri_or_path)), target)
         return target
     target = workdir / f"{stem}_{uuid.uuid4().hex[:8]}.gpkg"
-    write_vector_mem_or_disk(load_mem_vector(uri_or_uri_str(uri_or_path)), target)
+    write_vector_mem_or_disk(load_mem_vector(str(uri_or_path)), target)
     return target
-
-
-def uri_or_uri_str(val: str | Path) -> str:
-    return str(val)
 
 
 # ---------------------------------------------------------------------------
@@ -1647,11 +1667,13 @@ def _window_kde(cols, rows, weights, width, height, radius_px, kernel_index):
 
     density = np.zeros((height, width), dtype=np.float64)
     uncovered = np.ones((height, width), dtype=bool)
+    # Allow a few ulps for decimal cell sizes at the inclusive support edge.
+    support = radius_px + 4 * math.ulp(radius_px)
     for col, row, weight in zip(cols, rows, weights):
-        left = max(0, math.ceil(col - radius_px))
-        right = min(width, math.floor(col + radius_px) + 1)
-        top = max(0, math.ceil(row - radius_px))
-        bottom = min(height, math.floor(row + radius_px) + 1)
+        left = max(0, math.ceil(col - support))
+        right = min(width, math.floor(col + support) + 1)
+        top = max(0, math.ceil(row - support))
+        bottom = min(height, math.floor(row + support) + 1)
         if left >= right or top >= bottom:
             continue
         dx = np.arange(left, right) - col
@@ -1661,6 +1683,7 @@ def _window_kde(cols, rows, weights, width, height, radius_px, kernel_index):
             stop = min(bottom, start + stride)
             dy = np.arange(start, stop)[:, None] - row
             u = np.hypot(dx, dy) / radius_px
+            u[np.abs(u - 1) <= 4 * math.ulp(1.0)] = 1
             density[start:stop, left:right] += weight * _raw_kernel(u, kernel_index)
             uncovered[start:stop, left:right] &= u > 1
     return density.astype(np.float32), uncovered
@@ -1712,6 +1735,8 @@ def fast_kernel_density(
             ymax = b[3] + radius
 
         cs = float(pixel_size)
+        if not (0 < radius < math.inf and 0 < cs < math.inf and xmin < xmax and ymin < ymax):
+            return None
         # QGIS includes a trailing row and column on its implicit output grid.
         if extent is None and not ((ymax - ymin) / cs).is_integer():
             # Native sampling is anchored at the lower edge, while the
@@ -1751,6 +1776,7 @@ def fast_kernel_density(
             np.add.at(grid, (rows[valid], cols[valid]), weights[valid])
             ky, kx = np.ogrid[-rad_px : rad_px + 1, -rad_px : rad_px + 1]
             u = np.hypot(kx * cs, ky * cs) / float(radius)
+            u[np.abs(u - 1) <= 4 * math.ulp(1.0)] = 1
             offset = rad_px + pad
 
             def convolve(kernel):
@@ -1966,6 +1992,9 @@ def fast_warp_raster(
         4: gdal.GRA_Lanczos,
         5: gdal.GRA_Average,
         6: gdal.GRA_Mode,
+        7: gdal.GRA_Max,
+        8: gdal.GRA_Min,
+        9: gdal.GRA_Med,
     }
     dtype_map = {
         0: (None, None),
@@ -2001,7 +2030,7 @@ def fast_warp_raster(
 
             kwargs: dict[str, Any] = {
                 "format": "GTiff",
-                "resampleAlg": resamp_map.get(int(resampling), gdal.GRA_NearestNeighbour),
+                "resampleAlg": resamp_map[int(resampling)],
                 "multithread": True,
             }
             if source_crs:
@@ -2016,13 +2045,13 @@ def fast_warp_raster(
                 res = float(target_resolution)
                 kwargs["xRes"] = res
                 kwargs["yRes"] = res
-            g_dtype, dname_override = dtype_map.get(int(data_type), (None, None))
+            g_dtype, dname_override = dtype_map[int(data_type)]
             if g_dtype is not None:
                 kwargs["outputType"] = g_dtype
 
             out_ds = gdal.Warp(dst_vsi, src_arg, options=gdal.WarpOptions(**kwargs))
             sds = None
-            if out_ds is None:
+            if out_ds is None or out_ds.RasterCount != 1:
                 return None
             try:
                 band = out_ds.GetRasterBand(1)
@@ -2177,10 +2206,8 @@ def _hillshade_illumination(
         safe_scale = 1.0
     safe_x = float(x_resolution)
     safe_y = float(y_resolution)
-    if not math.isfinite(safe_x) or abs(safe_x) <= 1e-12:
-        safe_x = 1.0
-    if not math.isfinite(safe_y) or abs(safe_y) <= 1e-12:
-        safe_y = 1.0
+    if not all(math.isfinite(v) and v > 0 for v in (safe_x, safe_y)):
+        raise ValueError("Hillshade pixel spacing must be finite and positive")
     exaggeration = float(z_factor) / safe_scale
 
     # Extend each valid centre into missing neighbours in its own Horn

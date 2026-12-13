@@ -32,7 +32,7 @@ jobs:
       - name: Install development dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          python -m pip install -e ".[dev,visual]"
       - name: Compile server and desktop plugin
         run: python -m compileall -q src qgis_desktop_plugin
       - name: Check entry point, stdout, and tool registration
@@ -55,7 +55,7 @@ jobs:
       - name: Run unit, contract, and bridge tests
         run: |
           ruff check --select F821 src tests
-          pytest -v -m "not integration" --cov=gismap_mcp --cov-report=term
+          python -m pytest -v -m "not integration" --cov=gismap_mcp --cov-report=term
 
   packaging:
     runs-on: ubuntu-latest
@@ -127,8 +127,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qgis python3-qgis fonts-noto-cjk python3-numpy python3-gdal python3-scipy
-          if apt-cache show python3-pyogrio > /dev/null 2>&1; then
-            sudo apt-get install -y python3-geopandas python3-pyogrio python3-shapely
+          if apt-cache show python3-pyogrio 2>/dev/null | grep '^Package:' >/dev/null; then
+            sudo apt-get install -y python3-geopandas python3-pyogrio python3-shapely python3-pyproj
+          else
+            echo "::warning::Optional vector Turbo coverage unavailable without python3-pyogrio"
           fi
       - name: Install development dependencies
         run: |
@@ -145,5 +147,15 @@ jobs:
           assert installation is not None, "No QGIS installation was discovered"
           assert installation.root == Path("/usr"), installation
           assert installation.python_executable is not None, installation
+          import subprocess
+          subprocess.run([str(installation.python_executable), "-c",
+                          "import qgis.core, numpy, scipy, osgeo.gdal"],
+                         env=installation.build_env(), check=True)
+      - name: Verify integration collection
+        run: |
+          python -m pytest --strict-markers --collect-only -q -m integration | tee collected.txt
+          for suite in qgis_integration processing_integration cartography_integration paper_integration turbo_parity synthetic_maps; do
+            grep -q "^tests/test_${suite}.py::" collected.txt || exit 1
+          done
       - name: Run PyQGIS integration tests
-        run: pytest -v -m integration
+        run: python -m pytest -v -m integration
