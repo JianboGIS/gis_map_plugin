@@ -46,7 +46,7 @@ def _inputs(params):
     for layer in params["layers"]:
         raw, spec = _layer_path(layer)
         path = Path(raw).expanduser().resolve()
-        if (not path.is_file() or path.suffix.lower() not in {".gpkg", ".geojson", ".tif", ".tiff", ".shp"}
+        if (not path.is_file() or path.suffix.lower() not in {".gpkg", ".geojson", ".tif", ".tiff", ".shp", ".asc"}
                 or spec.get("style_path") or isinstance(spec.get("style"), str)):
             return None
         files.add(path)
@@ -77,7 +77,11 @@ def _brief(result):
         "comparison_path", "review_required", "compliance_notice", "output_paths", "preferences",
     ) if k in result}
     loop = result["quality_loop"]
-    summary["quality_loop"] = {k: loop[k] for k in ("plan", "mode", "preview_count", "selected")}
+    summary["quality_loop"] = {
+        k: loop[k]
+        for k in ("plan", "mode", "preview_count", "selected", "skipped_candidates")
+        if k in loop
+    }
     summary["quality_loop"]["final"] = {k: loop["final"][k] for k in (
         "labels", "lost_labels", "warnings", "unmet_preferences", "export_ok", "layout_problems"
     )}
