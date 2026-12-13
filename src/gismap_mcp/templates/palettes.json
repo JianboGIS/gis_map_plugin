@@ -2,6 +2,12 @@
   "version": 1,
   "description": "Built-in publication-grade color palettes. Add or override entries in GISMAP_PRESETS_DIR/palettes.json or ~/.gismap/presets/palettes.json; same-name user entries win.",
   "palettes": {
+    "phase_cycle": {
+      "label": "Angular phase",
+      "kind": "cyclic",
+      "colorblind_friendly": false,
+      "colors": ["#C54D78", "#BC7134", "#819233", "#249778", "#318CC0", "#835DBB"]
+    },
     "viridis": {
       "label": "Viridis",
       "kind": "sequential",

@@ -340,11 +340,12 @@ def _qt_pen_style(name: Any) -> Any:
 
 
 def hex_to_rgb(color: str) -> tuple[int, int, int]:
-    text = str(color).strip().lstrip("#")
+    text = str(color).strip().removeprefix("#")
     if len(text) == 3:
         text = "".join(ch * 2 for ch in text)
-    if len(text) not in (6, 8):
+    if len(text) not in (6, 8) or any(c not in "0123456789abcdefABCDEF" for c in text):
         raise StylingError(f"Invalid hex color: {color}", code="INVALID_COLOR")
+    text = text[-6:]  # Qt #AARRGGBB
     try:
         return int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16)
     except ValueError as exc:
@@ -390,33 +391,53 @@ def _lab_to_rgb(lab: Sequence[float]) -> tuple[float, float, float]:
 
 
 def interpolate_palette(colors: Sequence[str], count: int, *, space: str = "rgb") -> list[str]:
-    """Sample a ramp in sRGB or CIELAB, clipping the result to the sRGB gamut."""
+    """Sample ordered stops, retaining Qt alpha and exact anchor colors."""
+    from .color_spaces import mix_oklch, to_oklch
 
-    if space not in {"rgb", "cielab"}:
-        raise StylingError("color_space must be rgb or cielab", code="INVALID_PARAMETER")
-    if count <= 0:
+    if space not in ("rgb", "cielab", "oklch"):
+        raise StylingError("color_space must be rgb, cielab or oklch", code="INVALID_PARAMETER")
+    if type(count) is not int or count <= 0:
         raise StylingError("count must be positive", code="INVALID_PARAMETER")
-    palette = [hex_to_rgb(c) for c in colors]
-    if not palette:
+    rgb = [hex_to_rgb(c) for c in colors]
+    if not rgb:
         raise StylingError("Palette is empty", code="INVALID_PALETTE")
-    if count == 1:
-        return [rgb_to_hex(palette[len(palette) // 2])]
-    if len(palette) == 1:
-        return [rgb_to_hex(palette[0])] * count
-    if space == "cielab":
-        palette = [_rgb_to_lab(rgb) for rgb in palette]
-    result: list[str] = []
+    raw = [str(c).strip().removeprefix("#") for c in colors]
+    alpha = [int(c[:2], 16) if len(c) == 8 else 255 for c in raw]
+    convert = {"rgb": tuple, "cielab": _rgb_to_lab, "oklch": to_oklch}[space]
+    palette = list(map(convert, rgb))
+    result = []
     for index in range(count):
-        position = index * (len(palette) - 1) / (count - 1)
-        lower = int(math.floor(position))
-        upper = min(len(palette) - 1, lower + 1)
-        fraction = position - lower
-        mixed = [
-            palette[lower][channel] * (1 - fraction) + palette[upper][channel] * fraction
-            for channel in range(3)
-        ]
-        result.append(rgb_to_hex(_lab_to_rgb(mixed) if space == "cielab" else mixed))
+        position = (index * (len(rgb) - 1) / (count - 1) if count > 1 else len(rgb) // 2)
+        i = int(position)
+        t = position - i
+        if not t:
+            result.append("#" + raw[i].upper() if len(raw[i]) == 8 else rgb_to_hex(rgb[i]))
+            continue
+        left, right = palette[i:i+2]
+        if space == "oklch":
+            mixed = mix_oklch(left, right, t)
+        else:
+            mixed = [a * (1-t) + b * t for a, b in zip(left, right)]
+            if space == "cielab":
+                mixed = _lab_to_rgb(mixed)
+        color = rgb_to_hex(mixed)
+        if alpha[i] != 255 or alpha[i+1] != 255:
+            opacity = round(alpha[i] * (1-t) + alpha[i+1] * t)
+            color = f"#{opacity:02X}" + color[1:]
+        result.append(color)
     return result
+
+
+def _ordered_colors(palette, count, space, *, discrete=False):
+    kind = palette.kind.lower()
+    if kind in ("categorical", "qualitative", "nominal"):
+        raise StylingError("Use categorized or paletted for nominal colors", code="INVALID_PALETTE")
+    colors = palette.colors
+    cyclic = kind in ("cyclic", "circular")
+    if cyclic and colors and colors[0] != colors[-1]:
+        colors = (*colors, colors[0])
+    # Discrete angular classes must not repeat the first class at the seam.
+    return interpolate_palette(colors, count + int(cyclic and discrete), space=space)[:count]
 
 
 def categorical_colors(colors: Sequence[str], count: int) -> list[str]:
@@ -865,7 +886,10 @@ def _qcolor(value: str):
     text = str(value).strip()
     if text.lower() in {"transparent", "none"}:
         return QColor(0, 0, 0, 0)
-    return QColor(text)
+    color = QColor(text)
+    if not color.isValid():
+        raise StylingError(f"Invalid color: {value}", code="INVALID_COLOR")
+    return color
 
 
 def _font_database_families(database=None) -> list[str]:
@@ -1151,7 +1175,7 @@ def _field_values(layer, field: str) -> list[float]:
 def _gradient_ramp(colors: Sequence[str]):
     from qgis.core import QgsGradientColorRamp, QgsGradientStop
 
-    sampled = interpolate_palette(colors, max(2, min(len(colors), 32)))
+    sampled = interpolate_palette(colors, max(2, len(colors)))
     ramp = QgsGradientColorRamp(_qcolor(sampled[0]), _qcolor(sampled[-1]))
     if len(sampled) > 2:
         stops = [
@@ -1281,8 +1305,8 @@ def _apply_graduated(
     classes = max(2, min(int(style.get("classes") or DEFAULT_CLASSES), 32))
     breaks = compute_breaks(values, mode, classes, breaks=style.get("breaks"))
     palette = resolve_palette(style.get("palette") or DEFAULT_PALETTE, library)
-    colors = interpolate_palette(palette.colors, max(1, len(breaks) - 1),
-                                 space=str(style.get("color_space", "cielab")).lower())
+    colors = _ordered_colors(palette, max(1, len(breaks) - 1),
+                                 space=str(style.get("color_space", "cielab")).lower(), discrete=True)
     labels = break_labels(breaks)
     stroke_width = style.get("stroke_width", style.get("width"))
     ranges = []
@@ -1328,7 +1352,11 @@ def _apply_heatmap(
         )
     renderer = QgsHeatmapRenderer()
     palette = resolve_palette(style.get("palette") or "inferno", library)
-    renderer.setColorRamp(_gradient_ramp(palette.colors))
+    space = str(style.get("color_space", "rgb")).lower()
+    closed = palette.kind.lower() in ("cyclic", "circular") and palette.colors[0] != palette.colors[-1]
+    segments = max(1, len(palette.colors) - 1 + int(closed))
+    samples = segments * (1 if space == "rgb" else math.ceil(32 / segments)) + 1
+    renderer.setColorRamp(_gradient_ramp(_ordered_colors(palette, samples, space)))
     if style.get("radius") is not None:
         renderer.setRadius(float(style["radius"]))
     if style.get("weight_field"):
@@ -1425,7 +1453,7 @@ def _apply_raster_pseudocolor(
     space = str(style.get("color_space", "cielab")).lower()
     # QGIS discrete items are upper bounds. Continuous items include both
     # endpoints, so N intervals need N+1 distinct samples.
-    colors = interpolate_palette(palette.colors, classes if discrete else classes + 1, space=space)
+    colors = _ordered_colors(palette, classes if discrete else classes + 1, space, discrete=discrete)
     shader = QgsColorRampShader(float(minimum), float(maximum))
     shader.setColorRampType(
         QgsColorRampShader.Discrete if discrete else QgsColorRampShader.Interpolated
@@ -1658,6 +1686,7 @@ def _apply_bivariate(layer, style: Mapping[str, Any]) -> dict[str, Any]:
         for col, (x_predicate, x_label) in enumerate(axes[0]):
             color = _qcolor(str(matrix[row][col]))
             symbol = QgsFillSymbol.createSimple({"color": color.name(), "outline_style": "no"})
+            symbol.setColor(color)
             rule = QgsRuleBasedRenderer.Rule(symbol)
             rule.setFilterExpression(f"({x_predicate}) AND ({y_predicate})")
             rule.setLabel(f"{x_label}, {y_label}")
@@ -1686,6 +1715,7 @@ def _apply_significance(layer, style: Mapping[str, Any]) -> dict[str, Any]:
     symbol = QgsFillSymbol.createSimple({
         "color": color.name(), "style": patterns[pattern], "outline_style": "no",
     })
+    symbol.setColor(color)
     column = QgsExpression.quotedColumnRef(field)
     expression = f"{column} >= 0 AND {column} < {threshold}"
     root = QgsRuleBasedRenderer.Rule(None)
