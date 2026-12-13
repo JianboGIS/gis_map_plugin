@@ -17,6 +17,17 @@ def exercise(root):
     crs = osr.SpatialReference()
     crs.ImportFromEPSG(32650)
     wkt = crs.ExportToWkt()
+    # Two local projections without an EPSG identifier must not align by ID.
+    local = []
+    for meridian in (113.125, 113.375):
+        custom = osr.SpatialReference()
+        assert custom.ImportFromProj4(
+            f"+proj=tmerc +lon_0={meridian} +k=0.9997 +datum=WGS84 +units=m"
+        ) == 0
+        local.append(custom.ExportToWkt())
+    assert all(not turbo._crs_authid_from_wkt(item) for item in local)
+    assert not turbo._same_raster_crs(*local)
+    assert turbo._same_raster_crs(local[1], custom.ExportToPrettyWkt())
     layers = {}
     for name, size in [("fine", 1), ("coarse", 2)]:
         n = 4 // size
