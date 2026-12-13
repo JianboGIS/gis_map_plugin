@@ -63,5 +63,8 @@ $env:TEMP=$env:TMP=$env:GISMAP_CACHE_DIR=$d
 & $py -m pytest -q -s -p no:cacheprovider tests/test_p78_engine.py tests/test_turbo_parity.py tests/test_p71_engine.py tests/test_turbo_workflow.py tests/test_publication_regressions.py
 ~~~
 
-The concurrency regression exercises six threads. Cross-process contention
-and non-Windows lock behavior have not been benchmarked.
+The concurrency regressions cover six threads and two spawned Windows
+processes sharing one key. The process test synchronizes both writers, checks
+cache hits and restores a deleted output after both workers exit. It does not
+measure lock throughput or simulate power loss. Non-Windows lock behavior
+remains unverified.

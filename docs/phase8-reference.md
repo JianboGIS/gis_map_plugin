@@ -13,3 +13,5 @@ python scripts/p8_reference_check.py <图库目录> <三联参考图.png> <长�
 使用安装了本项目及依赖的 Python 和本地 QGIS。数据目录应包含 lsi_ecological_200m.tif、lsi_integrated_200m.tif 和 lsi_urban_200m.tif。输出位于 output_demo/p8 下的新目录。
 
 本机用 Phase 7.5 土地覆盖三联图做无文字查询，24 张样图中首位为 gis-16，自动识别出 6 张图的网格。此例只验证检索流程，无法据此估计图库准确率。单独用同一张三联图指导长株潭情景制图，三个面板共享 0–100 的 Batlow 色带。180 mm、300 dpi 样张实测为 179.917 × 92.075 mm，最细描边 0.2199 mm，灰度模拟明度跨度 75.09。印前检查见 [检查说明](phase8-prepress.md)。
+
+在集成树 a63d674 中将交付 ZIP 解压到新目录，运行包内的 `python reproduce.py`。重建的 2125 × 1086 PNG 与包内原图逐像素比较，RGB 差异为零。PDF 和 QGZ 均可重新生成，未比较其二进制内容。

@@ -1,4 +1,5 @@
 import json
+import multiprocessing
 import os
 from concurrent.futures import ThreadPoolExecutor
 from time import perf_counter
@@ -80,6 +81,40 @@ def test_concurrent_lru(tmp_path):
     assert cache.try_load_cached_workflow(a, cache_dir=root)
     assert not cache.try_load_cached_workflow(b, cache_dir=root)
     assert not list(root.rglob("*.tmp"))
+
+
+def _share_workflow(root, src, barrier):
+    barrier.wait(timeout=30)
+    for i in range(3):
+        cache.save_cached_workflow("shared", {"i": i}, [src], cache_dir=root)
+        assert cache.try_load_cached_workflow("shared", cache_dir=root)["cache_hit"]
+
+
+def test_process_cache_contention(tmp_path):
+    root = tmp_path / "cache"
+    src = tmp_path / "map.png"
+    src.write_bytes(b"same data")
+    ctx = multiprocessing.get_context("spawn")
+    barrier = ctx.Barrier(2)
+    workers = [
+        ctx.Process(target=_share_workflow, args=(root, src, barrier))
+        for _ in range(2)
+    ]
+    for worker in workers:
+        worker.start()
+    try:
+        for worker in workers:
+            worker.join(45)
+            assert worker.exitcode == 0
+    finally:
+        for worker in workers:
+            if worker.is_alive():
+                worker.terminate()
+                worker.join()
+    src.unlink()
+    assert cache.try_load_cached_workflow("shared", cache_dir=root)["cache_hit"]
+    assert src.read_bytes() == b"same data"
+    assert not list(tmp_path.rglob("*.tmp"))
 
 
 def test_cache_cost(tmp_path):
