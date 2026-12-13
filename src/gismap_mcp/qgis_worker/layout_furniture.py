@@ -28,7 +28,9 @@ def nice_interval(span: float, target_divisions: int = 5) -> float:
 def annotation_precision(interval: float) -> int:
     """Minimum decimal places that preserve the spacing of adjacent labels."""
     for places in range(9):
-        if math.isclose(interval, round(interval, places), abs_tol=1e-12, rel_tol=1e-12):
+        if math.isclose(
+            interval, round(interval, places), abs_tol=1e-12, rel_tol=1e-12
+        ):
             return places
     return 8
 
@@ -109,14 +111,184 @@ def scale_segment_candidates(original: float, *, narrow: bool) -> list[float]:
     return candidates
 
 
+def _grid_intervals(map_item, extent, grid_config):
+    from qgis.core import QgsCoordinateReferenceSystem
+
+    grid_extent = extent
+    try:
+        map_crs = map_item.crs()
+        if map_crs.isValid() and map_crs.authid() != "EPSG:4326":
+            from qgis.core import QgsCoordinateTransform, QgsProject, QgsRectangle
+
+            transform = QgsCoordinateTransform(
+                map_crs,
+                QgsCoordinateReferenceSystem("EPSG:4326"),
+                QgsProject.instance(),
+            )
+            transformed = transform.transformBoundingBox(
+                QgsRectangle(
+                    float(extent[0]),
+                    float(extent[1]),
+                    float(extent[2]),
+                    float(extent[3]),
+                )
+            )
+            if not transformed.isNull():
+                grid_extent = [
+                    float(transformed.xMinimum()),
+                    float(transformed.yMinimum()),
+                    float(transformed.xMaximum()),
+                    float(transformed.yMaximum()),
+                ]
+    except Exception:
+        grid_extent = extent
+    span_x = abs(float(grid_extent[2]) - float(grid_extent[0]))
+    span_y = abs(float(grid_extent[3]) - float(grid_extent[1]))
+    frame_w, frame_h = 100.0, 100.0
+    try:
+        sz = map_item.sizeWithUnits()
+        if sz is not None and sz.width() > 0 and sz.height() > 0:
+            frame_w, frame_h = float(sz.width()), float(sz.height())
+    except Exception:
+        pass
+    raw_interval = grid_config.get("interval_deg")
+    raw_x = grid_config.get("interval_x_deg")
+    raw_y = grid_config.get("interval_y_deg")
+    interval_x, interval_y = choose_grid_intervals(
+        span_x,
+        span_y,
+        frame_w,
+        frame_h,
+        explicit_interval=None
+        if raw_interval in (None, "auto")
+        else float(raw_interval),
+        explicit_x=None if raw_x in (None, "auto") else float(raw_x),
+        explicit_y=None if raw_y in (None, "auto") else float(raw_y),
+    )
+    return grid_extent, interval_x, interval_y
+
+
+def _grid_annotations(
+    grid, preset, grid_config, grid_extent, interval_x, interval_y, panel_index
+):
+    from qgis.core import QgsLayoutItemMapGrid, QgsTextFormat
+
+    span_x = abs(float(grid_extent[2]) - float(grid_extent[0]))
+    grid.setAnnotationEnabled(bool(grid_config.get("annotations", True)))
+    fmt_name = str(grid_config.get("annotation_format") or "degree_minute").lower()
+    formats = {
+        "degree_minute": QgsLayoutItemMapGrid.DegreeMinute,
+        "degree_minute_second": QgsLayoutItemMapGrid.DegreeMinuteSecond,
+        "decimal": QgsLayoutItemMapGrid.DecimalWithSuffix,
+    }
+    grid.setAnnotationFormat(
+        formats.get(fmt_name, QgsLayoutItemMapGrid.DecimalWithSuffix)
+    )
+    custom_expression = str(grid_config.get("annotation_expression") or "").strip()
+    unit = (
+        1
+        if custom_expression
+        else {"degree_minute": 60, "degree_minute_second": 3600}.get(fmt_name, 1)
+    )
+    decimals = max(
+        annotation_precision(interval_x * unit),
+        annotation_precision(interval_y * unit),
+    )
+    if custom_expression:
+        if decimals:
+            custom_expression = custom_expression.replace(
+                "format_number(@grid_number, 0)",
+                f"format_number(@grid_number, {decimals})",
+            ).replace(
+                "format_number(abs(@grid_number), 0)",
+                f"format_number(abs(@grid_number), {decimals})",
+            )
+        # In tight multi-column grids (< 8 mm gutter), suppress a right-corner
+        # longitude label on non-final columns when ticks sit near both ends
+        # of the extent so adjacent labels (e.g. 111.04°E | 111.00°E) never collide.
+        if (
+            panel_index is not None
+            and preset.columns > 1
+            and float(preset.map_gap_mm or 0.0) < 8.0
+            and (panel_index % preset.columns) < (preset.columns - 1)
+            and span_x > 0
+            and interval_x > 0
+        ):
+            gx_min = min(float(grid_extent[0]), float(grid_extent[2]))
+            gx_max = max(float(grid_extent[0]), float(grid_extent[2]))
+            first_tick = math.ceil(gx_min / interval_x - 1e-9) * interval_x
+            last_tick = math.floor(gx_max / interval_x + 1e-9) * interval_x
+            edge_tol = span_x * 0.14
+            if (first_tick - gx_min) <= edge_tol and (
+                gx_max - last_tick
+            ) <= edge_tol:
+                cutoff = gx_max - edge_tol
+                custom_expression = (
+                        f"if(@grid_axis = 'x' and @grid_number >= "
+                        f"{cutoff:.9f}, '', {custom_expression})"
+                    )
+        try:
+            grid.setAnnotationFormat(QgsLayoutItemMapGrid.CustomFormat)
+            grid.setAnnotationExpression(custom_expression)
+        except Exception:
+            pass
+    grid.setAnnotationPrecision(decimals)
+    # ISSUE-028: annotations only render when a text format is set.  Without
+    # setAnnotationTextFormat() the grid frame and crosses appear but every
+    # coordinate label silently disappears.
+    annotation_format = QgsTextFormat.fromQFont(
+        cjk_font(preset.font("grid_pt", 6.0))
+    )
+    annotation_format.setSize(preset.font("grid_pt", 6.0))
+    try:
+        grid.setAnnotationTextFormat(annotation_format)
+    except Exception:
+        grid.setAnnotationFont(cjk_font(preset.font("grid_pt", 6.0)))
+    return fmt_name, decimals
+
+
+def _grid_sides(grid, annotation_sides):
+    from qgis.core import QgsLayoutItemMapGrid
+
+    # ISSUE-026: adjacent comparison maps would print duplicate longitude
+    # labels in the 4 mm gutter ("50\u00b060").  Presets therefore choose which
+    # sides carry annotations; hidden sides are switched off explicitly.
+    sides = {
+        QgsLayoutItemMapGrid.Top: "top",
+        QgsLayoutItemMapGrid.Bottom: "bottom",
+        QgsLayoutItemMapGrid.Left: "left",
+        QgsLayoutItemMapGrid.Right: "right",
+    }
+    enabled = [str(value).lower() for value in (annotation_sides or [])]
+    for side, name in sides.items():
+        if enabled and name not in enabled:
+            grid.setAnnotationDisplay(QgsLayoutItemMapGrid.HideAll, side)
+            continue
+        grid.setAnnotationPosition(QgsLayoutItemMapGrid.OutsideMapFrame, side)
+        # ISSUE-029: AllProperties is a data-defined property flag, not a
+        # DisplayMode.  It silently maps to LatitudeOnly, which hides every
+        # longitude label on the top/bottom edges.  ShowAll is required.
+        grid.setAnnotationDisplay(QgsLayoutItemMapGrid.ShowAll, side)
+        grid.setAnnotationDirection(
+            QgsLayoutItemMapGrid.Vertical
+            if name in ("left", "right")
+            else QgsLayoutItemMapGrid.Horizontal,
+            side,
+        )
+
+
 def _add_grid(
     map_item,
     preset: LayoutPreset,
     extent: Sequence[float],
     *,
     annotation_sides: Sequence[str] | None = None,
+    panel_index: int | None = None,
 ) -> dict[str, Any]:
-    from qgis.core import QgsCoordinateReferenceSystem, QgsLayoutItemMapGrid, QgsTextFormat
+    from qgis.core import (
+        QgsCoordinateReferenceSystem,
+        QgsLayoutItemMapGrid,
+    )
 
     grid_config = preset.grid if isinstance(preset.grid, Mapping) else {}
     try:
@@ -127,56 +299,9 @@ def _add_grid(
         if not grid_config.get("visible", True):
             return {"enabled": False}
         grid.setCrs(QgsCoordinateReferenceSystem("EPSG:4326"))
-        grid_extent = extent
-        try:
-            map_crs = map_item.crs()
-            if map_crs.isValid() and map_crs.authid() != "EPSG:4326":
-                from qgis.core import QgsCoordinateTransform, QgsProject, QgsRectangle
-
-                transform = QgsCoordinateTransform(
-                    map_crs,
-                    QgsCoordinateReferenceSystem("EPSG:4326"),
-                    QgsProject.instance(),
-                )
-                transformed = transform.transformBoundingBox(
-                    QgsRectangle(
-                        float(extent[0]),
-                        float(extent[1]),
-                        float(extent[2]),
-                        float(extent[3]),
-                    )
-                )
-                if not transformed.isNull():
-                    grid_extent = [
-                        float(transformed.xMinimum()),
-                        float(transformed.yMinimum()),
-                        float(transformed.xMaximum()),
-                        float(transformed.yMaximum()),
-                    ]
-        except Exception:
-            grid_extent = extent
-        span_x = abs(float(grid_extent[2]) - float(grid_extent[0]))
-        span_y = abs(float(grid_extent[3]) - float(grid_extent[1]))
-        frame_w, frame_h = 100.0, 100.0
-        try:
-            sz = map_item.sizeWithUnits()
-            if sz is not None and sz.width() > 0 and sz.height() > 0:
-                frame_w, frame_h = float(sz.width()), float(sz.height())
-        except Exception:
-            pass
-        raw_interval = grid_config.get("interval_deg")
-        raw_x = grid_config.get("interval_x_deg")
-        raw_y = grid_config.get("interval_y_deg")
-        interval_x, interval_y = choose_grid_intervals(
-            span_x,
-            span_y,
-            frame_w,
-            frame_h,
-            explicit_interval=None if raw_interval in (None, "auto") else float(raw_interval),
-            explicit_x=None if raw_x in (None, "auto") else float(raw_x),
-            explicit_y=None if raw_y in (None, "auto") else float(raw_y),
+        grid_extent, interval_x, interval_y = _grid_intervals(
+            map_item, extent, grid_config
         )
-        interval = interval_x
         grid.setIntervalX(interval_x)
         grid.setIntervalY(interval_y)
         try:
@@ -213,66 +338,10 @@ def _add_grid(
                 )
         except Exception:
             pass
-        grid.setAnnotationEnabled(bool(grid_config.get("annotations", True)))
-        fmt_name = str(grid_config.get("annotation_format") or "degree_minute").lower()
-        formats = {
-            "degree_minute": QgsLayoutItemMapGrid.DegreeMinute,
-            "degree_minute_second": QgsLayoutItemMapGrid.DegreeMinuteSecond,
-            "decimal": QgsLayoutItemMapGrid.DecimalWithSuffix,
-        }
-        grid.setAnnotationFormat(formats.get(fmt_name, QgsLayoutItemMapGrid.DecimalWithSuffix))
-        custom_expression = str(grid_config.get("annotation_expression") or "").strip()
-        unit = 1 if custom_expression else {"degree_minute": 60, "degree_minute_second": 3600}.get(fmt_name, 1)
-        decimals = max(annotation_precision(interval_x * unit), annotation_precision(interval_y * unit))
-        if custom_expression:
-            if decimals:
-                custom_expression = custom_expression.replace(
-                    "format_number(@grid_number, 0)",
-                    f"format_number(@grid_number, {decimals})",
-                ).replace(
-                    "format_number(abs(@grid_number), 0)",
-                    f"format_number(abs(@grid_number), {decimals})",
-                )
-            try:
-                grid.setAnnotationFormat(QgsLayoutItemMapGrid.CustomFormat)
-                grid.setAnnotationExpression(custom_expression)
-            except Exception:
-                pass
-        grid.setAnnotationPrecision(decimals)
-        # ISSUE-028: annotations only render when a text format is set.  Without
-        # setAnnotationTextFormat() the grid frame and crosses appear but every
-        # coordinate label silently disappears.
-        annotation_format = QgsTextFormat.fromQFont(cjk_font(preset.font("grid_pt", 6.0)))
-        annotation_format.setSize(preset.font("grid_pt", 6.0))
-        try:
-            grid.setAnnotationTextFormat(annotation_format)
-        except Exception:
-            grid.setAnnotationFont(cjk_font(preset.font("grid_pt", 6.0)))
-        # ISSUE-026: adjacent comparison maps would print duplicate longitude
-        # labels in the 4 mm gutter ("50\u00b060").  Presets therefore choose which
-        # sides carry annotations; hidden sides are switched off explicitly.
-        sides = {
-            QgsLayoutItemMapGrid.Top: "top",
-            QgsLayoutItemMapGrid.Bottom: "bottom",
-            QgsLayoutItemMapGrid.Left: "left",
-            QgsLayoutItemMapGrid.Right: "right",
-        }
-        enabled = [str(value).lower() for value in (annotation_sides or [])]
-        for side, name in sides.items():
-            if enabled and name not in enabled:
-                grid.setAnnotationDisplay(QgsLayoutItemMapGrid.HideAll, side)
-                continue
-            grid.setAnnotationPosition(QgsLayoutItemMapGrid.OutsideMapFrame, side)
-            # ISSUE-029: AllProperties is a data-defined property flag, not a
-            # DisplayMode.  It silently maps to LatitudeOnly, which hides every
-            # longitude label on the top/bottom edges.  ShowAll is required.
-            grid.setAnnotationDisplay(QgsLayoutItemMapGrid.ShowAll, side)
-            grid.setAnnotationDirection(
-                QgsLayoutItemMapGrid.Vertical
-                if name in ("left", "right")
-                else QgsLayoutItemMapGrid.Horizontal,
-                side,
-            )
+        fmt_name, decimals = _grid_annotations(
+            grid, preset, grid_config, grid_extent, interval_x, interval_y, panel_index
+        )
+        _grid_sides(grid, annotation_sides)
         return {
             "enabled": True,
             "annotation_precision": decimals,
@@ -301,8 +370,13 @@ def _align_comparison_ticks(items, reports, *, vertical=False):
            or a_step != r["grid"].get(step_key, r["grid"].get("interval_deg"))
            for item, r in zip(items, reports)):
         return
-    from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsProject,
-                           QgsLayoutItemMapGrid as Grid, QgsCsException)
+    from qgis.core import (
+        QgsCoordinateReferenceSystem,
+        QgsCoordinateTransform,
+        QgsProject,
+        QgsLayoutItemMapGrid as Grid,
+        QgsCsException,
+    )
 
     crs = items[0].crs()
     if crs.isGeographic() or not crs.isValid():
@@ -319,7 +393,12 @@ def _align_comparison_ticks(items, reports, *, vertical=False):
         reference = center.y() if vertical else center.x()
         bounds = to_geo.transformBoundingBox(extent)
         def limits(box):
-            return (box.xMinimum(), box.xMaximum()) if vertical else (box.yMinimum(), box.yMaximum())
+            return (
+                (box.xMinimum(), box.xMaximum())
+                if vertical
+                else (box.yMinimum(), box.yMaximum())
+            )
+
         low, high = limits(bounds)
         start, end = math.ceil(low / step), math.floor(high / step)
         low, high = limits(extent)
@@ -340,7 +419,11 @@ def _align_comparison_ticks(items, reports, *, vertical=False):
     for index, (item, report) in enumerate(zip(items, reports)):
         original = item.grid()
         sides = Grid.FrameSideFlags()
-        after, before = (Grid.FrameBottom, Grid.FrameTop) if vertical else (Grid.FrameRight, Grid.FrameLeft)
+        after, before = (
+            (Grid.FrameBottom, Grid.FrameTop)
+            if vertical
+            else (Grid.FrameRight, Grid.FrameLeft)
+        )
         for side, inner in ((after, index < len(items) - 1), (before, index > 0)):
             if inner:
                 original.setFrameSideFlag(side, False)
@@ -365,9 +448,13 @@ def _align_comparison_ticks(items, reports, *, vertical=False):
             item.grids().addGrid(grid)
         degrees = [deg for deg, _ in ticks]
         if vertical:
-            report["grid"].update(reference_latitude=reference, shared_longitudes=degrees)
+            report["grid"].update(
+                reference_latitude=reference, shared_longitudes=degrees
+            )
         else:
-            report["grid"].update(reference_longitude=reference, shared_latitudes=degrees)
+            report["grid"].update(
+                reference_longitude=reference, shared_latitudes=degrees
+            )
 
 
 def Qt_AlignHCenter() -> int:
@@ -376,33 +463,7 @@ def Qt_AlignHCenter() -> int:
     return int(Qt.AlignHCenter)
 
 
-def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, float]) -> dict[str, Any]:
-    from qgis.core import QgsLayoutItemScaleBar, QgsUnitTypes
-    from .layout import _point, _qcolor, _size
-
-    config = preset.scale_bar if isinstance(preset.scale_bar, Mapping) else {}
-    if not config.get("visible", True):
-        return {"visible": False}
-    bar = QgsLayoutItemScaleBar(layout)
-    bar.setLinkedMap(map_item)
-    try:
-        units = bar.guessUnits()
-    except Exception:
-        units = QgsUnitTypes.DistanceKilometers
-    bar.setUnits(units)
-    segments = max(1, min(int(config.get("segments", 2)), 5))
-    bar.setNumberOfSegments(segments)
-    bar.applyDefaultSize(units)
-    bar.setStyle(str(config.get("style") or "Single Box"))
-    bar.setFont(cjk_font(preset.font("scale_bar_pt", 7.0)))
-    # ISSUE-044: compact, publication-grade scale bar.  The default bar is
-    # ~3 mm tall with 3 mm label gap and 1 mm box padding; at 300 DPI its white
-    # backing covered a quarter of a small comparison panel.  A shorter bar,
-    # tight label gap and tight box padding keep the backing minimal.
-    narrow = float(rect["width_mm"]) < 85.0
-    scale_height = float(config.get("height_mm", 1.6 if narrow else 1.8))
-    label_gap = float(config.get("label_bar_space_mm", 0.85 if narrow else 1.0))
-    box_space = float(config.get("box_content_space_mm", 0.35 if narrow else 0.4))
+def _set_scale_spacing(bar, scale_height, label_gap, box_space):
     for setter, value in (
         ("setHeight", scale_height),
         ("setLabelBarSpace", label_gap),
@@ -415,6 +476,11 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
             method(float(value))
         except Exception:
             pass
+
+
+def _style_scale_bar(bar, config):
+    from .layout import _qcolor
+
     # A translucent white backing keeps the bar and its labels legible over
     # graticule crosses and dark rasters (ISSUE-023/038).  Alpha 210 is enough
     # for contrast without hiding map data.
@@ -431,7 +497,12 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
     line_color = _qcolor(str(config.get("line_color") or "#222222"))
     for setter, value in (
         ("setFillColor", fill_color),
-        ("setFillColor2", _qcolor(config["alternate_fill_color"]) if config.get("alternate_fill_color") else fill_color),
+        (
+            "setFillColor2",
+            _qcolor(config["alternate_fill_color"])
+            if config.get("alternate_fill_color")
+            else fill_color,
+        ),
         ("setLineColor", line_color),
         ("setLineWidth", max(0.15, float(config.get("line_width_mm", 0.22)))),
         ("setTextColor", line_color),
@@ -447,6 +518,11 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
         bar.setAlignment(Qt_AlignHCenter())
     except Exception:
         pass
+
+
+def _configure_scale_segments(bar, config, rect, map_item, units, segments, narrow):
+    from qgis.core import QgsUnitTypes
+
     # ISSUE-027: attemptResize() is ignored by QgsLayoutItemScaleBar because its
     # width is derived from segment count x segment size.  Resizing anyway
     # produced overlapping "0 250 500 km" labels.  Choose a nice round segment
@@ -456,7 +532,9 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
         scale = float(map_item.scale())
     except Exception:
         scale = 0.0
-    target_width_mm = max(16.0, min(40.0, rect["width_mm"] * (0.30 if narrow else 0.28)))
+    target_width_mm = max(
+        16.0, min(40.0, rect["width_mm"] * (0.30 if narrow else 0.28))
+    )
     units_are_km = units == QgsUnitTypes.DistanceKilometers
     if scale > 0 and units_are_km and not config.get("units"):
         est_km = (target_width_mm * scale / 1000.0) / 1000.0
@@ -495,19 +573,12 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
         bar.setMaximumBarWidth(60.0)
     except Exception:
         pass
-    # Re-apply the compact geometry after applyDefaultSize(), which otherwise
-    # restores the tall default bar/label spacing.
-    for setter, value in (
-        ("setHeight", scale_height),
-        ("setLabelBarSpace", label_gap),
-        ("setBoxContentSpace", box_space),
-    ):
-        method = getattr(bar, setter, None)
-        if method is not None:
-            try:
-                method(float(value))
-            except Exception:
-                pass
+    return target_width_mm, limit
+
+
+def _fit_scale_bar(bar, config, rect, segments, target_width_mm, limit):
+    from .layout import _size
+
     # ISSUE-044: QgsLayoutItemScaleBar keeps a fixed default box (e.g.
     # 35 x 13.8 mm) and paints its translucent background over the whole box,
     # even though the bar + labels only need ~25 x 6 mm.  Shrink the item to
@@ -522,7 +593,11 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
         pass
     actual = bar.sizeWithUnits()
     width = float(actual.width()) if actual is not None else target_width_mm
-    height = float(actual.height()) if actual is not None else float(config.get("height_mm", 6.0))
+    height = (
+        float(actual.height())
+        if actual is not None
+        else float(config.get("height_mm", 6.0))
+    )
     if width <= 0 or width > rect["width_mm"] * 0.9:
         width = min(rect["width_mm"] * 0.5, 30.0)
     # If the chosen segments leave less than ~11 mm per label pair, fall back to
@@ -553,6 +628,50 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
                 height = float(actual.height())
     except Exception:
         pass
+    return width, height, segments
+
+
+def _add_scale_bar(
+    layout, map_item, preset: LayoutPreset, rect: Mapping[str, float]
+) -> dict[str, Any]:
+    from qgis.core import QgsLayoutItemScaleBar, QgsUnitTypes
+    from .layout import _point
+
+    config = preset.scale_bar if isinstance(preset.scale_bar, Mapping) else {}
+    if not config.get("visible", True):
+        return {"visible": False}
+    bar = QgsLayoutItemScaleBar(layout)
+    bar.setLinkedMap(map_item)
+    bar.setCustomProperty("gismap/role", "scale")
+    try:
+        units = bar.guessUnits()
+    except Exception:
+        units = QgsUnitTypes.DistanceKilometers
+    bar.setUnits(units)
+    segments = max(1, min(int(config.get("segments", 2)), 5))
+    bar.setNumberOfSegments(segments)
+    bar.applyDefaultSize(units)
+    bar.setStyle(str(config.get("style") or "Single Box"))
+    bar.setFont(cjk_font(preset.font("scale_bar_pt", 7.0)))
+    # ISSUE-044: compact, publication-grade scale bar.  The default bar is
+    # ~3 mm tall with 3 mm label gap and 1 mm box padding; at 300 DPI its white
+    # backing covered a quarter of a small comparison panel.  A shorter bar,
+    # tight label gap and tight box padding keep the backing minimal.
+    narrow = float(rect["width_mm"]) < 85.0
+    scale_height = float(config.get("height_mm", 1.6 if narrow else 1.8))
+    label_gap = float(config.get("label_bar_space_mm", 0.85 if narrow else 1.0))
+    box_space = float(config.get("box_content_space_mm", 0.35 if narrow else 0.4))
+    _set_scale_spacing(bar, scale_height, label_gap, box_space)
+    _style_scale_bar(bar, config)
+    target_width_mm, limit = _configure_scale_segments(
+        bar, config, rect, map_item, units, segments, narrow
+    )
+    # Re-apply the compact geometry after applyDefaultSize(), which otherwise
+    # restores the tall default bar/label spacing.
+    _set_scale_spacing(bar, scale_height, label_gap, box_space)
+    width, height, segments = _fit_scale_bar(
+        bar, config, rect, segments, target_width_mm, limit
+    )
     anchor = str(config.get("anchor") or "bottom-left").lower()
     margin = float(config.get("margin_mm", 2.0))
     # Keep the bar clear of the bottom graticule row / crossed ticks.
@@ -560,13 +679,21 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
     bottom_clearance = float(config.get("bottom_clearance_mm", default_clearance))
     if anchor == "bottom-right":
         x = rect["x_mm"] + rect["width_mm"] - width - margin
+        y = rect["y_mm"] + rect["height_mm"] - height - margin - bottom_clearance
+    elif anchor == "top-right":
+        x = rect["x_mm"] + rect["width_mm"] - width - margin
+        y = rect["y_mm"] + margin
+    elif anchor == "top-left":
+        x = rect["x_mm"] + margin
+        y = rect["y_mm"] + margin
     else:
         x = rect["x_mm"] + margin
-    y = rect["y_mm"] + rect["height_mm"] - height - margin - bottom_clearance
+        y = rect["y_mm"] + rect["height_mm"] - height - margin - bottom_clearance
     bar.attemptMove(_point(x, y))
     layout.addLayoutItem(bar)
     return {
         "visible": True,
+        "anchor": anchor,
         "units": str(bar.unitLabel() or ""),
         "units_per_segment": float(bar.unitsPerSegment()),
         "_item": bar,
@@ -585,12 +712,22 @@ def _grid_annotation_sides(
     configured = grid_config.get("annotation_sides")
     if preset.map.get("shared_extent"):
         row, col = divmod(index, preset.columns)
-        return [name for name, outer in (("top", row == 0), ("bottom", row == preset.rows-1),
-                                         ("left", col == 0), ("right", col == preset.columns-1)) if outer]
+        return [
+            name
+            for name, outer in (
+                ("top", row == 0),
+                ("bottom", row == preset.rows - 1),
+                ("left", col == 0),
+                ("right", col == preset.columns - 1),
+            )
+            if outer
+        ]
     if preset.map.get("automatic") and map_count == 2:
         if preset.rows == 2 and preset.columns == 1:
             return ["left", "right"] + (["top"] if index == 0 else ["bottom"])
-        return ["top", "bottom"] + (["left"] if index == 0 else ["right"] if index == map_count - 1 else [])
+        return ["top", "bottom"] + (
+            ["left"] if index == 0 else ["right"] if index == map_count - 1 else []
+        )
     if isinstance(configured, list) and configured:
         return [str(value) for value in configured]
     if map_count > 1:

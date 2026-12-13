@@ -17,9 +17,14 @@ _GOALS = (
 )
 _UNITS = {"mu": "亩", "亩": "亩", "ha": "ha", "公顷": "ha", "km2": "km²",
           "km²": "km²", "m2": "m²", "m²": "m²", "元": "元", "人": "人"}
-_UNIT = re.compile(r"(?:_|[（( ]|(?<=[\u4e00-\u9fff]))(" + "|".join(_UNITS) + r")[）)]?$", re.I)
+_UNIT = re.compile(
+    r"(?:_|[（( ]|(?<=[\u4e00-\u9fff]))(" + "|".join(_UNITS) + r")[）)]?$", re.I
+)
 _TOTAL = re.compile(r"合计|总量|总面积|总计|^total(?:_|$)|^sum(?:_|$)", re.I)
-_EXCLUDE = re.compile(r"^(?:fid|id|gid|objectid|code|index|grade|rank(?:_no)?|shape_.*|编号|序号|编码|等级)$", re.I)
+_EXCLUDE = re.compile(
+    r"^(?:fid|id|gid|objectid|code|index|grade|rank(?:_no)?|shape_.*|编号|序号|编码|等级)$",
+    re.I,
+)
 
 
 def need(message, **data):
@@ -37,9 +42,15 @@ def goal(request, opts, params):
         return "statistics"
     if params.get("panel_labels"):
         return "series"
-    if "classes" in opts and not re.search(r"放大|局部|详图|zoom|detail|inset|统计|占比|剖面|profile|statistic", request, re.I):
+    if "classes" in opts and not re.search(
+        r"放大|局部|详图|zoom|detail|inset|统计|占比|剖面|profile|statistic",
+        request,
+        re.I,
+    ):
         return "zoning"
-    return next((name for name, pattern in _GOALS if re.search(pattern, request, re.I)), None)
+    return next(
+        (name for name, pattern in _GOALS if re.search(pattern, request, re.I)), None
+    )
 
 
 def _vector(layer):
@@ -53,8 +64,12 @@ def _vector(layer):
             numeric.append(f.name())
         elif f.typeName().casefold() in ("string", "text", "varchar"):
             strings.append(f.name())
-    return dict(geometry=QgsWkbTypes.geometryDisplayString(layer.geometryType()).lower(),
-                count=layer.featureCount(), numeric=numeric, strings=strings)
+    return dict(
+        geometry=QgsWkbTypes.geometryDisplayString(layer.geometryType()).lower(),
+        count=layer.featureCount(),
+        numeric=numeric,
+        strings=strings,
+    )
 
 
 def _verify_totals(path, components, total):
@@ -68,9 +83,15 @@ def _verify_totals(path, components, total):
     query.setSubsetOfAttributes(fields, layer.fields())
     for feature in layer.getFeatures(query):
         values = [feature[k] for k in fields]
-        if (not all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in values)
-                or not math.isclose(math.fsum(values[:-1]), values[-1], rel_tol=1e-7, abs_tol=1e-6)):
-            need("Components do not reconcile to the total. Specify fields and units.", fields=fields)
+        if not all(
+            type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in values
+        ) or not math.isclose(
+            math.fsum(values[:-1]), values[-1], rel_tol=1e-7, abs_tol=1e-6
+        ):
+            need(
+                "Components do not reconcile to the total. Specify fields and units.",
+                fields=fields,
+            )
 
 
 def _raster(path, details):
@@ -104,12 +125,22 @@ def _raster(path, details):
                     codes = None
             if details:
                 iy, ix = np.nonzero(valid)
-                cells += np.bincount((iy+y)*96//h*96 + (ix+x)*96//w, minlength=cells.size)
+                cells += np.bincount(
+                    (iy + y) * 96 // h * 96 + (ix + x) * 96 // w, minlength=cells.size
+                )
     if lo > hi:
         need("No valid raster pixels", layer=Path(path).name)
     names = b.GetCategoryNames() or []
-    result = dict(codes=sorted(codes) if codes else None, limits=[lo, hi], unit=b.GetUnitType(),
-                  categories={v: names[int(v)] for v in codes or [] if 0 <= v < len(names) and names[int(v)]})
+    result = dict(
+        codes=sorted(codes) if codes else None,
+        limits=[lo, hi],
+        unit=b.GetUnitType(),
+        categories={
+            v: names[int(v)]
+            for v in codes or []
+            if 0 <= v < len(names) and names[int(v)]
+        },
+    )
     if details:
         x0, dx, rx, y0, ry, dy = ds.GetGeoTransform()
         if rx or ry or dx <= 0 or dy >= 0:
@@ -175,14 +206,22 @@ def vector_job(info, request, kind, opts, reasons):
     units = [_UNIT.search(k) for k in candidates]
     additive = len(candidates) == 3 and all(units) and len({
         _UNITS[m.group(1).lower()] for m in units if m}) == 1
-    rank = kind == "ranked" or (kind in (None, "statistics") and
-            (re.search("构成|结构|composition", request, re.I) or (not request and additive and len(totals) == 1)))
+    rank = kind == "ranked" or (
+        kind in (None, "statistics")
+        and (
+            re.search("构成|结构|composition", request, re.I)
+            or (not request and additive and len(totals) == 1)
+        )
+    )
     if rank:
         if not info["metres"]:
             need("Ranked maps require projected polygon units in metres")
         if "components" not in opts:
             if not additive:
-                need("Specify three additive fields via components and unit", numeric=numeric)
+                need(
+                    "Specify three additive fields via components and unit",
+                    numeric=numeric,
+                )
             opts["components"] = {k: k[:m.start()] for k, m in zip(candidates, units)}
             unit = _UNITS[units[0].group(1).lower()]
             if opts.setdefault("unit", unit) != unit:
@@ -190,11 +229,18 @@ def vector_job(info, request, kind, opts, reasons):
             if len(totals) == 1 and "path" in info:
                 _verify_totals(info["path"], candidates, totals[0])
                 reasons.append("已逐行核对分项之和与合计字段")
-        if not isinstance(opts["components"], dict) or not set(opts["components"]) <= set(numeric):
+        if not isinstance(opts["components"], dict) or not set(
+            opts["components"]
+        ) <= set(numeric):
             need("Choose numeric component fields", numeric=numeric)
         names = info["strings"]
         if "name_field" not in opts:
-            known = [s for s in names if s.lower() in ("name", "place", "village", "村名", "名称", "地名", "行政区名")]
+            known = [
+                s
+                for s in names
+                if s.lower()
+                in ("name", "place", "village", "村名", "名称", "地名", "行政区名")
+            ]
             if len(known or names) != 1:
                 need("Specify name_field for map-to-chart linkage", fields=names)
             opts["name_field"] = (known or names)[0]
@@ -203,7 +249,10 @@ def vector_job(info, request, kind, opts, reasons):
         reasons.append("按三项同单位数值之和排序，地图和条形图共享编号")
         return "ranked"
     if kind not in (None, "choropleth"):
-        need("The requested workflow needs raster data or explicit ranked components", requested=kind)
+        need(
+            "The requested workflow needs raster data or explicit ranked components",
+            requested=kind,
+        )
     matched = [k for k in numeric if re.search(
         r"(?<![a-z0-9_])" + re.escape(k) + r"(?![a-z0-9_])", request, re.I)]
     field = opts.get("field")
@@ -222,16 +271,26 @@ def vector_job(info, request, kind, opts, reasons):
 
 def choose(params, info, kind, request, opts, reasons):
     layers = params["layers"]
-    rasters = [i for i, m in enumerate(info) if m["kind"] == "raster" and m["role"] != "background"]
+    rasters = [
+        i
+        for i, m in enumerate(info)
+        if m["kind"] == "raster" and m["role"] != "background"
+    ]
     vectors = [i for i, m in enumerate(info) if m["kind"] == "vector"]
     if any(info[i]["geometry"] != "polygon" for i in vectors):
-        need("Automatic map matching supports polygon, single-band raster and DEM inputs")
+        need(
+            "Automatic map matching supports polygon, single-band raster and DEM inputs"
+        )
     if len({m["crs"] for m in info}) != 1:
         need("Align all automatic map layers to a shared CRS")
     if not rasters:
-        mains = [i for i in vectors if info[i]["count"] > 1 and info[i]["role"] != "boundary"]
+        mains = [
+            i for i in vectors if info[i]["count"] > 1 and info[i]["role"] != "boundary"
+        ]
         if len(mains) != 1:
-            need("Identify one thematic polygon layer. Tag outlines with role=boundary.")
+            need(
+                "Identify one thematic polygon layer. Tag outlines with role=boundary."
+            )
         first = mains[0]
         if kind == "zoning" and "构成" in request:
             kind = "ranked"
@@ -257,13 +316,24 @@ def choose(params, info, kind, request, opts, reasons):
         reasons.append("使用同一指标的联合范围和共享色阶")
         return "series", rasters
     elif len(rasters) != 1:
-        need("Specify a single thematic raster, mark backgrounds or give a comparison metric")
+        need(
+            "Specify a single thematic raster, mark backgrounds or give a comparison "
+            "metric"
+        )
     main = info[rasters[0]]
     codes = main["codes"]
-    if kind in ("terrain", "surface") or (not kind and codes is None and "classes" not in opts):
-        dem = re.search(r"(^|[_ -])(dem|dtm|elevation)([_ -]|$)|高程|地形", main["stem"], re.I)
+    if kind in ("terrain", "surface") or (
+        not kind and codes is None and "classes" not in opts
+    ):
+        dem = re.search(
+            r"(^|[_ -])(dem|dtm|elevation)([_ -]|$)|高程|地形", main["stem"], re.I
+        )
         selected = kind or ("terrain" if dem else "surface")
-        reasons.append("单波段连续数值，使用地形色带" if selected == "terrain" else "单波段连续数值，使用顺序色带")
+        reasons.append(
+            "单波段连续数值，使用地形色带"
+            if selected == "terrain"
+            else "单波段连续数值，使用顺序色带"
+        )
         return selected, rasters
     if kind not in (None, "zoning", "detail", "statistics"):
         need("Input does not support this workflow", requested=kind)
@@ -280,21 +350,35 @@ def choose(params, info, kind, request, opts, reasons):
         if not params.get("panel_extents"):
             params["panel_extents"] = main["windows"]
             reasons.append("按有效像元数量选择两个相隔的局部窗口")
-        overview, detail = ("Overview", "Detail") if params.get("lang") == "en" else ("全域", "局部")
-        params.setdefault("panel_labels", [f"(a) {overview}"] + [
-            f"({chr(97+i)}) {detail} {i}" for i in range(1, len(params["panel_extents"]))])
+        overview, detail = (
+            ("Overview", "Detail") if params.get("lang") == "en" else ("全域", "局部")
+        )
+        params.setdefault(
+            "panel_labels",
+            [f"(a) {overview}"]
+            + [
+                f"({chr(97 + i)}) {detail} {i}"
+                for i in range(1, len(params["panel_extents"]))
+            ],
+        )
     if kind == "statistics":
         if not main["metres"]:
             need("Use a projected CRS in metres for area statistics")
-        focal = [row for row in opts["classes"] if row[1].casefold() in request.casefold()]
+        focal = [
+            row for row in opts["classes"] if row[1].casefold() in request.casefold()
+        ]
         if "values" not in opts and len(focal) == 1:
             opts.update(values=[focal[0][0]])
             opts.setdefault("label", focal[0][1])
         if "values" not in opts:
-            if "marginals" in opts.get("charts", []) or "donut" in opts.get("charts", []):
+            if "marginals" in opts.get("charts", []) or "donut" in opts.get(
+                "charts", []
+            ):
                 need("Specify focal class values", codes=codes)
             opts["values"] = codes
-            opts.setdefault("charts", ["bars", "profile"] if "line" in opts else ["bars"])
+            opts.setdefault(
+                "charts", ["bars", "profile"] if "line" in opts else ["bars"]
+            )
         reasons.append("按分类栅格统计各类面积")
     return kind or "zoning", rasters
 
@@ -306,10 +390,20 @@ def resolve(params):
     dry = opts.pop("plan_only", False)
     request = opts.pop("request", params.get("title", ""))
     approved = opts.pop("approved", True)
-    if not isinstance(request, str) or type(dry) is not bool or type(approved) is not bool:
-        raise ValueError("request must be text; plan_only and approved must be booleans")
+    if (
+        not isinstance(request, str)
+        or type(dry) is not bool
+        or type(approved) is not bool
+    ):
+        raise ValueError(
+            "request must be text; plan_only and approved must be booleans"
+        )
     kind = goal(request, opts, params)
-    if kind == "statistics" and "line" not in opts and re.search(r"剖面|profile", request, re.I):
+    if (
+        kind == "statistics"
+        and "line" not in opts
+        and re.search(r"剖面|profile", request, re.I)
+    ):
         need("Provide line endpoints and a DEM for a profile")
     number = re.search(r"(?:前|top)\s*(\d+)", request, re.I)
     if number and kind == "ranked":
@@ -317,8 +411,15 @@ def resolve(params):
     layers = params["layers"]
     reasons = []
     exact = None
-    if (approved and not opts and all(set(s) == {"path"} for s in layers)
-            and not any(k in params for k in ("preset", "panel_extents", "panel_labels", "scale_adaptive"))):
+    if (
+        approved
+        and not opts
+        and all(set(s) == {"path"} for s in layers)
+        and not any(
+            k in params
+            for k in ("preset", "panel_extents", "panel_labels", "scale_adaptive")
+        )
+    ):
         exact = approved_maps.lookup([s["path"] for s in layers], kind)
     if exact:
         name, selected, order = exact
@@ -326,10 +427,23 @@ def resolve(params):
         reasons.append("输入文件内容与已审核模板一致，按模板槽位恢复图层顺序")
         evidence = []
     else:
-        info = [dict(inspect(s, kind == "detail" and not params.get("panel_extents")), path=s["path"])
-                for s in layers]
-        rasters = [i for i, m in enumerate(info) if m["kind"] == "raster" and m["role"] != "background"]
-        polygons = [i for i, m in enumerate(info) if m.get("geometry") == "polygon" and m["count"] > 1]
+        info = [
+            dict(
+                inspect(s, kind == "detail" and not params.get("panel_extents")),
+                path=s["path"],
+            )
+            for s in layers
+        ]
+        rasters = [
+            i
+            for i, m in enumerate(info)
+            if m["kind"] == "raster" and m["role"] != "background"
+        ]
+        polygons = [
+            i
+            for i, m in enumerate(info)
+            if m.get("geometry") == "polygon" and m["count"] > 1
+        ]
         if (approved and not rasters and len(polygons) == 1 and kind in (None, "ranked")
                 and "components" not in opts):
             prior = approved_maps.source_style(layers[polygons[0]]["path"], "ranked")
@@ -337,8 +451,13 @@ def resolve(params):
                 opts = {**prior, **opts}
                 kind = "ranked"
                 reasons.append("沿用相同面数据已审核的字段与单位")
-        if (approved and len(rasters) == 1 and info[rasters[0]]["codes"]
-                and kind in (None, "zoning", "statistics", "detail") and "classes" not in opts):
+        if (
+            approved
+            and len(rasters) == 1
+            and info[rasters[0]]["codes"]
+            and kind in (None, "zoning", "statistics", "detail")
+            and "classes" not in opts
+        ):
             prior = approved_maps.source_style(layers[rasters[0]]["path"], "statistics")
             if prior:
                 opts = {**prior, **opts}

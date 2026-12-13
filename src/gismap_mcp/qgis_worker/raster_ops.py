@@ -2,30 +2,45 @@
 
 from __future__ import annotations
 
-import math
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Sequence
 
+from .raster_blocks import DEFAULT_BLOCK_PIXELS as DEFAULT_BLOCK_PIXELS
 from .raster_expression import (
-    evaluate_raster_ast, preprocess_qgis_raster_expr,
+    evaluate_raster_ast,
+    preprocess_qgis_raster_expr,
 )
 from .turbo_runtime import (
     DEFAULT_RASTER_NODATA,
     GDAL_IO_LOCK,
+    STORE as STORE,
     MemRaster,
     _crs_authid_from_wkt,
+    _crs_meta_dict as _crs_meta_dict,
     _gdal_dtype_and_nodata,
     _wkt_from_crs,
     has_numpy_gdal,
     has_scipy,
     has_vector_turbo,
-    is_mem_uri,
+    is_mem_uri as is_mem_uri,
     load_mem_raster,
     load_mem_vector,
     turbo_enabled,
     write_raster_mem_or_disk,
+)
+
+from .raster_warp import (
+    fast_warp_raster as fast_warp_raster,
+)
+from .raster_stream import (
+    _raster_stream_enabled as _raster_stream_enabled,
+    _raster_block_pixels as _raster_block_pixels,
+    _shrink_gdal_cache as _shrink_gdal_cache,
+    _restore_gdal_cache as _restore_gdal_cache,
+    _RasterWindowSource as _RasterWindowSource,
+    _try_block_stream as _try_block_stream,
 )
 
 
@@ -107,6 +122,73 @@ def _warp_mem_raster_to_target(
             s_ds = None
 
 
+def _geotransform_bbox(
+    geotransform: Sequence[float], width: int, height: int
+) -> list[float]:
+    """Return the same bbox ``MemRaster.bbox`` computes for this grid."""
+
+    x0, px, rx, y0, ry, py = (float(value) for value in geotransform)
+    if rx == 0.0 and ry == 0.0:
+        xs = [x0, x0 + px * width]
+        ys = [y0, y0 + py * height]
+        return [min(xs), min(ys), max(xs), max(ys)]
+    corners_x = [
+        x0,
+        x0 + px * width,
+        x0 + rx * height,
+        x0 + px * width + rx * height,
+    ]
+    corners_y = [
+        y0,
+        y0 + ry * width,
+        y0 + py * height,
+        y0 + ry * width + py * height,
+    ]
+    return [min(corners_x), min(corners_y), max(corners_x), max(corners_y)]
+
+
+def _raster_evaluator(expression: str, aliases: Sequence[str]):
+    parsed, tokens = preprocess_qgis_raster_expr(expression, aliases)
+
+    def evaluate(arrays):
+        return evaluate_raster_ast(
+            expression, arrays, aliases, preprocessed=parsed, token_map=tokens
+        )
+
+    return evaluate
+
+
+def _raster_calc_payload(
+    info: dict[str, Any],
+    expression: str,
+    ordered: Sequence[tuple[str, str | Path]],
+    *,
+    cell_size: float | None,
+    extent: Sequence[float] | None,
+    started: float,
+    io_mode: str,
+) -> dict[str, Any]:
+    elapsed = round(time.perf_counter() - started, 4)
+    return {
+        **info,
+        "expression": expression,
+        "input_layers": [
+            {"name": alias, "path": str(path)} for alias, path in ordered
+        ],
+        "cell_size": cell_size,
+        "extent": list(extent) if extent is not None else None,
+        "io_mode": io_mode,
+        "algorithm": {
+            "id": "gismap:numpy_rastercalc",
+            "elapsed_seconds": elapsed,
+            "messages": [],
+            "warnings": [],
+            "errors": [],
+        },
+        "algorithm_used": "gismap:numpy_rastercalc",
+    }
+
+
 def fast_raster_calculator(
     ordered: list[tuple[str, str | Path]],
     expression: str,
@@ -116,13 +198,29 @@ def fast_raster_calculator(
     cell_size: float | None = None,
     crs_authid: str | None = None,
 ) -> dict[str, Any] | None:
-    """Attempt vectorized NumPy raster calculation; return ``None`` if fallback is needed."""
+    """Try vectorized NumPy calculation and return None for fallback.
+
+    Aligned inputs are read and written block-by-block (bounded memory).  Any
+    grid change — explicit extent/cell-size/CRS or misaligned inputs — keeps the
+    original full-array + GDAL warp implementation for exact parity.
+    """
 
     if not turbo_enabled() or not has_numpy_gdal():
         return None
     from .raster_blocks import calculate_blocks
 
     started = time.perf_counter()
+    streamed = _try_block_stream(
+        ordered,
+        expression,
+        output_path,
+        started=started,
+        extent=extent,
+        cell_size=cell_size,
+        crs_authid=crs_authid,
+    )
+    if streamed is not None:
+        return streamed
     try:
         loaded: list[tuple[str, MemRaster]] = [
             (alias, load_mem_raster(path)) for alias, path in ordered
@@ -163,14 +261,11 @@ def fast_raster_calculator(
             aligned.append((alias, mr))
 
         aliases = [alias for alias, _ in ordered]
-        parsed, tokens = preprocess_qgis_raster_expr(expression, aliases)
+        evaluate = _raster_evaluator(expression, aliases)
 
-        def evaluate(arrays):
-            return evaluate_raster_ast(
-                expression, arrays, aliases, preprocessed=parsed, token_map=tokens
-            )
-
-        out_arr = calculate_blocks(aligned, (height, width), evaluate, DEFAULT_RASTER_NODATA)
+        out_arr = calculate_blocks(
+            aligned, (height, width), evaluate, DEFAULT_RASTER_NODATA
+        )
         out_mem = MemRaster(
             array=out_arr,
             geotransform=target_gt,
@@ -183,22 +278,15 @@ def fast_raster_calculator(
     except Exception:
         return None
 
-    elapsed = round(time.perf_counter() - started, 4)
-    return {
-        **info,
-        "expression": expression,
-        "input_layers": [{"name": alias, "path": str(path)} for alias, path in ordered],
-        "cell_size": cell_size,
-        "extent": list(extent) if extent is not None else None,
-        "algorithm": {
-            "id": "gismap:numpy_rastercalc",
-            "elapsed_seconds": elapsed,
-            "messages": [],
-            "warnings": [],
-            "errors": [],
-        },
-        "algorithm_used": "gismap:numpy_rastercalc",
-    }
+    return _raster_calc_payload(
+        info,
+        expression,
+        ordered,
+        cell_size=cell_size,
+        extent=extent,
+        started=started,
+        io_mode="full_array",
+    )
 
 
 def fast_proximity(
@@ -499,144 +587,6 @@ def fast_clip_raster(
         "output_paths": [str(output_path)],
         "algorithm": {
             "id": "gismap:fast_clipraster",
-            "elapsed_seconds": elapsed,
-            "messages": [],
-            "warnings": [],
-            "errors": [],
-        },
-    }
-
-
-def fast_warp_raster(
-    input_path: str | Path,
-    output_path: str | Path,
-    *,
-    source_crs: str | None = None,
-    target_crs: str | None = None,
-    resampling: int = 0,
-    nodata: float | None = None,
-    target_resolution: float | None = None,
-    target_extent: Sequence[float] | None = None,
-    data_type: int = 0,
-) -> dict[str, Any] | None:
-    """In-process GDAL C++ Warp without spawning external ``gdalwarp`` subprocess."""
-
-    if not turbo_enabled() or not has_numpy_gdal():
-        return None
-    import numpy as np
-    from osgeo import gdal
-
-    started = time.perf_counter()
-    resamp_map = {
-        0: gdal.GRA_NearestNeighbour,
-        1: gdal.GRA_Bilinear,
-        2: gdal.GRA_Cubic,
-        3: gdal.GRA_CubicSpline,
-        4: gdal.GRA_Lanczos,
-        5: gdal.GRA_Average,
-        6: gdal.GRA_Mode,
-        7: gdal.GRA_Max,
-        8: gdal.GRA_Min,
-        9: gdal.GRA_Med,
-    }
-    dtype_map = {
-        0: (None, None),
-        1: (gdal.GDT_Byte, "Byte"),
-        2: (gdal.GDT_Int16, "Int16"),
-        3: (gdal.GDT_UInt16, "UInt16"),
-        4: (gdal.GDT_UInt32, "UInt32"),
-        5: (gdal.GDT_Int32, "Int32"),
-        6: (gdal.GDT_Float32, "Float32"),
-        7: (gdal.GDT_Float64, "Float64"),
-    }
-    dst_vsi = f"/vsimem/turbo_warp_{uuid.uuid4().hex}.tif"
-    src_vsi: str | None = None
-    try:
-        with GDAL_IO_LOCK:
-            gdal.UseExceptions()
-            if is_mem_uri(input_path):
-                src = load_mem_raster(input_path)
-                src_vsi = f"/vsimem/turbo_warpsrc_{uuid.uuid4().hex}.tif"
-                gtype, _, nd = _gdal_dtype_and_nodata(src.array, src.nodata)
-                sds = gdal.GetDriverByName("GTiff").Create(
-                    src_vsi, src.shape[1], src.shape[0], 1, gtype
-                )
-                sds.SetGeoTransform(src.geotransform)
-                if src.wkt:
-                    sds.SetProjection(src.wkt)
-                if nd is not None:
-                    sds.GetRasterBand(1).SetNoDataValue(float(nd))
-                sds.GetRasterBand(1).WriteArray(src.array)
-                sds.FlushCache()
-                src_arg = sds
-            else:
-                src_arg = str(Path(input_path).expanduser().resolve())
-                sds = None
-
-            kwargs: dict[str, Any] = {
-                "format": "GTiff",
-                "resampleAlg": resamp_map[int(resampling)],
-                "multithread": True,
-            }
-            if source_crs:
-                kwargs["srcSRS"] = str(source_crs)
-            if target_crs:
-                kwargs["dstSRS"] = str(target_crs)
-            if nodata is not None:
-                kwargs["dstNodata"] = float(nodata)
-            if target_extent is not None:
-                kwargs["outputBounds"] = [float(v) for v in target_extent]
-            if target_resolution is not None and float(target_resolution) > 0:
-                res = float(target_resolution)
-                kwargs["xRes"] = res
-                kwargs["yRes"] = res
-            g_dtype, dname_override = dtype_map[int(data_type)]
-            if g_dtype is not None:
-                kwargs["outputType"] = g_dtype
-
-            out_ds = gdal.Warp(dst_vsi, src_arg, options=gdal.WarpOptions(**kwargs))
-            sds = None
-            if out_ds is None or out_ds.RasterCount != 1:
-                return None
-            try:
-                band = out_ds.GetRasterBand(1)
-                arr = np.ascontiguousarray(band.ReadAsArray())
-                nd_out = band.GetNoDataValue()
-                gt = tuple(float(v) for v in out_ds.GetGeoTransform())
-                wkt = out_ds.GetProjection() or ""
-                dname = dname_override or gdal.GetDataTypeName(band.DataType)
-            finally:
-                out_ds = None
-
-        out_mem = MemRaster(
-            array=arr,
-            geotransform=gt,  # type: ignore[arg-type]
-            wkt=wkt,
-            authid=_crs_authid_from_wkt(wkt) or target_crs,
-            nodata=float(nd_out)
-            if nd_out is not None and math.isfinite(float(nd_out))
-            else None,
-            dtype_name=dname,
-        )
-        info = write_raster_mem_or_disk(out_mem, output_path)
-    except Exception:
-        return None
-    finally:
-        with GDAL_IO_LOCK:
-            for p in (src_vsi, dst_vsi):
-                if p:
-                    try:
-                        gdal.Unlink(p)
-                    except Exception:
-                        pass
-    elapsed = round(time.perf_counter() - started, 4)
-    return {
-        **info,
-        "algorithm_id": "gdal:warpreproject",
-        "outputs": {"OUTPUT": info},
-        "output_paths": [str(output_path)],
-        "algorithm": {
-            "id": "gdal:warpreproject",
             "elapsed_seconds": elapsed,
             "messages": [],
             "warnings": [],

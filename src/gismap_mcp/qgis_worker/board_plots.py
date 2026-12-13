@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import itertools
 import math
+from dataclasses import dataclass
+from typing import Any, Callable
 
 from .plot_stats import (
     estimate_text_mm,
@@ -204,6 +206,224 @@ def _circle_points(cx: float, cy: float, radius: float, steps: int = 12):
     ]
 
 
+@dataclass(frozen=True)
+class _PlotCanvas:
+    layout: Any
+    polygon: Callable
+    path: Callable
+    text: Callable
+    rule: Callable
+    px: Callable
+    py: Callable
+    x: float
+    y: float
+    left: float
+    right: float
+    bottom: float
+    tick_pt: float
+    ink: str
+    fill: str
+    axis_ink: str
+    accent_line: str
+
+
+def _draw_histogram(plot, data):
+    colors = data.get("colors")
+    fill_ratio = 0.94 if colors else 0.90
+    for i, count in enumerate(data["counts"]):
+        if count:
+            left, r = plot.px(data["edges"][i]), plot.px(data["edges"][i + 1])
+            bar_w = (r - left) * fill_ratio
+            bar_x = left + (r - left - bar_w) * 0.5
+            bar_top = plot.py(count)
+            bar_h = plot.bottom - bar_top
+            bar_color = colors[i] if colors else plot.ink
+            plot.rule(str(i), bar_x, bar_top, bar_w, bar_h, bar_color)
+            if colors and hex_relative_luminance(bar_color) > 0.70:
+                plot.path(
+                    f"bar-edge-{i}",
+                    [
+                        (bar_x, plot.bottom),
+                        (bar_x, bar_top),
+                        (bar_x + bar_w, bar_top),
+                        (bar_x + bar_w, plot.bottom),
+                    ],
+                    "#6b7e88",
+                    0.14,
+                )
+
+
+def _draw_boxes(plot, data):
+    delta = (plot.right - plot.left) / len(data["boxes"])
+    cat_pt = 6.1 if delta < 9.0 else plot.tick_pt
+    for i, (label, values) in enumerate(data["boxes"].items(), 1):
+        cx = plot.px(i)
+        w = min(delta * 0.26, 6.5)
+        a, b, m, c, d = map(plot.py, values)
+        if a > b:
+            plot.path(f"whisker-lo-{i}", [(cx, a), (cx, b)], plot.ink, 0.24)
+        if c > d:
+            plot.path(f"whisker-hi-{i}", [(cx, c), (cx, d)], plot.ink, 0.24)
+        if math.isclose(b, c) and a > d:
+            plot.path(f"range-{i}", [(cx, a), (cx, d)], plot.ink, 0.24)
+        for cap_idx, v in enumerate((a, d)):
+            plot.path(
+                f"cap-{i}-{cap_idx}",
+                [(cx - 0.5 * w, v), (cx + 0.5 * w, v)],
+                plot.ink,
+                0.24,
+            )
+        if b > c:
+            plot.rule("iqr" + str(i), cx - w, c, 2 * w, b - c, plot.fill)
+            plot.path(
+                f"iqr-edge-{i}",
+                [
+                    (cx - w, c),
+                    (cx + w, c),
+                    (cx + w, b),
+                    (cx - w, b),
+                    (cx - w, c),
+                ],
+                plot.ink,
+                0.20,
+            )
+        plot.path(f"median-{i}", [(cx - w, m), (cx + w, m)], plot.ink, 0.48)
+        plot.text(
+            label,
+            cx - delta / 2.0,
+            plot.bottom + 1.1,
+            delta,
+            cat_pt,
+            align="center",
+            color=plot.axis_ink,
+        )
+
+
+def _draw_violins(plot, data):
+    delta = (plot.right - plot.left) / len(data["violins"])
+    cat_pt = 6.1 if delta < 9.0 else plot.tick_pt
+    half_w = min(delta * 0.36, 9.0)
+    for i, (label, prof) in enumerate(data["violins"].items(), 1):
+        cx = plot.px(i)
+        a, b, m, c, d = map(plot.py, prof["quartiles"])
+        if not prof["degenerate"]:
+            right_pts = [
+                (cx + half_w * dens, plot.py(val))
+                for val, dens in zip(prof["grid"], prof["density"])
+            ]
+            left_pts = [
+                (cx - half_w * dens, plot.py(val))
+                for val, dens in reversed(list(zip(prof["grid"], prof["density"])))
+            ]
+            outline_local = right_pts + left_pts
+            plot.polygon(
+                plot.layout,
+                f"violin-body-{i}",
+                [(plot.x + px_i, plot.y + py_i) for px_i, py_i in outline_local],
+                plot.fill,
+            )
+            plot.path(
+                f"violin-outline-{i}",
+                [*outline_local, outline_local[0]],
+                plot.ink,
+                0.20,
+            )
+            if a > d:
+                plot.path(f"whisker-{i}", [(cx, a), (cx, d)], plot.axis_ink, 0.20)
+            iqr_w = max(0.55, min(1.15, half_w * 0.26))
+            if b > c:
+                plot.rule(f"iqr-{i}", cx - iqr_w, c, 2 * iqr_w, b - c, plot.ink)
+            med_r = max(0.42, min(0.68, iqr_w * 0.72))
+            plot.polygon(
+                plot.layout,
+                f"median-dot-{i}",
+                _circle_points(plot.x + cx, plot.y + m, med_r, steps=10),
+                "#ffffff",
+            )
+            ring = _circle_points(cx, m, med_r, steps=10)
+            plot.path(f"median-ring-{i}", [*ring, ring[0]], plot.ink, 0.20)
+        else:
+            bar_hw = max(1.2, half_w * 0.55)
+            plot.path(
+                f"deg-bar-{i}", [(cx - bar_hw, m), (cx + bar_hw, m)], plot.ink, 0.42
+            )
+            r = 0.72
+            diamond = [(cx, m - r), (cx + r, m), (cx, m + r), (cx - r, m)]
+            plot.polygon(
+                plot.layout,
+                f"deg-marker-{i}",
+                [(plot.x + px_i, plot.y + py_i) for px_i, py_i in diamond],
+                plot.ink,
+            )
+        plot.text(
+            label,
+            cx - delta / 2.0,
+            plot.bottom + 1.1,
+            delta,
+            cat_pt,
+            align="center",
+            color=plot.axis_ink,
+        )
+
+
+def _draw_series(plot, data, kind):
+    points = [(plot.px(a), plot.py(b)) for a, b in zip(data["x"], data["y"])]
+    if kind == "time":
+        if "low" in data and data["low"] != data["high"]:
+            lo_pts = [(plot.px(a), plot.py(b)) for a, b in zip(data["x"], data["low"])]
+            hi_pts = [(plot.px(a), plot.py(b)) for a, b in zip(data["x"], data["high"])]
+            band = [
+                (plot.x + px_i, plot.y + py_i)
+                for px_i, py_i in (*lo_pts, *reversed(hi_pts))
+            ]
+            plot.polygon(plot.layout, "interval", band, plot.fill)
+            plot.path("band-low", lo_pts, "#7fa6b3", 0.14)
+            plot.path("band-high", hi_pts, "#7fa6b3", 0.14)
+        plot.path("series", points, plot.ink, 0.45)
+        if len(points) <= 24:
+            for i, (a, b) in enumerate(points):
+                plot.polygon(
+                    plot.layout,
+                    f"time-pt-{i}",
+                    _circle_points(plot.x + a, plot.y + b, 0.45, steps=10),
+                    plot.ink,
+                )
+    else:
+        if (
+            kind == "scatter"
+            and data.get("regression") == "linear"
+            and "regression_line" in data
+        ):
+            (rx0, ry0), (rx1, ry1) = data["regression_line"]
+            plot.path(
+                "regression",
+                [(plot.px(rx0), plot.py(ry0)), (plot.px(rx1), plot.py(ry1))],
+                plot.accent_line,
+                0.42,
+            )
+        cap_w = min(
+            0.95, max(0.55, (plot.right - plot.left) / max(len(points) * 5, 10))
+        )
+        for i, (a, b) in enumerate(points):
+            if kind == "error":
+                lo, hi = plot.py(data["low"][i]), plot.py(data["high"][i])
+                if lo != hi:
+                    plot.path(f"interval-{i}", [(a, lo), (a, hi)], plot.ink, 0.28)
+                for cap_idx, v in enumerate((lo, hi)):
+                    plot.path(
+                        f"cap-{i}-{cap_idx}",
+                        [(a - cap_w, v), (a + cap_w, v)],
+                        plot.ink,
+                        0.24,
+                    )
+            plot.polygon(
+                plot.layout,
+                kind + str(i),
+                _circle_points(plot.x + a, plot.y + b, 0.72, steps=12),
+                plot.ink,
+            )
+
+
 def render_plot(layout, section, text, rule, line, polygon):
     """Draw at final print size. All coordinates below are millimetres."""
     data, kind = section["plot"], section["module"]
@@ -257,10 +477,20 @@ def render_plot(layout, section, text, rule, line, polygon):
         for idx, v in enumerate(x_ticks):
             tx = px(v)
             label = format_x_tick(v)
-            box_w = min(max(8.0, estimate_text_mm(label, tick_pt) + 1.8), max(8.0, slot_w))
+            box_w = min(
+                max(8.0, estimate_text_mm(label, tick_pt) + 1.8), max(8.0, slot_w)
+            )
             path(f"xtick-{idx}", [(tx, bottom), (tx, bottom + 0.8)], axis_ink, 0.18)
             box_x = max(0.0, min(span - box_w, tx - box_w / 2.0))
-            text(label, box_x, bottom + 1.1, box_w, tick_pt, align="center", color=axis_ink)
+            text(
+                label,
+                box_x,
+                bottom + 1.1,
+                box_w,
+                tick_pt,
+                align="center",
+                color=axis_ink,
+            )
 
     text(
         data["xlabel"],
@@ -272,152 +502,17 @@ def render_plot(layout, section, text, rule, line, polygon):
         color=axis_ink,
     )
 
+    plot = _PlotCanvas(
+        layout, polygon, path, text, rule, px, py, x, y, left, right, bottom,
+        tick_pt, ink, fill, axis_ink, accent_line,
+    )
     if kind == "histogram":
-        colors = data.get("colors")
-        fill_ratio = 0.94 if colors else 0.90
-        for i, count in enumerate(data["counts"]):
-            if count:
-                l, r = px(data["edges"][i]), px(data["edges"][i + 1])
-                bar_w = (r - l) * fill_ratio
-                bar_x = l + (r - l - bar_w) * 0.5
-                bar_top = py(count)
-                bar_h = bottom - bar_top
-                bar_color = colors[i] if colors else ink
-                rule(str(i), bar_x, bar_top, bar_w, bar_h, bar_color)
-                if colors and hex_relative_luminance(bar_color) > 0.70:
-                    path(
-                        f"bar-edge-{i}",
-                        [
-                            (bar_x, bottom),
-                            (bar_x, bar_top),
-                            (bar_x + bar_w, bar_top),
-                            (bar_x + bar_w, bottom),
-                        ],
-                        "#6b7e88",
-                        0.14,
-                    )
+        _draw_histogram(plot, data)
     elif kind == "box":
-        delta = (right - left) / len(data["boxes"])
-        cat_pt = 6.1 if delta < 9.0 else tick_pt
-        for i, (label, values) in enumerate(data["boxes"].items(), 1):
-            cx = px(i)
-            w = min(delta * 0.26, 6.5)
-            a, b, m, c, d = map(py, values)
-            if a > b:
-                path(f"whisker-lo-{i}", [(cx, a), (cx, b)], ink, 0.24)
-            if c > d:
-                path(f"whisker-hi-{i}", [(cx, c), (cx, d)], ink, 0.24)
-            if math.isclose(b, c) and a > d:
-                path(f"range-{i}", [(cx, a), (cx, d)], ink, 0.24)
-            for cap_idx, v in enumerate((a, d)):
-                path(f"cap-{i}-{cap_idx}", [(cx - 0.5 * w, v), (cx + 0.5 * w, v)], ink, 0.24)
-            if b > c:
-                rule("iqr" + str(i), cx - w, c, 2 * w, b - c, fill)
-                path(
-                    f"iqr-edge-{i}",
-                    [
-                        (cx - w, c),
-                        (cx + w, c),
-                        (cx + w, b),
-                        (cx - w, b),
-                        (cx - w, c),
-                    ],
-                    ink,
-                    0.20,
-                )
-            path(f"median-{i}", [(cx - w, m), (cx + w, m)], ink, 0.48)
-            text(label, cx - delta / 2.0, bottom + 1.1, delta, cat_pt, align="center", color=axis_ink)
+        _draw_boxes(plot, data)
     elif kind == "violin":
-        delta = (right - left) / len(data["violins"])
-        cat_pt = 6.1 if delta < 9.0 else tick_pt
-        half_w = min(delta * 0.36, 9.0)
-        for i, (label, prof) in enumerate(data["violins"].items(), 1):
-            cx = px(i)
-            a, b, m, c, d = map(py, prof["quartiles"])
-            if not prof["degenerate"]:
-                right_pts = [
-                    (cx + half_w * dens, py(val))
-                    for val, dens in zip(prof["grid"], prof["density"])
-                ]
-                left_pts = [
-                    (cx - half_w * dens, py(val))
-                    for val, dens in reversed(list(zip(prof["grid"], prof["density"])))
-                ]
-                outline_local = right_pts + left_pts
-                polygon(
-                    layout,
-                    f"violin-body-{i}",
-                    [(x + px_i, y + py_i) for px_i, py_i in outline_local],
-                    fill,
-                )
-                path(f"violin-outline-{i}", [*outline_local, outline_local[0]], ink, 0.20)
-                if a > d:
-                    path(f"whisker-{i}", [(cx, a), (cx, d)], axis_ink, 0.20)
-                iqr_w = max(0.55, min(1.15, half_w * 0.26))
-                if b > c:
-                    rule(f"iqr-{i}", cx - iqr_w, c, 2 * iqr_w, b - c, ink)
-                med_r = max(0.42, min(0.68, iqr_w * 0.72))
-                polygon(
-                    layout,
-                    f"median-dot-{i}",
-                    _circle_points(x + cx, y + m, med_r, steps=10),
-                    "#ffffff",
-                )
-                ring = _circle_points(cx, m, med_r, steps=10)
-                path(f"median-ring-{i}", [*ring, ring[0]], ink, 0.20)
-            else:
-                bar_hw = max(1.2, half_w * 0.55)
-                path(f"deg-bar-{i}", [(cx - bar_hw, m), (cx + bar_hw, m)], ink, 0.42)
-                r = 0.72
-                diamond = [(cx, m - r), (cx + r, m), (cx, m + r), (cx - r, m)]
-                polygon(
-                    layout,
-                    f"deg-marker-{i}",
-                    [(x + px_i, y + py_i) for px_i, py_i in diamond],
-                    ink,
-                )
-            text(label, cx - delta / 2.0, bottom + 1.1, delta, cat_pt, align="center", color=axis_ink)
+        _draw_violins(plot, data)
     else:
-        points = [(px(a), py(b)) for a, b in zip(data["x"], data["y"])]
-        if kind == "time":
-            if "low" in data and data["low"] != data["high"]:
-                lo_pts = [(px(a), py(b)) for a, b in zip(data["x"], data["low"])]
-                hi_pts = [(px(a), py(b)) for a, b in zip(data["x"], data["high"])]
-                band = [(x + px_i, y + py_i) for px_i, py_i in (*lo_pts, *reversed(hi_pts))]
-                polygon(layout, "interval", band, fill)
-                path("band-low", lo_pts, "#7fa6b3", 0.14)
-                path("band-high", hi_pts, "#7fa6b3", 0.14)
-            path("series", points, ink, 0.45)
-            if len(points) <= 24:
-                for i, (a, b) in enumerate(points):
-                    polygon(
-                        layout,
-                        f"time-pt-{i}",
-                        _circle_points(x + a, y + b, 0.45, steps=10),
-                        ink,
-                    )
-        else:
-            if kind == "scatter" and data.get("regression") == "linear" and "regression_line" in data:
-                (rx0, ry0), (rx1, ry1) = data["regression_line"]
-                path(
-                    "regression",
-                    [(px(rx0), py(ry0)), (px(rx1), py(ry1))],
-                    accent_line,
-                    0.42,
-                )
-            cap_w = min(0.95, max(0.55, (right - left) / max(len(points) * 5, 10)))
-            for i, (a, b) in enumerate(points):
-                if kind == "error":
-                    lo, hi = py(data["low"][i]), py(data["high"][i])
-                    if lo != hi:
-                        path(f"interval-{i}", [(a, lo), (a, hi)], ink, 0.28)
-                    for cap_idx, v in enumerate((lo, hi)):
-                        path(f"cap-{i}-{cap_idx}", [(a - cap_w, v), (a + cap_w, v)], ink, 0.24)
-                polygon(
-                    layout,
-                    kind + str(i),
-                    _circle_points(x + a, y + b, 0.72, steps=12),
-                    ink,
-                )
+        _draw_series(plot, data, kind)
 
     path("axis", [(left, top), (left, bottom), (right, bottom)], axis_ink, 0.22)

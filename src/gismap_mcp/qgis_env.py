@@ -16,15 +16,27 @@ The helpers understand the three desktop layouts:
 from __future__ import annotations
 
 import os
-import re
 import shutil
-import string
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Mapping, Sequence
 
-ENV_VAR = "GISMAP_QGIS_ROOT"
+from .qgis_diagnostics import (
+    _PATH_LOOKUP_BINARIES,
+    ENV_VAR,
+    discovery_failure_details,
+)
+from .qgis_diagnostics import worker_failure_hints as worker_failure_hints
+from .qgis_search import (
+    _dedupe,
+    _default_search_bases,
+    _path_key,
+    _registry_candidates,
+    _safe_iterable,
+    _scan_search_bases,
+    _version_key,
+)
 
 _WINDOWS_LTR_WRAPPER = "python-qgis-ltr.bat"
 _WINDOWS_WRAPPER = "python-qgis.bat"
@@ -35,11 +47,29 @@ _UNIX_PROCESS_NAMES = ("qgis_process",)
 _MACOS_FRAMEWORK_PYTHON = (
     Path("Frameworks") / "Python.framework" / "Versions" / "Current" / "bin" / "python3"
 )
-_PATH_LOOKUP_BINARIES = ("qgis_process", "qgis")
 
 
 class QGISEnvironmentError(RuntimeError):
-    """Raised when a usable QGIS runtime cannot be located or launched."""
+    """Raised when a usable QGIS runtime cannot be located or launched.
+
+    ``details`` is a JSON-safe diagnostic payload (discovery attempts,
+    environment variables, hints) so the MCP server can return an actionable
+    ``check_qgis_environment`` failure instead of a bare message.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "QGIS_NOT_FOUND",
+        details: Mapping[str, object] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.details = dict(details or {})
+
+    def to_dict(self) -> dict[str, object]:
+        return {"code": self.code, "message": str(self), "details": self.details}
 
 
 @dataclass(frozen=True)
@@ -156,14 +186,20 @@ class QGISInstallation:
         platform = sys.platform if platform is None else platform
         is_windows = platform.startswith("win")
         is_darwin = platform.startswith("darwin")
-        is_linux = platform.startswith("linux")
+
 
         env = dict(os.environ if base is None else base)
         if is_windows:
             # Windows Python <=3.10 fails _Py_HashRandomization_Init without
             # SYSTEMROOT when a caller supplies a stripped-down base env.
             present_upper = {key.upper() for key in env}
-            for sys_var in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE"):
+            for sys_var in (
+                "SYSTEMROOT",
+                "WINDIR",
+                "COMSPEC",
+                "PATHEXT",
+                "SYSTEMDRIVE",
+            ):
                 if sys_var not in present_upper:
                     host_val = os.environ.get(sys_var)
                     if host_val:
@@ -171,39 +207,9 @@ class QGISInstallation:
 
         root = self.root
         prefix = self.prefix
-        contents = self.contents_dir
         windows_layout = _is_windows_layout(root)
 
-        path_parts: list[str] = []
-        if is_windows:
-            # DLLs must be resolved before anything else on Windows.
-            path_parts.append(str(root / "bin"))
-            if prefix != root:
-                path_parts.append(str(prefix / "bin"))
-            for candidate in (
-                root / "apps" / "Qt5" / "bin",
-                root / "apps" / "Qt6" / "bin",
-                root / "apps" / "gdal" / "bin",
-            ):
-                if _is_dir(candidate):
-                    path_parts.append(str(candidate))
-            if self.python_home is not None:
-                scripts = self.python_home / "Scripts"
-                if _is_dir(scripts):
-                    path_parts.append(str(scripts))
-        else:
-            for candidate in (
-                root / "bin",
-                prefix / "bin",
-                *((contents / "MacOS" / "bin",) if contents is not None and is_darwin else ()),
-            ):
-                if _is_dir(candidate):
-                    path_parts.append(str(candidate))
-        existing_path = env.get("PATH", "")
-        if existing_path:
-            path_parts.append(existing_path)
-        env["PATH"] = os.pathsep.join(_dedupe(path_parts))
-
+        self._configure_path(env, is_windows, is_darwin)
         env["QGIS_PREFIX_PATH"] = str(prefix).replace("\\", "/")
         env["QT_QPA_PLATFORM"] = "offscreen"
         env["PYTHONUTF8"] = "1"
@@ -239,6 +245,51 @@ class QGISInstallation:
                 if _is_dir(candidate):
                     env[var] = str(candidate).replace("\\", "/")
 
+        self._configure_libraries(env, platform)
+        return env
+
+    def _configure_path(self, env, is_windows, is_darwin):
+        root, prefix, contents = self.root, self.prefix, self.contents_dir
+        path_parts: list[str] = []
+        if is_windows:
+            # DLLs must be resolved before anything else on Windows.
+            path_parts.append(str(root / "bin"))
+            if prefix != root:
+                path_parts.append(str(prefix / "bin"))
+            for candidate in (
+                root / "apps" / "Qt5" / "bin",
+                root / "apps" / "Qt6" / "bin",
+                root / "apps" / "gdal" / "bin",
+            ):
+                if _is_dir(candidate):
+                    path_parts.append(str(candidate))
+            if self.python_home is not None:
+                scripts = self.python_home / "Scripts"
+                if _is_dir(scripts):
+                    path_parts.append(str(scripts))
+        else:
+            for candidate in (
+                root / "bin",
+                prefix / "bin",
+                *(
+                    (contents / "MacOS" / "bin",)
+                    if contents is not None and is_darwin
+                    else ()
+                ),
+            ):
+                if _is_dir(candidate):
+                    path_parts.append(str(candidate))
+        existing_path = env.get("PATH", "")
+        if existing_path:
+            path_parts.append(existing_path)
+        env["PATH"] = os.pathsep.join(_dedupe(path_parts))
+
+    def _configure_libraries(self, env: dict[str, str], platform: str) -> None:
+        """Set GDAL, PROJ and Qt paths inside the worker environment."""
+        root, prefix, contents = self.root, self.prefix, self.contents_dir
+        is_windows = platform.startswith("win")
+        is_darwin = platform.startswith("darwin")
+        is_linux = platform.startswith("linux")
         gdal_candidates: list[Path] = [
             root / "apps" / "gdal" / "share" / "gdal",
             root / "share" / "gdal",
@@ -292,17 +343,25 @@ class QGISInstallation:
             if _is_dir(p)
         ]
         if qt_plugins:
-            env["QT_PLUGIN_PATH"] = os.pathsep.join(_dedupe([str(p) for p in qt_plugins]))
+            env["QT_PLUGIN_PATH"] = os.pathsep.join(
+                _dedupe([str(p) for p in qt_plugins])
+            )
 
         if is_darwin and contents is not None:
             framework_dirs = [
                 p
-                for p in (contents / "Frameworks", contents / "MacOS" / "lib", root / "lib")
+                for p in (
+                    contents / "Frameworks",
+                    contents / "MacOS" / "lib",
+                    root / "lib",
+                )
                 if _is_dir(p)
             ]
             if framework_dirs:
                 joined = os.pathsep.join(_dedupe([str(p) for p in framework_dirs]))
-                env["DYLD_LIBRARY_PATH"] = _prepend_env(env.get("DYLD_LIBRARY_PATH"), joined)
+                env["DYLD_LIBRARY_PATH"] = _prepend_env(
+                    env.get("DYLD_LIBRARY_PATH"), joined
+                )
                 env["DYLD_FRAMEWORK_PATH"] = _prepend_env(
                     env.get("DYLD_FRAMEWORK_PATH"), joined
                 )
@@ -314,7 +373,6 @@ class QGISInstallation:
                     env.get("LD_LIBRARY_PATH"), str(lib_dir)
                 )
 
-        return env
 
     def build_python_command(
         self,
@@ -400,7 +458,9 @@ def detect_qgis(
             if installation is not None:
                 return installation
 
-    bases = list(search_bases) if explicit_bases else _default_search_bases(platform, env)
+    bases = (
+        list(search_bases) if explicit_bases else _default_search_bases(platform, env)
+    )
     for candidate in _scan_search_bases(bases):
         installation = installation_from_root(candidate, source="scan")
         if installation is not None:
@@ -410,13 +470,22 @@ def detect_qgis(
 
 
 def find_qgis(**kwargs) -> QGISInstallation:
-    """Like :func:`detect_qgis`, but raise a helpful error when not found."""
+    """Like :func:`detect_qgis`, but raise a helpful error when not found.
+
+    The raised :class:`QGISEnvironmentError` carries a JSON-safe ``details``
+    payload with the discovery sources that were tried and platform-specific
+    remediation hints.  ``check_qgis_environment`` surfaces it verbatim, so a
+    failure explains what to set instead of only saying "QGIS was not found".
+    """
 
     installation = detect_qgis(**kwargs)
     if installation is None:
         raise QGISEnvironmentError(
-            "QGIS was not found. Install QGIS Desktop/OSGeo4W, or set "
-            f"{ENV_VAR} to the QGIS installation root."
+            "QGIS was not found. Install QGIS Desktop/OSGeo4W (3.28+), or set "
+            f"{ENV_VAR} to the QGIS installation root. See docs/phase12-runtime.md "
+            "for the per-platform layout.",
+            code="QGIS_NOT_FOUND",
+            details=discovery_failure_details(**kwargs),
         )
     return installation
 
@@ -655,7 +724,11 @@ def _select_python_home(root: Path) -> Path | None:
     apps = root / "apps"
     candidates: list[Path] = []
     if apps.is_dir():
-        candidates.extend(p for p in apps.iterdir() if p.is_dir() and p.name.lower().startswith("python"))
+        candidates.extend(
+            p
+            for p in apps.iterdir()
+            if p.is_dir() and p.name.lower().startswith("python")
+        )
     candidates.sort(key=lambda p: _version_key(p.name), reverse=True)
     for candidate in candidates:
         if (candidate / "python.exe").exists() or (candidate / "python").exists():
@@ -702,7 +775,13 @@ def _select_python_executable(root: Path, prefix: Path | None = None) -> Path | 
             versioned.sort(key=lambda p: _version_key(p.name), reverse=True)
             candidates.extend(versioned)
     if root in (Path("/usr"), Path("/usr/local")):
-        candidates.extend([root / "bin" / "python3", Path("/usr/bin/python3"), Path("/usr/local/bin/python3")])
+        candidates.extend(
+            [
+                root / "bin" / "python3",
+                Path("/usr/bin/python3"),
+                Path("/usr/local/bin/python3"),
+            ]
+        )
 
     direct = _first_existing(*candidates)
     if direct is not None:
@@ -711,7 +790,9 @@ def _select_python_executable(root: Path, prefix: Path | None = None) -> Path | 
     apps = root / "apps"
     if not apps.is_dir():
         return None
-    python_dirs = [p for p in apps.iterdir() if p.is_dir() and p.name.lower().startswith("python")]
+    python_dirs = [
+        p for p in apps.iterdir() if p.is_dir() and p.name.lower().startswith("python")
+    ]
     python_dirs.sort(key=lambda p: _version_key(p.name), reverse=True)
     for directory in python_dirs:
         for name in ("python.exe", "python3.exe", "python3", "python"):
@@ -719,241 +800,6 @@ def _select_python_executable(root: Path, prefix: Path | None = None) -> Path | 
             if candidate.exists():
                 return candidate
     return None
-
-
-def _default_search_bases(
-    platform: str | None = None,
-    env: Mapping[str, str] | None = None,
-) -> list[Path]:
-    platform = sys.platform if platform is None else platform
-    if platform.startswith("win"):
-        bases: list[Path] = []
-        for letter in string.ascii_uppercase[2:]:  # C: through Z:
-            drive = Path(f"{letter}:\\")
-            if not _is_windows_fixed_drive(drive):
-                continue
-            bases.append(drive)
-            bases.append(drive / "Program Files")
-            bases.append(drive / "Program Files (x86)")
-        return bases
-    if platform.startswith("darwin"):
-        return [
-            Path.home() / "Applications",
-            Path("/Applications"),
-            Path("/opt/homebrew"),
-            Path("/opt"),
-            Path("/usr/local"),
-        ]
-    bases: list[Path] = []
-    conda_prefix = (env or {}).get("CONDA_PREFIX")
-    if conda_prefix:
-        bases.append(Path(conda_prefix))
-    bases.extend(
-        [
-            Path("/usr"),
-            Path("/usr/local"),
-            Path("/opt"),
-            Path("/opt/qgis"),
-            Path.home() / ".local",
-        ]
-    )
-    return bases
-
-
-def _is_windows_fixed_drive(drive: Path) -> bool:
-    """Return True only for fixed local drives (DRIVE_FIXED=3).
-
-    Scanning disconnected network/removable drives on every MCP startup can
-    block for many seconds.  Fall back to a normal existence check outside
-    Windows or if the Win32 call fails.
-    """
-
-    try:
-        import ctypes
-
-        drive_type = ctypes.windll.kernel32.GetDriveTypeW(str(drive))
-        return drive_type == 3
-    except Exception:
-        try:
-            return drive.exists()
-        except OSError:
-            return False
-
-
-def _scan_search_bases(bases: Iterable[Path | str]) -> Iterable[Path]:
-    seen: set[str] = set()
-    for base in bases:
-        base_path = Path(base)
-        try:
-            if not base_path.exists():
-                continue
-        except OSError:
-            continue
-
-        candidates: list[Path] = []
-        name = base_path.name.lower()
-        if name in {"program files", "program files (x86)", "programs"}:
-            try:
-                candidates.extend(base_path.glob("*QGIS*"))
-            except OSError:
-                pass
-        elif base_path.parent == base_path:  # drive root
-            for child_name in ("OSGeo4W64", "OSGeo4W"):
-                candidates.append(base_path / child_name)
-            try:
-                candidates.extend(base_path.glob("QGIS*"))
-            except OSError:
-                pass
-        else:
-            candidates.append(base_path)
-            for child_name in ("OSGeo4W64", "OSGeo4W"):
-                candidates.append(base_path / child_name)
-            try:
-                candidates.extend(base_path.glob("*QGIS*"))
-            except OSError:
-                pass
-
-        # Filesystem glob order is not stable across platforms; prefer LTR
-        # builds first and newer versions before older ones.
-        for candidate in sorted(candidates, key=_scan_candidate_sort_key):
-            try:
-                key = _path_key(candidate.resolve())
-            except (OSError, RuntimeError):
-                key = _path_key(candidate)
-            if key in seen:
-                continue
-            seen.add(key)
-            try:
-                if candidate.is_dir():
-                    yield candidate
-            except OSError:
-                continue
-
-
-def _scan_candidate_sort_key(path: Path) -> tuple[int, tuple[int, ...], str]:
-    lowered = path.name.lower()
-    ltr_rank = 0 if "-ltr" in lowered else 1
-    version = tuple(-number for number in _version_key(lowered))
-    return (ltr_rank, version, lowered)
-
-
-def _registry_candidates() -> list[Path]:
-    """Read candidate install roots from the Windows Registry.
-
-    QGIS MSI installs do not always populate ``InstallLocation``.  When it is
-    empty we still inspect ``InstallLocation``, ``DisplayIcon`` and App Paths
-    values, and OSGeo4W's ``InstallDir`` values.
-    """
-
-    if os.name != "nt":
-        return []
-    try:
-        import winreg
-    except ImportError:  # pragma: no cover - only possible on non-Windows
-        return []
-
-    candidates: list[Path] = []
-
-    def add(value: object) -> None:
-        if not isinstance(value, str) or not value.strip():
-            return
-        text = value.strip().strip('"')
-        text = re.sub(r",\s*-?\d+$", "", text)
-        if "%" in text:
-            text = os.path.expandvars(text)
-        raw = Path(text)
-        if raw.is_file():
-            raw = raw.parent
-        candidates.append(raw)
-
-    def read_tree(root, key_path: str) -> None:
-        try:
-            with winreg.OpenKey(root, key_path) as key:
-                # App Paths stores the executable in the unnamed default value.
-                default_value = _registry_value(key, "")
-                if default_value:
-                    add(default_value)
-                _walk_registry_values(key, add)
-        except OSError:
-            return
-
-    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
-        for key_path in (
-            r"SOFTWARE\QGIS",
-            r"SOFTWARE\WOW6432Node\QGIS",
-            r"SOFTWARE\OSGeo\OSGeo4W",
-            r"SOFTWARE\WOW6432Node\OSGeo\OSGeo4W",
-            r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\qgis-ltr-bin.exe",
-            r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\qgis-bin.exe",
-            r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\qgis_process-qgis-ltr.exe",
-            r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\qgis_process-qgis.exe",
-        ):
-            read_tree(root, key_path)
-
-        for uninstall_path in (
-            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
-            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
-        ):
-            try:
-                with winreg.OpenKey(root, uninstall_path) as uninstall:
-                    index = 0
-                    while True:
-                        try:
-                            subkey_name = winreg.EnumKey(uninstall, index)
-                        except OSError:
-                            break
-                        index += 1
-                        try:
-                            with winreg.OpenKey(uninstall, subkey_name) as subkey:
-                                display_name = _registry_value(subkey, "DisplayName")
-                                if not isinstance(display_name, str) or not re.search(
-                                    r"QGIS|OSGeo4W", display_name, re.IGNORECASE
-                                ):
-                                    continue
-                                for value_name in (
-                                    "InstallLocation",
-                                    "DisplayIcon",
-                                    "InstallSource",
-                                ):
-                                    value = _registry_value(subkey, value_name)
-                                    # InstallSource is the setup media directory,
-                                    # not an installed QGIS root. It is only a
-                                    # last-resort hint.
-                                    if value_name == "InstallSource":
-                                        continue
-                                    add(value)
-                        except OSError:
-                            continue
-            except OSError:
-                continue
-
-    return _dedupe_paths(candidates)
-
-
-def _walk_registry_values(key, add: Callable[[object], None]) -> None:
-    try:
-        value_count = __import__("winreg").QueryInfoKey(key)[1]
-    except OSError:
-        return
-    for index in range(value_count):
-        try:
-            name, value, _ = __import__("winreg").EnumValue(key, index)
-        except OSError:
-            continue
-        if re.search(r"install|root|prefix|path|dir", str(name), re.IGNORECASE):
-            add(value)
-
-
-def _registry_value(key, name: str) -> object | None:
-    try:
-        return __import__("winreg").QueryValueEx(key, name)[0]
-    except OSError:
-        return None
-
-
-def _version_key(name: str) -> tuple[int, ...]:
-    numbers = re.findall(r"\d+", name)
-    return tuple(int(n) for n in numbers) if numbers else (0,)
 
 
 def _first_existing(*paths: Path | None) -> Path | None:
@@ -1038,40 +884,3 @@ def _qt_plugin_candidates(
             ]
         )
     return candidates
-
-
-def _path_key(value: Path | str) -> str:
-    return os.path.normcase(os.path.normpath(str(value)))
-
-
-def _dedupe(values: Iterable[str]) -> list[str]:
-    seen: set[str] = set()
-    result: list[str] = []
-    for value in values:
-        if not value:
-            continue
-        key = _path_key(value)
-        if key in seen:
-            continue
-        seen.add(key)
-        result.append(value)
-    return result
-
-
-def _dedupe_paths(values: Iterable[Path]) -> list[Path]:
-    seen: set[str] = set()
-    result: list[Path] = []
-    for value in values:
-        key = _path_key(value)
-        if key in seen:
-            continue
-        seen.add(key)
-        result.append(value)
-    return result
-
-
-def _safe_iterable(values: Iterable[Path | str] | None) -> Iterable[Path | str]:
-    try:
-        return list(values or [])
-    except TypeError:
-        return []

@@ -12,8 +12,12 @@ write protocol frames to the duplicated fd only.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
+import traceback
+from pathlib import Path
+from typing import Any
 
 # Running a file directly puts its own directory (qgis_worker/) on sys.path.
 # That directory contains inspect.py, which would shadow the standard-library
@@ -22,17 +26,14 @@ import sys
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _PACKAGE_PARENT = os.path.dirname(_SCRIPT_DIR)
 for _entry in list(sys.path):
-    if _entry and os.path.normcase(os.path.abspath(_entry)) == os.path.normcase(_SCRIPT_DIR):
+    if _entry and os.path.normcase(os.path.abspath(_entry)) == os.path.normcase(
+        _SCRIPT_DIR
+    ):
         sys.path.remove(_entry)
 if _PACKAGE_PARENT not in sys.path:
     sys.path.insert(0, _PACKAGE_PARENT)
 
-import json
-import traceback
-from pathlib import Path
-from typing import Any
-
-from gismap_mcp.qgis_worker.protocol import ProtocolError, encode_frame  # noqa: E402
+from gismap_mcp.qgis_worker.protocol import encode_frame  # noqa: E402
 
 
 class WorkerState:
@@ -133,7 +134,9 @@ class WorkerProtocol:
             sys.stderr.write(data.decode("utf-8", errors="replace"))
             sys.stderr.flush()
 
-    def send_error(self, request_id: Any, code: str, message: str, details: Any = None) -> None:
+    def send_error(
+        self, request_id: Any, code: str, message: str, details: Any = None
+    ) -> None:
         self.send(
             {
                 "jsonrpc": "2.0",
@@ -183,7 +186,9 @@ def _release_project() -> None:
         pass
 
 
-def _dispatch(state: WorkerState, action: str, params: dict[str, Any]) -> dict[str, Any]:
+def _dispatch(
+    state: WorkerState, action: str, params: dict[str, Any]
+) -> dict[str, Any]:
     if action == "ping":
         return {"pong": True}
 
@@ -232,8 +237,28 @@ def _dispatch(state: WorkerState, action: str, params: dict[str, Any]) -> dict[s
     raise ValueError(f"Unknown worker action: {action}")
 
 
+def _accelerator_report() -> dict[str, bool]:
+    """Probe optional in-worker accelerators without importing QGIS."""
+
+    report = {"numpy_gdal": False, "scipy": False, "vector_turbo": False}
+    try:
+        from gismap_mcp.qgis_worker import turbo
+
+        report["numpy_gdal"] = bool(turbo.has_numpy_gdal())
+        report["scipy"] = bool(turbo.has_scipy())
+        report["vector_turbo"] = bool(turbo.has_vector_turbo())
+    except Exception:
+        pass
+    return report
+
+
 def check_environment() -> dict[str, Any]:
-    """Return QGIS/PROJ/GDAL/Processing diagnostics."""
+    """Return QGIS/PROJ/GDAL/Processing diagnostics.
+
+    The payload is additive to the M1 contract.  ``health``/``diagnostics``/
+    ``hints``/``next_steps`` turn the raw version dump into actionable checks so
+    a failing or partially working runtime explains what to fix in one call.
+    """
 
     # QGIS starts with stdout redirected to stderr, so importing osgeo and
     # QFontDatabase is safe here.
@@ -247,9 +272,16 @@ def check_environment() -> dict[str, Any]:
         "python_executable": sys.executable,
         "prefix_path": QgsApplication.prefixPath(),
         "plugin_path": QgsApplication.pluginPath(),
-        "proj_version": f"{QgsProjUtils.projVersionMajor()}.{QgsProjUtils.projVersionMinor()}",
+        "proj_version": (
+            f"{QgsProjUtils.projVersionMajor()}.{QgsProjUtils.projVersionMinor()}"
+        ),
         "epsg_registry_version": QgsProjUtils.epsgRegistryVersion(),
         "platform": sys.platform,
+        "worker": {
+            "pid": os.getpid(),
+            "isolated_process": True,
+            "qt_platform": os.environ.get("QT_QPA_PLATFORM"),
+        },
     }
 
     try:
@@ -347,6 +379,19 @@ def check_environment() -> dict[str, Any]:
             "Install a CJK font (e.g. Microsoft YaHei / Noto Sans CJK SC) before "
             "exporting maps with Chinese labels."
         )
+
+    from gismap_mcp.qgis_worker.env_checks import (
+        build_runtime_diagnostics,
+        environment_snapshot,
+    )
+
+    result["accelerators"] = _accelerator_report()
+    result["environment_variables"] = environment_snapshot()
+    diagnostics = build_runtime_diagnostics(result)
+    result["health"] = diagnostics["health"]
+    result["diagnostics"] = diagnostics["checks"]
+    result["hints"] = diagnostics["hints"]
+    result["next_steps"] = diagnostics["next_steps"]
     return result
 
 
@@ -365,7 +410,9 @@ def _read_requests():
         try:
             request = json.loads(stripped)
         except json.JSONDecodeError:
-            sys.stderr.write(f"[gismap-worker] ignoring non-JSON stdin line: {stripped[:200]}\n")
+            sys.stderr.write(
+                f"[gismap-worker] ignoring non-JSON stdin line: {stripped[:200]}\n"
+            )
             sys.stderr.flush()
             continue
         if isinstance(request, dict) and request.get("action"):
@@ -390,7 +437,9 @@ def main(argv: list[str] | None = None) -> int:
     protocol = WorkerProtocol(out_fd)
     state = WorkerState()
 
-    def fail(request_id: Any, exc: BaseException, *, default_code: str = "WORKER_ERROR") -> None:
+    def fail(
+        request_id: Any, exc: BaseException, *, default_code: str = "WORKER_ERROR"
+    ) -> None:
         message = str(exc) or exc.__class__.__name__
         details = {"exception": exc.__class__.__name__}
         # Worker-side ProcessingError/LayerLoadError carry structured codes and
@@ -426,7 +475,9 @@ def main(argv: list[str] | None = None) -> int:
             "id": None,
             "ok": True,
             "event": "ready",
-            "qgis_version": __import__("qgis.core", fromlist=["Qgis"]).Qgis.QGIS_VERSION,
+            "qgis_version": __import__(
+                "qgis.core", fromlist=["Qgis"]
+            ).Qgis.QGIS_VERSION,
         }
     )
 
@@ -436,7 +487,9 @@ def main(argv: list[str] | None = None) -> int:
             action = str(request.get("action", "")).strip()
             params = request.get("params") or {}
             if not isinstance(params, dict):
-                protocol.send_error(request_id, "INVALID_PARAMS", "params must be a JSON object")
+                protocol.send_error(
+                    request_id, "INVALID_PARAMS", "params must be a JSON object"
+                )
                 continue
             try:
                 result = _dispatch(state, action, params)
@@ -445,7 +498,8 @@ def main(argv: list[str] | None = None) -> int:
                 fail(request_id, exc)
                 continue
             finally:
-                # Keep live project snapshot only across create_map_layout -> export_map;
+                # Keep live project snapshot only across create_map_layout ->
+                # export_map;
                 # every other action releases QgsProject.instance() immediately.
                 if action not in ("create_map_layout", "export_map"):
                     _release_project()

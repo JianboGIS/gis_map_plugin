@@ -18,7 +18,8 @@ def pixel_threshold(area_mm2, metres_per_mm, cell_area):
 
 
 def print_style(spec, width_mm):
-    """Use print-size floors for strokes and type, and thin secondary label candidates."""
+    """Use print-size floors for strokes and type, and thin secondary label
+    candidates."""
     if not spec or "qml_path" in spec:
         return spec
     ratio = min(1., max(.35, width_mm / 160.))
@@ -40,7 +41,11 @@ def print_style(spec, width_mm):
     labels = dict(labels)
     size = float(labels.get("font_size", defaults["font_size"]))
     labels["font_size"] = round(min(size, max(6, size * ratio ** .22)), 1)
-    if role in ("district", "tributary", "peak") and type(labels.get("limit")) is int and labels["limit"] > 0:
+    if (
+        role in ("district", "tributary", "peak")
+        and type(labels.get("limit")) is int
+        and labels["limit"] > 0
+    ):
         labels["limit"] = max(1, round(labels["limit"] * ratio ** 1.3))
     if role in ("river", "tributary") and labels.get("repeat_mm"):
         labels["repeat_mm"] = round(float(labels["repeat_mm"]) / ratio ** .35, 2)
@@ -54,12 +59,16 @@ def _shared_faces(geometries, tolerance):
     import shapely as s
 
     if not hasattr(s, "coverage_simplify"):
-        raise ValueError("Shared polygon simplification requires Shapely 2.1 with GEOS 3.12+")
+        raise ValueError(
+            "Shared polygon simplification requires Shapely 2.1 with GEOS 3.12+"
+        )
     edges = s.union_all(s.boundary(geometries))
     faces = s.get_parts(s.polygonize(s.get_parts(edges)))
     if not len(faces) or not s.coverage_is_valid(faces):
         raise ValueError("Cannot construct a valid polygon coverage")
-    face_ids, owners = s.STRtree(geometries).query(s.point_on_surface(faces), predicate="within")
+    face_ids, owners = s.STRtree(geometries).query(
+        s.point_on_surface(faces), predicate="within"
+    )
     memberships = [[] for _ in geometries]
     for face, owner in zip(face_ids, owners):
         memberships[owner].append(face)
@@ -69,16 +78,21 @@ def _shared_faces(geometries, tolerance):
     for _ in range(6):
         simple = s.coverage_simplify(faces, tolerance)
         if s.coverage_is_valid(simple):
-            merged = np.array([s.coverage_union_all(simple[ids]) for ids in memberships])
+            merged = np.array(
+                [s.coverage_union_all(simple[ids]) for ids in memberships]
+            )
             drift = np.abs(s.area(merged) / original - 1)
             if s.is_valid(merged).all() and drift.max() <= .01:
                 return merged, tolerance
         tolerance /= 2
-    raise ValueError("Could not preserve valid polygons within 1% per-feature area drift")
+    raise ValueError(
+        "Could not preserve valid polygons within 1% per-feature area drift"
+    )
 
 
 def vector_copies(entries, target):
-    """Write display GeoPackages with native field definitions and original attributes."""
+    """Write display GeoPackages with native field definitions and original
+    attributes."""
     import numpy as np
     import shapely as s
     from qgis.core import QgsVectorFileWriter, QgsWkbTypes, QgsProject, QgsGeometry
@@ -94,8 +108,14 @@ def vector_copies(entries, target):
         features = [list(layer.getFeatures()) for _, layer, _ in batch]
         if not all(features):
             raise ValueError("Cannot simplify empty vector layers")
-        original = s.from_wkb([bytes(f.geometry().asWkb()) for group in features for f in group])
-        if not s.is_valid(original).all() or s.is_empty(original).any() or s.has_z(original).any():
+        original = s.from_wkb(
+            [bytes(f.geometry().asWkb()) for group in features for f in group]
+        )
+        if (
+            not s.is_valid(original).all()
+            or s.is_empty(original).any()
+            or s.has_z(original).any()
+        ):
             raise ValueError("Simplification requires valid nonempty 2D geometries")
         tolerance = batch[0][2]
         polygon = int(batch[0][1].geometryType()) == 2
@@ -105,12 +125,20 @@ def vector_copies(entries, target):
             result = s.simplify(original, tolerance, preserve_topology=True)
         first = 0
         for (idx, layer, requested), group in zip(batch, features):
-            path = target.with_name(f"{target.stem}_display_{idx}_{uuid4().hex[:10]}.gpkg")
+            path = target.with_name(
+                f"{target.stem}_display_{idx}_{uuid4().hex[:10]}.gpkg"
+            )
             options = QgsVectorFileWriter.SaveVectorOptions()
             options.driverName = "GPKG"
             options.layerName = "display"
-            writer = QgsVectorFileWriter.create(str(path), layer.fields(), QgsWkbTypes.multiType(layer.wkbType()),
-                                                layer.crs(), QgsProject.instance().transformContext(), options)
+            writer = QgsVectorFileWriter.create(
+                str(path),
+                layer.fields(),
+                QgsWkbTypes.multiType(layer.wkbType()),
+                layer.crs(),
+                QgsProject.instance().transformContext(),
+                options,
+            )
             if writer.hasError():
                 raise ValueError(writer.errorMessage())
             subset = slice(first, first + len(group))
@@ -132,7 +160,10 @@ def vector_copies(entries, target):
                           vertices_before=int(s.get_num_coordinates(original[subset]).sum()),
                           vertices_after=int(s.get_num_coordinates(result[subset]).sum()))
             if polygon:
-                report["max_area_change_pct"] = float(np.abs(s.area(result[subset]) / s.area(original[subset]) - 1).max() * 100)
+                report["max_area_change_pct"] = float(
+                    np.abs(s.area(result[subset]) / s.area(original[subset]) - 1).max()
+                    * 100
+                )
             reports[idx] = report
             first += len(group)
     return reports
@@ -172,7 +203,9 @@ def sieve_classes(source_path, project_path, options):
         if (not np.isfinite(codes).all() or (codes < -2147483648).any()
                 or (codes > 2147483647).any() or (codes != np.trunc(codes)).any()):
             raise ValueError("The display sieve accepts integer class codes only")
-        valid_band.WriteArray((valid & ~np.isin(values, protected)).astype("uint8"), 0, row)
+        valid_band.WriteArray(
+            (valid & ~np.isin(values, protected)).astype("uint8"), 0, row
+        )
 
     project = Path(project_path)
     project.parent.mkdir(parents=True, exist_ok=True)
@@ -188,7 +221,10 @@ def sieve_classes(source_path, project_path, options):
             dest = output.GetRasterBand(1)
             while True:
                 changed = 0
-                if threshold > 1 and gdal.SieveFilter(band, valid_band, dest, threshold, 4) != 0:
+                if (
+                    threshold > 1
+                    and gdal.SieveFilter(band, valid_band, dest, threshold, 4) != 0
+                ):
                     raise ValueError("Raster sieve failed")
                 for row in range(0, height, block):
                     window = (0, row, width, min(block, height - row))

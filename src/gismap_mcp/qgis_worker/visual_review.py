@@ -10,7 +10,9 @@ def inspect_print(created, exported):
     layout = created["layout"]
     frame = layout["maps"][0]
     rect = frame["rect_mm"]
-    path = next((e.get("path") for e in exported["exports"] if e["format"] == "png"), None)
+    path = next(
+        (e.get("path") for e in exported["exports"] if e["format"] == "png"), None
+    )
     if not path:
         return {"available": False}
     image = QImage(path)
@@ -20,7 +22,9 @@ def inspect_print(created, exported):
     image = image.scaledToWidth(1000).convertToFormat(QImage.Format_RGBA8888)
     sx = image.width() / layout["page"]["width_mm"]
     sy = image.height() / layout["page"]["height_mm"]
-    pixels = np.frombuffer(image.constBits().asstring(image.sizeInBytes()), dtype=np.uint8)
+    pixels = np.frombuffer(
+        image.constBits().asstring(image.sizeInBytes()), dtype=np.uint8
+    )
     pixels = pixels.reshape(image.height(), image.width(), 4)
     x, y, w, h = (rect[k] for k in ("x_mm", "y_mm", "width_mm", "height_mm"))
     crop = pixels[round(y*sy):round((y+h)*sy), round(x*sx):round((x+w)*sx)]
@@ -55,7 +59,11 @@ def inspect_print(created, exported):
 
 def suggest(observed, feedback):
     clear = observed.get("clear_fraction", {})
-    upper = "top-left" if clear.get("top-left", 0) > clear.get("top-right", 0) + .025 else "top-right"
+    upper = (
+        "top-left"
+        if clear.get("top-left", 0) > clear.get("top-right", 0) + 0.025
+        else "top-right"
+    )
     lower = observed.get("positions", {}).get("legend", "bottom-left")
     if lower not in ("bottom-left", "bottom-right"):
         lower = "bottom-left"
@@ -65,4 +73,6 @@ def suggest(observed, feedback):
 
 def mismatches(observed, preferences):
     positions = observed.get("positions", {})
-    return [key for key, expected in preferences.items() if positions.get(key) != expected]
+    return [
+        key for key, expected in preferences.items() if positions.get(key) != expected
+    ]

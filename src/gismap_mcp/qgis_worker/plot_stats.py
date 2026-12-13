@@ -32,7 +32,9 @@ def hex_relative_luminance(hex_color: str) -> float:
     return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
 
 
-def linear_regression(x_values: list[float], y_values: list[float]) -> dict[str, object]:
+def linear_regression(
+    x_values: list[float], y_values: list[float]
+) -> dict[str, object]:
     """Compute ordinary least-squares linear regression y = slope * x + intercept.
 
     Raises ValueError if fewer than 2 points are supplied or x has zero variance.
@@ -51,7 +53,8 @@ def linear_regression(x_values: list[float], y_values: list[float]) -> dict[str,
     sxx = float(np.dot(dx, dx))
     if sxx <= 0.0 or not math.isfinite(sxx):
         raise ValueError(
-            "Linear regression requires at least two distinct x values (non-zero x variance)"
+            "Linear regression requires at least two distinct x values (non-zero x "
+            "variance)"
         )
 
     sxy = float(np.dot(dx, dy))
@@ -79,7 +82,9 @@ def linear_regression(x_values: list[float], y_values: list[float]) -> dict[str,
     }
 
 
-def _silverman_bandwidth(values: np.ndarray, q25: float, q75: float) -> tuple[float, str]:
+def _silverman_bandwidth(
+    values: np.ndarray, q25: float, q75: float
+) -> tuple[float, str]:
     """Compute Silverman's rule-of-thumb bandwidth with robust fallbacks."""
     n = int(values.size)
     std = float(np.std(values, ddof=1)) if n > 1 else 0.0
@@ -158,11 +163,15 @@ def gaussian_kde_profile(
     explicit_bw: float | None = None
     if isinstance(bandwidth, str):
         if bandwidth not in ("silverman", "scott"):
-            raise ValueError("bandwidth must be 'silverman', 'scott', or a positive number")
+            raise ValueError(
+                "bandwidth must be 'silverman', 'scott', or a positive number"
+            )
     elif type(bandwidth) in (int, float) and math.isfinite(bandwidth) and bandwidth > 0:
         explicit_bw = float(bandwidth)
     else:
-        raise ValueError("bandwidth must be 'silverman', 'scott', or a positive finite number")
+        raise ValueError(
+            "bandwidth must be 'silverman', 'scott', or a positive finite number"
+        )
 
     if n < 2:
         return {

@@ -46,12 +46,19 @@ def _inputs(params):
     for layer in params["layers"]:
         raw, spec = _layer_path(layer)
         path = Path(raw).expanduser().resolve()
-        if (not path.is_file() or path.suffix.lower() not in {".gpkg", ".geojson", ".tif", ".tiff", ".shp", ".asc"}
-                or spec.get("style_path") or isinstance(spec.get("style"), str)):
+        if (
+            not path.is_file()
+            or path.suffix.lower()
+            not in {".gpkg", ".geojson", ".tif", ".tiff", ".shp", ".asc"}
+            or spec.get("style_path")
+            or isinstance(spec.get("style"), str)
+        ):
             return None
         files.add(path)
         if path.suffix.lower() == ".gpkg":
-            if any(Path(str(path) + suffix).exists() for suffix in ("-wal", "-journal")):
+            if any(
+                Path(str(path) + suffix).exists() for suffix in ("-wal", "-journal")
+            ):
                 return None
         # Include world files, masks, overviews, QML and shapefile components.
         files.update(sidecars(path))
@@ -62,7 +69,10 @@ def _inputs(params):
 
 
 def _outputs(result):
-    paths = [result[k] for k in ("project_path", "qpt_path", "quality_path", "comparison_path")]
+    paths = [
+        result[k]
+        for k in ("project_path", "qpt_path", "quality_path", "comparison_path")
+    ]
     paths.extend(result.get("output_paths", []))
     paths.extend(item["path"] for item in result["export"]["exports"])
     for row in result["quality_loop"]["candidates"]:
@@ -71,24 +81,99 @@ def _outputs(result):
     return {Path(f): _digest(Path(f)) for f in set(paths)}
 
 
+def _compact_layout_review(review):
+    if not isinstance(review, dict):
+        return None
+    if not review.get("available"):
+        return {k: review[k] for k in ("available", "reason") if k in review}
+    return {
+        k: review[k]
+        for k in (
+            "available",
+            "score",
+            "collision_count",
+            "collisions",
+            "overflow",
+            "missing_labels",
+        )
+        if k in review
+    }
+
+
+def _compact_adaptive_layout(info):
+    if not isinstance(info, dict):
+        return None
+    return {
+        k: info[k]
+        for k in (
+            "applied",
+            "mode",
+            "map_occupancy",
+            "frame_occupancy",
+            "aspect_match_ratio",
+            "adjustments",
+        )
+        if k in info
+    }
+
+
 def _brief(result):
-    summary = {k: result[k] for k in (
-        "ok", "project_path", "layout_name", "preset", "qpt_path", "quality_path",
-        "comparison_path", "review_required", "compliance_notice", "output_paths", "preferences",
-    ) if k in result}
+    summary = {
+        k: result[k]
+        for k in (
+            "ok",
+            "project_path",
+            "layout_name",
+            "preset",
+            "qpt_path",
+            "quality_path",
+            "comparison_path",
+            "review_required",
+            "compliance_notice",
+            "output_paths",
+            "preferences",
+        )
+        if k in result
+    }
     loop = result["quality_loop"]
     summary["quality_loop"] = {
         k: loop[k]
-        for k in ("plan", "mode", "preview_count", "selected", "skipped_candidates")
+        for k in (
+            "plan",
+            "mode",
+            "preview_count",
+            "selected",
+            "skipped_candidates",
+            "auto_review",
+        )
         if k in loop
     }
-    summary["quality_loop"]["final"] = {k: loop["final"][k] for k in (
-        "labels", "lost_labels", "warnings", "unmet_preferences", "export_ok", "layout_problems"
-    )}
-    summary["quality_loop"]["final"]["design_flags"] = loop["final"]["print_quality"]["flags"]
+    summary["quality_loop"]["final"] = {
+        k: loop["final"][k]
+        for k in (
+            "labels",
+            "lost_labels",
+            "warnings",
+            "unmet_preferences",
+            "export_ok",
+            "layout_problems",
+        )
+    }
+    summary["quality_loop"]["final"]["design_flags"] = loop["final"]["print_quality"][
+        "flags"
+    ]
+    final_review = _compact_layout_review(loop["final"].get("layout_review"))
+    if final_review is not None:
+        summary["quality_loop"]["final"]["layout_review"] = final_review
+    final_adaptive = _compact_adaptive_layout(loop["final"].get("adaptive_layout"))
+    if final_adaptive is not None:
+        summary["quality_loop"]["final"]["adaptive_layout"] = final_adaptive
     summary["export"] = {k: result["export"][k] for k in (
         "ok", "layout_ok", "raster_checks_ok", "review_required", "dpi"
     )}
+    export_review = _compact_layout_review(result["export"].get("layout_review"))
+    if export_review is not None:
+        summary["export"]["layout_review"] = export_review
     summary["export"]["exports"] = [
         {k: item[k] for k in ("path", "format")} for item in result["export"]["exports"]
     ]
@@ -116,7 +201,9 @@ def execute(params, render):
                 cached = _recent.pop(key, None)
                 if cached:
                     previous, files, saved = cached
-                    if previous == inputs and all(_digest(f) == digest for f, digest in files.items()):
+                    if previous == inputs and all(
+                        _digest(f) == digest for f, digest in files.items()
+                    ):
                         _recent[key] = cached
                         return dict(deepcopy(saved), reuse_status="hit")
         except OSError:

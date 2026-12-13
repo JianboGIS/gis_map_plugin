@@ -22,8 +22,12 @@ from gismap_mcp.qgis_worker import turbo
 WORKFLOW_ALGO_ID = "gismap:workflow"
 BATCH_ALGO_ID = "gismap:batch"
 
-_REF_FULL_RE = re.compile(r"^\$(?:\{([A-Za-z0-9_.-]+(?:\[\d+\])?)\}|([A-Za-z0-9_.-]+(?:\[\d+\])?))$")
-_REF_INLINE_RE = re.compile(r"\$\{([A-Za-z0-9_.-]+(?:\[\d+\])?)\}|\$([A-Za-z0-9_.-]+\.[A-Za-z0-9_.\[\]-]+)")
+_REF_FULL_RE = re.compile(
+    r"^\$(?:\{([A-Za-z0-9_.-]+(?:\[\d+\])?)\}|([A-Za-z0-9_.-]+(?:\[\d+\])?))$"
+)
+_REF_INLINE_RE = re.compile(
+    r"\$\{([A-Za-z0-9_.-]+(?:\[\d+\])?)\}|\$([A-Za-z0-9_.-]+\.[A-Za-z0-9_.\[\]-]+)"
+)
 
 # Actions that touch Qt's QgsProject.instance() / QgsLayoutExporter / Processing
 # singletons when run on QGIS C++ objects.
@@ -62,8 +66,132 @@ _SUPPORTED_ACTIONS = frozenset(
 )
 
 
-def synthetic_algorithm_summaries(*, include_parameters: bool = False) -> list[dict[str, Any]]:
+def _parameter(
+    name,
+    description,
+    kind,
+    *,
+    optional=True,
+    default=None,
+    destination=False,
+    advanced=False,
+    hidden=False,
+):
+    return {
+        "name": name,
+        "description": description,
+        "type": kind,
+        "optional": optional,
+        "advanced": advanced,
+        "hidden": hidden,
+        "destination": destination,
+        "default": default,
+    }
+
+
+def _workflow_parameters():
+    return [
+        _parameter(
+            "steps",
+            "List of {id, action, params, depends_on?, persist?} objects",
+            "list",
+            optional=False,
+        ),
+        _parameter(
+            "max_workers", "Max concurrent DAG workers (1-16)", "number", default=8
+        ),
+        _parameter(
+            "verify_level",
+            "'final' (fast intermediate verification) or 'all'",
+            "string",
+            default="final",
+        ),
+        _parameter(
+            "use_cache",
+            "Reuse deterministic cached outputs when inputs match",
+            "boolean",
+            default=False,
+        ),
+    ]
+
+
+def _batch_parameters():
+    return [
+        _parameter("action", "Target GISMap action name", "string", optional=False),
+        _parameter(
+            "items", "List of parameter dicts for each item", "list", optional=False
+        ),
+        _parameter(
+            "max_workers", "Max concurrent batch workers (1-16)", "number", default=8
+        ),
+    ]
+
+
+def _analysis_parameters():
+    return [
+        _parameter(
+            "request",
+            "Chinese or English analysis intent, e.g. 'buffer points 1000米 and clip "
+            "to the study polygon'",
+            "string",
+        ),
+        _parameter(
+            "goal",
+            "Structured goal {kind|action, params?, ...} when a text intent is not "
+            "wanted",
+            "object",
+        ),
+        _parameter(
+            "inputs",
+            "Absolute local dataset paths (max 8); roles are inferred from inspected "
+            "type, CRS, fields and extent",
+            "list",
+            optional=False,
+        ),
+        _parameter(
+            "output_dir",
+            "Fresh existing absolute empty folder; every analysis output is written "
+            "here",
+            "string",
+            optional=False,
+            destination=True,
+        ),
+        _parameter(
+            "execute",
+            "false returns a validated plan without writing any output",
+            "boolean",
+            default=True,
+        ),
+        _parameter(
+            "crs",
+            "Explicit metric projected target CRS (e.g. EPSG:4526); otherwise shared "
+            "or recommended",
+            "string",
+        ),
+        _parameter(
+            "make_map",
+            "Ask analysis_delivery to build a map of the primary result",
+            "boolean",
+            default=False,
+        ),
+        _parameter(
+            "options",
+            "Explicit settings: distance_m/distance_km, segments, dissolve, "
+            "statistics, band, operation, role indexes, ...",
+            "object",
+        ),
+    ]
+
+
+def synthetic_algorithm_summaries(
+    *, include_parameters: bool = False
+) -> list[dict[str, Any]]:
     """Return algorithm metadata entries for ``search_qgis_algorithms``."""
+
+    from gismap_mcp.qgis_worker.analysis_planner import (
+        ANALYSIS_ALGO_ID,
+        ANALYSIS_DISPLAY_NAME,
+    )
 
     wf_summary: dict[str, Any] = {
         "id": WORKFLOW_ALGO_ID,
@@ -88,25 +216,62 @@ def synthetic_algorithm_summaries(*, include_parameters: bool = False) -> list[d
         ),
         "group": "Workflow & Batch",
     }
+    analysis_summary: dict[str, Any] = {
+        "id": ANALYSIS_ALGO_ID,
+        "display_name": ANALYSIS_DISPLAY_NAME,
+        "provider": "gismap",
+        "provider_name": "GISMap Turbo",
+        "short_description": (
+            "Plan and run a bounded goal-based spatial analysis from a Chinese or "
+            "English intent or structured goal: buffers/proximity, clip, overlay, "
+            "spatial join and zonal statistics with automatic input inspection, safe "
+            "metric CRS selection, geometry repair on copies and quality-delivered "
+            "reports. 智能空间分析工作流：缓冲邻近、裁剪叠加、空间连接与分区统计。"
+        ),
+        "group": "Workflow & Batch",
+    }
     if include_parameters:
-        wf_summary["parameters"] = [
-            {"name": "steps", "description": "List of {id, action, params, depends_on?, persist?} objects", "type": "list", "optional": False, "advanced": False, "hidden": False, "destination": False, "default": None},
-            {"name": "max_workers", "description": "Max concurrent DAG workers (1-16)", "type": "number", "optional": True, "advanced": False, "hidden": False, "destination": False, "default": 8},
-            {"name": "verify_level", "description": "'final' (fast intermediate verification) or 'all'", "type": "string", "optional": True, "advanced": False, "hidden": False, "destination": False, "default": "final"},
-            {"name": "use_cache", "description": "Reuse deterministic cached outputs when inputs match", "type": "boolean", "optional": True, "advanced": False, "hidden": False, "destination": False, "default": False},
-        ]
+        wf_summary["parameters"] = _workflow_parameters()
         wf_summary["outputs"] = [
-            {"name": "results", "description": "Per-step execution results keyed by step id", "type": "dict"}
+            {
+                "name": "results",
+                "description": "Per-step execution results keyed by step id",
+                "type": "dict",
+            }
         ]
-        batch_summary["parameters"] = [
-            {"name": "action", "description": "Target GISMap action name", "type": "string", "optional": False, "advanced": False, "hidden": False, "destination": False, "default": None},
-            {"name": "items", "description": "List of parameter dicts for each item", "type": "list", "optional": False, "advanced": False, "hidden": False, "destination": False, "default": None},
-            {"name": "max_workers", "description": "Max concurrent batch workers (1-16)", "type": "number", "optional": True, "advanced": False, "hidden": False, "destination": False, "default": 8},
-        ]
+        batch_summary["parameters"] = _batch_parameters()
         batch_summary["outputs"] = [
-            {"name": "results", "description": "Ordered list of item results", "type": "list"}
+            {
+                "name": "results",
+                "description": "Ordered list of item results",
+                "type": "list",
+            }
         ]
-    return [wf_summary, batch_summary]
+        analysis_summary["parameters"] = _analysis_parameters()
+        analysis_summary["outputs"] = [
+            {
+                "name": "plan",
+                "description": "Validated plan: goal, inputs, crs, steps and warnings",
+                "type": "dict",
+            },
+            {
+                "name": "results",
+                "description": (
+                    "Ordered executed steps {id, action, path, metrics}; the last is "
+                    "primary"
+                ),
+                "type": "list",
+            },
+            {
+                "name": "delivery",
+                "description": (
+                    "analysis_delivery payload: quality, summary, report_path, map, "
+                    "review_required"
+                ),
+                "type": "dict",
+            },
+        ]
+    return [wf_summary, batch_summary, analysis_summary]
 
 
 def _parse_ref_path(expr: str) -> tuple[str, list[str | int]]:
@@ -126,7 +291,8 @@ def _parse_ref_path(expr: str) -> tuple[str, list[str | int]]:
 
 
 def extract_referenced_steps(value: Any) -> set[str]:
-    """Find all upstream ``step_id`` tokens referenced via ``$step_id...`` in *value*."""
+    """Find all upstream ``step_id`` tokens referenced via ``$step_id...`` in
+    *value*."""
 
     found: set[str] = set()
     if isinstance(value, str):
@@ -165,7 +331,8 @@ def _lookup_ref(results: Mapping[str, dict[str, Any]], expr: str) -> Any:
 
 
 def resolve_refs(value: Any, results: Mapping[str, dict[str, Any]]) -> Any:
-    """Recursively resolve ``$step_id.field`` references against completed step results."""
+    """Recursively resolve ``$step_id.field`` references against completed step
+    results."""
 
     if isinstance(value, str):
         stripped = value.strip()
@@ -310,37 +477,8 @@ def _collect_persisted_outputs(results: Mapping[str, dict[str, Any]]) -> list[Pa
     return paths
 
 
-def run_workflow(
-    params: Mapping[str, Any],
-    *,
-    executor: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    """Execute a validated DAG of GISMap actions with parallel ready scheduling."""
-
+def _validated_steps(raw_steps):
     from gismap_mcp.qgis_worker.processing import ProcessingError
-
-    raw_steps = params.get("steps")
-    if not isinstance(raw_steps, list) or not raw_steps:
-        raise ProcessingError(
-            "gismap:workflow requires a non-empty 'steps' list",
-            code="INVALID_PARAMETER",
-        )
-
-    default_workers = min(4, max(2, (os.cpu_count() or 4) // 4))
-    max_workers = int(params.get("max_workers") or default_workers)
-    max_workers = max(1, min(max_workers, 8))
-    verify_level = str(params.get("verify_level") or "final").strip().lower()
-    use_cache = bool(params.get("use_cache", False))
-    cleanup_mem = bool(params.get("cleanup_mem", True))
-
-    cache_key: str | None = None
-    if use_cache:
-        cache_key = turbo.workflow_fingerprint(
-            {"steps": raw_steps, "verify_level": verify_level}
-        )
-        cached = turbo.try_load_cached_workflow(cache_key)
-        if cached is not None:
-            return cached
 
     steps: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -367,11 +505,16 @@ def run_workflow(
             )
         step_params = dict(raw.get("params") or {})
         out_path = step_params.get("output_path")
-        if isinstance(out_path, str) and out_path.strip() and not out_path.startswith("$"):
+        if (
+            isinstance(out_path, str)
+            and out_path.strip()
+            and not out_path.startswith("$")
+        ):
             norm = os.path.normcase(str(Path(out_path).expanduser().resolve()))
             if norm in declared_outputs:
                 raise ProcessingError(
-                    f"Steps '{declared_outputs[norm]}' and '{step_id}' write to the same output_path",
+                    f"Steps '{declared_outputs[norm]}' and '{step_id}' write to the "
+                    "same output_path",
                     code="OUTPUT_PATH_CONFLICT",
                     details={"output_path": out_path},
                 )
@@ -385,6 +528,11 @@ def run_workflow(
                 "persist": bool(raw.get("persist", True)),
             }
         )
+    return steps, seen_ids
+
+
+def _workflow_graph(steps, seen_ids):
+    from gismap_mcp.qgis_worker.processing import ProcessingError
 
     # Build dependency graph & detect cycles via Kahn topological sort
     deps: dict[str, set[str]] = {}
@@ -423,12 +571,11 @@ def run_workflow(
             code="INVALID_PARAMETER",
         )
 
-    run_id = uuid.uuid4().hex[:10]
-    mem_prefix = f"{turbo.MEM_PREFIX}wf_{run_id}/"
-    dispatch_fn = executor or _default_handler
-    turbo.configure_gdal_speed_options()
+    return by_id, dependents, indegree
 
-    started = time.perf_counter()
+
+def _execute_graph(steps, graph, dispatch_fn, mem_prefix, max_workers):
+    by_id, dependents, indegree = graph
     results: dict[str, dict[str, Any]] = {}
     timings: dict[str, float] = {}
     lock = threading.Lock()
@@ -456,52 +603,102 @@ def run_workflow(
             res = {**res, "output_path": res["output_paths"][0]}
         return sid, res, dt
 
-    try:
-        remaining_deps = dict(indegree)
-        ready = [by_id[s["id"]] for s in steps if remaining_deps[s["id"]] == 0]
-        in_flight: dict[Any, str] = {}
-        with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="gismap-dag") as pool:
-            while ready or in_flight:
-                main_step: dict[str, Any] | None = None
-                remaining_ready: list[dict[str, Any]] = []
-                for st in ready:
-                    if st["action"] in _MAIN_THREAD_ACTIONS or _needs_qt_lock(st["action"], st["params"]):
-                        if main_step is None:
-                            main_step = st
-                        else:
-                            remaining_ready.append(st)
-                        continue
-                    if len(in_flight) >= max_workers:
+    remaining_deps = dict(indegree)
+    ready = [by_id[s["id"]] for s in steps if remaining_deps[s["id"]] == 0]
+    in_flight: dict[Any, str] = {}
+    with ThreadPoolExecutor(
+        max_workers=max_workers, thread_name_prefix="gismap-dag"
+    ) as pool:
+        while ready or in_flight:
+            main_step: dict[str, Any] | None = None
+            remaining_ready: list[dict[str, Any]] = []
+            for st in ready:
+                if st["action"] in _MAIN_THREAD_ACTIONS or _needs_qt_lock(
+                    st["action"], st["params"]
+                ):
+                    if main_step is None:
+                        main_step = st
+                    else:
                         remaining_ready.append(st)
-                        continue
-                    fut = pool.submit(_run_step, st)
-                    in_flight[fut] = st["id"]
-
-                ready = remaining_ready
-                if main_step is not None:
-                    sid, step_res, dt = _run_step(main_step)
-                    with lock:
-                        results[sid] = step_res
-                        timings[sid] = dt
-                    for child in dependents[sid]:
-                        remaining_deps[child] -= 1
-                        if remaining_deps[child] == 0:
-                            ready.append(by_id[child])
                     continue
+                if len(in_flight) >= max_workers:
+                    remaining_ready.append(st)
+                    continue
+                fut = pool.submit(_run_step, st)
+                in_flight[fut] = st["id"]
 
-                if not in_flight:
-                    break
-                done, _ = wait(in_flight.keys(), return_when=FIRST_COMPLETED)
-                for fut in done:
-                    sid = in_flight.pop(fut)
-                    _, step_res, dt = fut.result()
-                    with lock:
-                        results[sid] = step_res
-                        timings[sid] = dt
-                    for child in dependents[sid]:
-                        remaining_deps[child] -= 1
-                        if remaining_deps[child] == 0:
-                            ready.append(by_id[child])
+            ready = remaining_ready
+            if main_step is not None:
+                sid, step_res, dt = _run_step(main_step)
+                with lock:
+                    results[sid] = step_res
+                    timings[sid] = dt
+                for child in dependents[sid]:
+                    remaining_deps[child] -= 1
+                    if remaining_deps[child] == 0:
+                        ready.append(by_id[child])
+                continue
+
+            if not in_flight:
+                break
+            done, _ = wait(in_flight.keys(), return_when=FIRST_COMPLETED)
+            for fut in done:
+                sid = in_flight.pop(fut)
+                _, step_res, dt = fut.result()
+                with lock:
+                    results[sid] = step_res
+                    timings[sid] = dt
+                for child in dependents[sid]:
+                    remaining_deps[child] -= 1
+                    if remaining_deps[child] == 0:
+                        ready.append(by_id[child])
+    return results, timings
+
+
+def run_workflow(
+    params: Mapping[str, Any],
+    *,
+    executor: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Execute a validated DAG of GISMap actions with parallel ready scheduling."""
+
+    from gismap_mcp.qgis_worker.processing import ProcessingError
+
+    raw_steps = params.get("steps")
+    if not isinstance(raw_steps, list) or not raw_steps:
+        raise ProcessingError(
+            "gismap:workflow requires a non-empty 'steps' list",
+            code="INVALID_PARAMETER",
+        )
+
+    default_workers = min(4, max(2, (os.cpu_count() or 4) // 4))
+    max_workers = int(params.get("max_workers") or default_workers)
+    max_workers = max(1, min(max_workers, 8))
+    verify_level = str(params.get("verify_level") or "final").strip().lower()
+    use_cache = bool(params.get("use_cache", False))
+    cleanup_mem = bool(params.get("cleanup_mem", True))
+
+    cache_key: str | None = None
+    if use_cache:
+        cache_key = turbo.workflow_fingerprint(
+            {"steps": raw_steps, "verify_level": verify_level}
+        )
+        cached = turbo.try_load_cached_workflow(cache_key)
+        if cached is not None:
+            return cached
+
+    steps, seen_ids = _validated_steps(raw_steps)
+    graph = _workflow_graph(steps, seen_ids)
+    run_id = uuid.uuid4().hex[:10]
+    mem_prefix = f"{turbo.MEM_PREFIX}wf_{run_id}/"
+    dispatch_fn = executor or _default_handler
+    turbo.configure_gdal_speed_options()
+
+    started = time.perf_counter()
+    try:
+        results, timings = _execute_graph(
+            steps, graph, dispatch_fn, mem_prefix, max_workers
+        )
     finally:
         if cleanup_mem:
             turbo.STORE.clear_prefix(mem_prefix)
@@ -537,7 +734,9 @@ def run_workflow(
         },
     }
     if use_cache and cache_key:
-        turbo.save_cached_workflow(cache_key, payload, _collect_persisted_outputs(results))
+        turbo.save_cached_workflow(
+            cache_key, payload, _collect_persisted_outputs(results)
+        )
     return payload
 
 
@@ -578,10 +777,14 @@ def run_batch(
                 return dispatch_fn(action, item_params)
         return dispatch_fn(action, item_params)
 
-    if action in _MAIN_THREAD_ACTIONS or any(_needs_qt_lock(action, it) for it in items):
+    if action in _MAIN_THREAD_ACTIONS or any(
+        _needs_qt_lock(action, it) for it in items
+    ):
         results = [_run_one(item) for item in items]
     else:
-        with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="gismap-batch") as pool:
+        with ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="gismap-batch"
+        ) as pool:
             results = list(pool.map(_run_one, items))
 
     elapsed = round(time.perf_counter() - started, 4)

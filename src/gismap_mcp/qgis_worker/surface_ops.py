@@ -38,7 +38,7 @@ def _raw_kernel(u, index):
 
 
 def _window_kde(cols, rows, weights, width, height, radius_px, kernel_index):
-    """Evaluate each unsnapped observation only over its support on the requested grid."""
+    """Evaluate unsnapped observations within their support on the target grid."""
     import numpy as np
 
     density = np.zeros((height, width), dtype=np.float64)
@@ -84,7 +84,7 @@ def fast_kernel_density(
     if int(output_value_index) != 0:
         return None
     import numpy as np
-    from scipy.fft import irfft2, next_fast_len, rfft2
+    from scipy import fft
 
     started = time.perf_counter()
     try:
@@ -99,82 +99,16 @@ def fast_kernel_density(
         if not (pts.geom_type == "Point").all():
             return None
 
-        if extent is not None:
-            xmin, ymin, xmax, ymax = (float(v) for v in extent)
-        else:
-            b = mem.bbox
-            if b is None:
-                return None
-            xmin = b[0] - radius
-            ymin = b[1] - radius
-            xmax = b[2] + radius
-            ymax = b[3] + radius
-
-        cs = float(pixel_size)
-        if not (
-            0 < radius < math.inf and 0 < cs < math.inf and xmin < xmax and ymin < ymax
-        ):
+        grid = _density_grid(mem, radius, pixel_size, extent)
+        if grid is None:
             return None
-        # QGIS includes a trailing row and column on its implicit output grid.
-        if extent is None and not ((ymax - ymin) / cs).is_integer():
-            # Native sampling is anchored at the lower edge, while the
-            # geotransform starts at the top. A partial row shifts samples.
+        xmin, ymax, cs, _, _ = grid
+        values = _density_values(
+            grid, gdf, radius, extent, weight_field, kernel_index, np, fft
+        )
+        if values is None:
             return None
-        extra = int(extent is None)
-        width = max(1, int(math.ceil((xmax - xmin) / cs)) + extra)
-        height = max(1, int(math.ceil((ymax - ymin) / cs)) + extra)
-        # Keep points just outside the output extent until after convolution.
-        rad_px = max(1, int(math.ceil(radius / cs)))
-        pad = rad_px if extent is not None else 0
-        grid_h, grid_w = height + 2 * pad, width + 2 * pad
-        fh = next_fast_len(grid_h + 2 * rad_px)
-        fw = next_fast_len(grid_w + 2 * rad_px)
-        if width * height > 25_000_000:
-            return None
-
-        xs = pts.x.to_numpy(dtype=np.float64)
-        ys = pts.y.to_numpy(dtype=np.float64)
-        cols = (xs - xmin) / cs - 0.5
-        rows = (ymax - ys) / cs - 0.5
-
-        weights = np.ones(len(xs), dtype=np.float32)
-        if weight_field:
-            weights = np.nan_to_num(
-                gdf[weight_field].to_numpy(dtype=np.float32), nan=0.0
-            )
-
-        if (
-            fh * fw > 25_000_000
-            or not np.all(cols == np.rint(cols))
-            or not np.all(rows == np.rint(rows))
-        ):
-            algorithm = "gismap:window_kde"
-            density, uncovered = _window_kde(
-                cols, rows, weights, width, height, radius / cs, kernel_index
-            )
-        else:
-            algorithm = "gismap:fft_kde"
-            cols = cols.astype(np.int64) + pad
-            rows = rows.astype(np.int64) + pad
-            valid = (cols >= 0) & (cols < grid_w) & (rows >= 0) & (rows < grid_h)
-            grid = np.zeros((grid_h, grid_w), dtype=np.float64)
-            np.add.at(grid, (rows[valid], cols[valid]), weights[valid])
-            ky, kx = np.ogrid[-rad_px : rad_px + 1, -rad_px : rad_px + 1]
-            u = np.hypot(kx * cs, ky * cs) / float(radius)
-            u[np.abs(u - 1) <= 4 * math.ulp(1.0)] = 1
-            offset = rad_px + pad
-
-            def convolve(kernel):
-                spectrum = rfft2(grid, s=(fh, fw))
-                spectrum *= rfft2(kernel, s=(fh, fw))
-                conv = irfft2(spectrum, s=(fh, fw))
-                return conv[offset : offset + height, offset : offset + width]
-
-            density = convolve(_raw_kernel(u, kernel_index)).astype(np.float32)
-            # Coverage is independent of zero, tiny or cancelling weights.
-            grid.fill(0)
-            grid[rows[valid], cols[valid]] = 1
-            uncovered = convolve(u <= 1) < 0.5
+        algorithm, density, uncovered = values
         density[uncovered] = 0.0 if fill_nodata else DEFAULT_RASTER_NODATA
 
         gt = (xmin, cs, 0.0, ymax, 0.0, -cs)
@@ -285,41 +219,9 @@ def fast_zonal_statistics(
             finally:
                 ds = None
 
-        arr = work_ras.array.astype(np.float64, copy=False)
-        valid = (zones > 0) & np.isfinite(arr)
-        if work_ras.nodata is not None:
-            valid &= arr != float(work_ras.nodata)
-
-        z_ids = zones[valid]
-        vals = arr[valid]
-        n_polys = len(polys)
-        # Native QGIS uses fractional intersections for zones with <= 1 centre.
-        counts = np.bincount(z_ids, minlength=n_polys + 1)[1:]
-        if (counts <= 1).any():
+        stat_cols = _zone_statistics(work_ras, zones, len(polys), statistics)
+        if stat_cols is None:
             return None
-
-        order = np.argsort(z_ids, kind="mergesort")
-        sorted_ids = z_ids[order]
-        sorted_vals = vals[order]
-        splits = np.searchsorted(sorted_ids, np.arange(1, n_polys + 2))
-
-        stat_cols: dict[str, list[float]] = {s: [] for s in statistics}
-        for i in range(n_polys):
-            slice_vals = sorted_vals[splits[i] : splits[i + 1]]
-            if "count" in stat_cols:
-                stat_cols["count"].append(float(len(slice_vals)))
-            if "sum" in stat_cols:
-                stat_cols["sum"].append(float(slice_vals.sum()))
-            if "mean" in stat_cols:
-                stat_cols["mean"].append(float(slice_vals.mean()))
-            if "median" in stat_cols:
-                stat_cols["median"].append(float(np.median(slice_vals)))
-            if "stdev" in stat_cols:
-                stat_cols["stdev"].append(float(slice_vals.std(ddof=0)))
-            if "min" in stat_cols:
-                stat_cols["min"].append(float(slice_vals.min()))
-            if "max" in stat_cols:
-                stat_cols["max"].append(float(slice_vals.max()))
 
         for s in statistics:
             polys[f"{prefix}{s}"] = stat_cols[s]
@@ -359,3 +261,132 @@ def fast_zonal_statistics(
             "errors": [],
         },
     }
+
+
+def _density_grid(mem, radius, pixel_size, extent):
+    if extent is not None:
+        xmin, ymin, xmax, ymax = (float(v) for v in extent)
+    else:
+        b = mem.bbox
+        if b is None:
+            return None
+        xmin = b[0] - radius
+        ymin = b[1] - radius
+        xmax = b[2] + radius
+        ymax = b[3] + radius
+
+    cs = float(pixel_size)
+    if not (
+        0 < radius < math.inf and 0 < cs < math.inf and xmin < xmax and ymin < ymax
+    ):
+        return None
+    # QGIS includes a trailing row and column on its implicit output grid.
+    if extent is None and not ((ymax - ymin) / cs).is_integer():
+        # Native sampling is anchored at the lower edge, while the
+        # geotransform starts at the top. A partial row shifts samples.
+        return None
+    extra = int(extent is None)
+    width = max(1, int(math.ceil((xmax - xmin) / cs)) + extra)
+    height = max(1, int(math.ceil((ymax - ymin) / cs)) + extra)
+    return xmin, ymax, cs, width, height
+
+
+def _density_values(
+    grid_spec, gdf, radius, extent, weight_field, kernel_index, np, fft
+):
+
+    xmin, ymax, cs, width, height = grid_spec
+    pts = gdf.geometry
+    # Keep points just outside the output extent until after convolution.
+    rad_px = max(1, int(math.ceil(radius / cs)))
+    pad = rad_px if extent is not None else 0
+    grid_h, grid_w = height + 2 * pad, width + 2 * pad
+    fh = fft.next_fast_len(grid_h + 2 * rad_px)
+    fw = fft.next_fast_len(grid_w + 2 * rad_px)
+    if width * height > 25_000_000:
+        return None
+
+    xs = pts.x.to_numpy(dtype=np.float64)
+    ys = pts.y.to_numpy(dtype=np.float64)
+    cols = (xs - xmin) / cs - 0.5
+    rows = (ymax - ys) / cs - 0.5
+
+    weights = np.ones(len(xs), dtype=np.float32)
+    if weight_field:
+        weights = np.nan_to_num(
+            gdf[weight_field].to_numpy(dtype=np.float32), nan=0.0
+        )
+
+    if (
+        fh * fw > 25_000_000
+        or not np.all(cols == np.rint(cols))
+        or not np.all(rows == np.rint(rows))
+    ):
+        algorithm = "gismap:window_kde"
+        density, uncovered = _window_kde(
+            cols, rows, weights, width, height, radius / cs, kernel_index
+        )
+    else:
+        algorithm = "gismap:fft_kde"
+        cols = cols.astype(np.int64) + pad
+        rows = rows.astype(np.int64) + pad
+        valid = (cols >= 0) & (cols < grid_w) & (rows >= 0) & (rows < grid_h)
+        grid = np.zeros((grid_h, grid_w), dtype=np.float64)
+        np.add.at(grid, (rows[valid], cols[valid]), weights[valid])
+        ky, kx = np.ogrid[-rad_px : rad_px + 1, -rad_px : rad_px + 1]
+        u = np.hypot(kx * cs, ky * cs) / float(radius)
+        u[np.abs(u - 1) <= 4 * math.ulp(1.0)] = 1
+        offset = rad_px + pad
+
+        def convolve(kernel):
+            spectrum = fft.rfft2(grid, s=(fh, fw))
+            spectrum *= fft.rfft2(kernel, s=(fh, fw))
+            conv = fft.irfft2(spectrum, s=(fh, fw))
+            return conv[offset : offset + height, offset : offset + width]
+
+        density = convolve(_raw_kernel(u, kernel_index)).astype(np.float32)
+        # Coverage is independent of zero, tiny or cancelling weights.
+        grid.fill(0)
+        grid[rows[valid], cols[valid]] = 1
+        uncovered = convolve(u <= 1) < 0.5
+    return algorithm, density, uncovered
+
+
+def _zone_statistics(work_ras, zones, n_polys, statistics):
+    import numpy as np
+
+    arr = work_ras.array.astype(np.float64, copy=False)
+    valid = (zones > 0) & np.isfinite(arr)
+    if work_ras.nodata is not None:
+        valid &= arr != float(work_ras.nodata)
+
+    z_ids = zones[valid]
+    vals = arr[valid]
+    # Native QGIS uses fractional intersections for zones with <= 1 centre.
+    counts = np.bincount(z_ids, minlength=n_polys + 1)[1:]
+    if (counts <= 1).any():
+        return None
+
+    order = np.argsort(z_ids, kind="mergesort")
+    sorted_ids = z_ids[order]
+    sorted_vals = vals[order]
+    splits = np.searchsorted(sorted_ids, np.arange(1, n_polys + 2))
+
+    stat_cols: dict[str, list[float]] = {s: [] for s in statistics}
+    for i in range(n_polys):
+        slice_vals = sorted_vals[splits[i] : splits[i + 1]]
+        if "count" in stat_cols:
+            stat_cols["count"].append(float(len(slice_vals)))
+        if "sum" in stat_cols:
+            stat_cols["sum"].append(float(slice_vals.sum()))
+        if "mean" in stat_cols:
+            stat_cols["mean"].append(float(slice_vals.mean()))
+        if "median" in stat_cols:
+            stat_cols["median"].append(float(np.median(slice_vals)))
+        if "stdev" in stat_cols:
+            stat_cols["stdev"].append(float(slice_vals.std(ddof=0)))
+        if "min" in stat_cols:
+            stat_cols["min"].append(float(slice_vals.min()))
+        if "max" in stat_cols:
+            stat_cols["max"].append(float(slice_vals.max()))
+    return stat_cols

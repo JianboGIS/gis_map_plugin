@@ -158,63 +158,12 @@ def fast_clip_vector(
             "crs": _crs_meta_from_gdf(src_mem.gdf, src_mem.authid),
         }
 
-        # Validate mask and input geometries in C
-        def _validate_and_fix(gdf_in: Any, label: str) -> tuple[Any, dict[str, Any]]:
-            geoms = gdf_in.geometry.values
-            inv = (
-                int((shapely.is_missing(geoms) | (~shapely.is_valid(geoms))).sum())
-                if len(geoms)
-                else 0
-            )
-            rep = {
-                "label": label,
-                "checked": True,
-                "invalid_before": inv,
-                "invalid_after": inv,
-                "repaired": False,
-            }
-            if inv == 0:
-                return gdf_in, rep
-            if not auto_fix:
-                from .processing_inputs import ProcessingError
-
-                raise ProcessingError(
-                    f"{label} contains {inv} invalid geometries; "
-                    "re-run with auto_fix_geometries=True to repair them",
-                    code="INVALID_GEOMETRY",
-                    details=rep,
-                )
-            fixed_gdf = gdf_in.copy()
-            valid_mask = ~shapely.is_missing(geoms)
-            new_geoms = geoms.copy()
-            if valid_mask.any():
-                new_geoms[valid_mask] = shapely.make_valid(geoms[valid_mask])
-            fixed_gdf["geometry"] = new_geoms
-            fixed_gdf = fixed_gdf[
-                ~fixed_gdf.geometry.is_empty & ~fixed_gdf.geometry.isna()
-            ]
-            after_geoms = fixed_gdf.geometry.values
-            inv_after = (
-                int(
-                    (
-                        shapely.is_missing(after_geoms)
-                        | (~shapely.is_valid(after_geoms))
-                    ).sum()
-                )
-                if len(after_geoms)
-                else 0
-            )
-            rep.update(
-                {
-                    "invalid_after": inv_after,
-                    "repaired": True,
-                    "fix_algorithm": "shapely:make_valid",
-                }
-            )
-            return fixed_gdf, rep
-
-        mask_gdf, mask_report = _validate_and_fix(mask_gdf, "clip_mask")
-        src_gdf, input_report = _validate_and_fix(src_mem.gdf, "clip_input")
+        mask_gdf, mask_report = _validate_and_fix(
+            mask_gdf, "clip_mask", auto_fix, shapely
+        )
+        src_gdf, input_report = _validate_and_fix(
+            src_mem.gdf, "clip_input", auto_fix, shapely
+        )
         clipped = _clip_gdf_with_mask(src_gdf, mask_gdf)
         gtypes = (
             set(clipped.geometry.geom_type.dropna().unique()) if len(clipped) else set()
@@ -267,7 +216,7 @@ def fast_buffer_vector(
         return None
     import shapely
 
-    from .processing_inputs import ProcessingError, geographic_guard_plan
+    from .processing_inputs import ProcessingError
 
     started = time.perf_counter()
     try:
@@ -281,41 +230,9 @@ def fast_buffer_vector(
             return None
         if not is_geo and mem.bbox is not None:
             bbox_ll = None
-        orig_crs = _crs_meta_from_gdf(gdf, mem.authid)
-        plan = geographic_guard_plan(
-            is_geo,
-            bbox_ll,
-            auto_reproject=auto_reproject,
-            zone_width=zone_width,
-            easting_convention=easting_convention,
+        work_gdf, work_auth, guard = _buffer_projection(
+            mem, is_geo, bbox_ll, auto_reproject, zone_width, easting_convention
         )
-        guard = {
-            "action": "buffer",
-            "was_geographic": plan.get("was_geographic"),
-            "auto_reprojected": False,
-            "original_crs": orig_crs,
-            "recommendation": plan.get("recommended"),
-        }
-        if plan["action"] == "error":
-            raise ProcessingError(
-                plan["message"],
-                code=plan.get("code", "GEOGRAPHIC_CRS_REQUIRES_PROJECTION"),
-                details={
-                    **guard,
-                    "recommended_authid": (plan.get("recommended") or {}).get("authid"),
-                    "suggestion": "Use reproject_layer with target_crs='auto_cgcs2000' or set auto_reproject=True.",
-                },
-            )
-        work_gdf = gdf
-        work_auth = mem.authid
-        if plan["action"] == "reproject":
-            target_auth = plan["recommended"]["authid"]
-            work_gdf = gdf.to_crs(target_auth)
-            work_auth = target_auth
-            guard["auto_reprojected"] = True
-            guard["applied_crs"] = _crs_meta_from_gdf(work_gdf, work_auth)
-        else:
-            guard["applied_crs"] = orig_crs
 
         buf_geoms = shapely.buffer(
             work_gdf.geometry.values, float(distance_m), quad_segs=int(segments)
@@ -412,3 +329,107 @@ def fast_count_points_in_polygon(
             "errors": [],
         },
     }
+
+
+def _validate_and_fix(
+    gdf_in: Any, label: str, auto_fix: bool, shapely
+) -> tuple[Any, dict[str, Any]]:
+    geoms = gdf_in.geometry.values
+    inv = (
+        int((shapely.is_missing(geoms) | (~shapely.is_valid(geoms))).sum())
+        if len(geoms)
+        else 0
+    )
+    rep = {
+        "label": label,
+        "checked": True,
+        "invalid_before": inv,
+        "invalid_after": inv,
+        "repaired": False,
+    }
+    if inv == 0:
+        return gdf_in, rep
+    if not auto_fix:
+        from .processing_inputs import ProcessingError
+
+        raise ProcessingError(
+            f"{label} contains {inv} invalid geometries; "
+            "re-run with auto_fix_geometries=True to repair them",
+            code="INVALID_GEOMETRY",
+            details=rep,
+        )
+    fixed_gdf = gdf_in.copy()
+    valid_mask = ~shapely.is_missing(geoms)
+    new_geoms = geoms.copy()
+    if valid_mask.any():
+        new_geoms[valid_mask] = shapely.make_valid(geoms[valid_mask])
+    fixed_gdf["geometry"] = new_geoms
+    fixed_gdf = fixed_gdf[
+        ~fixed_gdf.geometry.is_empty & ~fixed_gdf.geometry.isna()
+    ]
+    after_geoms = fixed_gdf.geometry.values
+    inv_after = (
+        int(
+            (
+                shapely.is_missing(after_geoms)
+                | (~shapely.is_valid(after_geoms))
+            ).sum()
+        )
+        if len(after_geoms)
+        else 0
+    )
+    rep.update(
+        {
+            "invalid_after": inv_after,
+            "repaired": True,
+            "fix_algorithm": "shapely:make_valid",
+        }
+    )
+    return fixed_gdf, rep
+
+
+def _buffer_projection(
+    mem, is_geo, bbox_ll, auto_reproject, zone_width, easting_convention
+):
+    from .processing_inputs import ProcessingError, geographic_guard_plan
+
+    gdf = mem.gdf
+    orig_crs = _crs_meta_from_gdf(gdf, mem.authid)
+    plan = geographic_guard_plan(
+        is_geo,
+        bbox_ll,
+        auto_reproject=auto_reproject,
+        zone_width=zone_width,
+        easting_convention=easting_convention,
+    )
+    guard = {
+        "action": "buffer",
+        "was_geographic": plan.get("was_geographic"),
+        "auto_reprojected": False,
+        "original_crs": orig_crs,
+        "recommendation": plan.get("recommended"),
+    }
+    if plan["action"] == "error":
+        raise ProcessingError(
+            plan["message"],
+            code=plan.get("code", "GEOGRAPHIC_CRS_REQUIRES_PROJECTION"),
+            details={
+                **guard,
+                "recommended_authid": (plan.get("recommended") or {}).get("authid"),
+                "suggestion": (
+                    "Use reproject_layer with target_crs='auto_cgcs2000' "
+                    "or set auto_reproject=True."
+                ),
+            },
+        )
+    work_gdf = gdf
+    work_auth = mem.authid
+    if plan["action"] == "reproject":
+        target_auth = plan["recommended"]["authid"]
+        work_gdf = gdf.to_crs(target_auth)
+        work_auth = target_auth
+        guard["auto_reprojected"] = True
+        guard["applied_crs"] = _crs_meta_from_gdf(work_gdf, work_auth)
+    else:
+        guard["applied_crs"] = orig_crs
+    return work_gdf, work_auth, guard

@@ -371,7 +371,9 @@ def geographic_guard_plan(
 
 def enum_index(mapping: Mapping[str, int], value: Any, *, field: str) -> int:
     if isinstance(value, bool):
-        raise ProcessingError(f"{field} must not be a boolean", code="INVALID_PARAMETER")
+        raise ProcessingError(
+            f"{field} must not be a boolean", code="INVALID_PARAMETER"
+        )
     if isinstance(value, int):
         return int(value)
     if isinstance(value, str):
@@ -391,7 +393,9 @@ def enum_index(mapping: Mapping[str, int], value: Any, *, field: str) -> int:
 def predicate_indices(predicates: str | Iterable[str]) -> list[int]:
     values = [predicates] if isinstance(predicates, str) else list(predicates)
     if not values:
-        raise ProcessingError("At least one predicate is required", code="INVALID_PARAMETER")
+        raise ProcessingError(
+            "At least one predicate is required", code="INVALID_PARAMETER"
+        )
     return [enum_index(PREDICATES, value, field="predicate") for value in values]
 
 

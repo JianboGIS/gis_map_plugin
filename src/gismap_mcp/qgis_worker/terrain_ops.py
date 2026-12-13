@@ -299,65 +299,22 @@ def fast_hillshade(
         src = load_mem_raster(dem_path)
         if _crs_meta_dict(src.authid, src.wkt)["is_geographic"]:
             return None
-        elevation = np.asarray(src.array, dtype=np.float64)
-        valid = np.isfinite(elevation)
-        if src.nodata is not None:
-            valid &= elevation != float(src.nodata)
+        elevation, valid = _hillshade_samples(src, np)
         if not bool(valid.any()):
             return None
 
         if gdal_options is not None:
-            # GDAL's multidirectional formula and boundary treatment differ
-            # from Mark's blend. Use the same engine as gdaldem in memory.
-            from osgeo import gdal
-
             algorithm = "gismap:gdal_hillshade"
-            with GDAL_IO_LOCK:
-                if is_mem_uri(dem_path):
-                    height, width = src.shape
-                    dataset = gdal.GetDriverByName("MEM").Create(
-                        "", width, height, 1, gdal.GDT_Float64
-                    )
-                    dataset.SetGeoTransform(src.geotransform)
-                    if src.wkt:
-                        dataset.SetProjection(src.wkt)
-                    dataset.GetRasterBand(1).WriteArray(elevation)
-                    if src.nodata is not None:
-                        dataset.GetRasterBand(1).SetNoDataValue(src.nodata)
-                else:
-                    dataset = gdal.Open(str(dem_path), gdal.GA_ReadOnly)
-                shaded = gdal.DEMProcessing(
-                    "",
-                    dataset,
-                    "hillshade",
-                    format="MEM",
-                    azimuth=None if multidirectional else float(azimuth),
-                    altitude=float(altitude),
-                    zFactor=float(z_factor),
-                    scale=float(scale),
-                    multiDirectional=multidirectional,
-                    **gdal_options,
-                )
-                out_array = shaded.GetRasterBand(1).ReadAsArray()
-                shaded = dataset = None
+            out_array = _gdal_hillshade(
+                dem_path, src, elevation, azimuth, altitude, z_factor, scale,
+                multidirectional, gdal_options,
+            )
         else:
             algorithm = "gismap:numpy_hillshade"
-            shade = _hillshade_illumination(
-                elevation,
-                valid,
-                azimuth=float(azimuth),
-                altitude=float(altitude),
-                z_factor=float(z_factor),
-                scale=float(scale),
-                multidirectional=bool(multidirectional),
-                x_resolution=abs(float(src.geotransform[1])),
-                y_resolution=abs(float(src.geotransform[5])),
+            out_array = _numpy_hillshade(
+                src, elevation, valid, azimuth, altitude, z_factor, scale,
+                multidirectional,
             )
-            out_array = np.zeros(elevation.shape, dtype=np.uint8)
-            scaled = (
-                np.rint(254.0 * np.clip(shade[valid], 0.0, 1.0)).astype(np.int32) + 1
-            )
-            out_array[valid] = np.clip(scaled, 1, 255).astype(np.uint8)
 
         out_mem = MemRaster(
             array=out_array,
@@ -405,3 +362,74 @@ def fast_hillshade(
             "errors": [],
         },
     }
+
+
+def _gdal_hillshade(
+    dem_path, src, elevation, azimuth, altitude, z_factor, scale,
+    multidirectional, gdal_options,
+):
+    # GDAL's multidirectional formula and boundary treatment differ
+    # from Mark's blend. Use the same engine as gdaldem in memory.
+    from osgeo import gdal
+
+    with GDAL_IO_LOCK:
+        if is_mem_uri(dem_path):
+            height, width = src.shape
+            dataset = gdal.GetDriverByName("MEM").Create(
+                "", width, height, 1, gdal.GDT_Float64
+            )
+            dataset.SetGeoTransform(src.geotransform)
+            if src.wkt:
+                dataset.SetProjection(src.wkt)
+            dataset.GetRasterBand(1).WriteArray(elevation)
+            if src.nodata is not None:
+                dataset.GetRasterBand(1).SetNoDataValue(src.nodata)
+        else:
+            dataset = gdal.Open(str(dem_path), gdal.GA_ReadOnly)
+        shaded = gdal.DEMProcessing(
+            "",
+            dataset,
+            "hillshade",
+            format="MEM",
+            azimuth=None if multidirectional else float(azimuth),
+            altitude=float(altitude),
+            zFactor=float(z_factor),
+            scale=float(scale),
+            multiDirectional=multidirectional,
+            **gdal_options,
+        )
+        out_array = shaded.GetRasterBand(1).ReadAsArray()
+        shaded = dataset = None
+    return out_array
+
+
+def _numpy_hillshade(
+    src, elevation, valid, azimuth, altitude, z_factor, scale, multidirectional
+):
+    import numpy as np
+
+    shade = _hillshade_illumination(
+        elevation,
+        valid,
+        azimuth=float(azimuth),
+        altitude=float(altitude),
+        z_factor=float(z_factor),
+        scale=float(scale),
+        multidirectional=bool(multidirectional),
+        x_resolution=abs(float(src.geotransform[1])),
+        y_resolution=abs(float(src.geotransform[5])),
+    )
+    out_array = np.zeros(elevation.shape, dtype=np.uint8)
+    scaled = (
+        np.rint(254.0 * np.clip(shade[valid], 0.0, 1.0)).astype(np.int32) + 1
+    )
+    out_array[valid] = np.clip(scaled, 1, 255).astype(np.uint8)
+    return out_array
+
+
+def _hillshade_samples(src, np):
+    elevation = np.asarray(src.array, dtype=np.float64)
+    valid = np.isfinite(elevation)
+    if src.nodata is not None:
+        valid &= elevation != float(src.nodata)
+    return elevation, valid

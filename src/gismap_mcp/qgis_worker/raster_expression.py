@@ -35,7 +35,8 @@ _SAFE_CALLS = {
 def preprocess_qgis_raster_expr(
     expression: str, aliases: Sequence[str]
 ) -> tuple[str, dict[str, tuple[str, int]]]:
-    """Translate QGIS rastercalc syntax into a safe Python expression for AST parsing."""
+    """Translate QGIS rastercalc syntax into a safe Python expression for AST
+    parsing."""
 
     text = str(expression).strip()
     token_map: dict[str, tuple[str, int]] = {}

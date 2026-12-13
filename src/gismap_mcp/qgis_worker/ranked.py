@@ -9,21 +9,54 @@ COLORS = ["#00776e", "#eb9a38", "#9465a9"]
 
 def settings(raw):
     required = {"components", "name_field", "unit"}
-    if not isinstance(raw, dict) or not required <= raw.keys() or set(raw) - required - {
-            "top", "breaks", "region", "metric", "entity", "map_label", "measure", "lang"}:
-        raise ValueError("ranked needs name_field, unit and three components {field: label}")
+    if (
+        not isinstance(raw, dict)
+        or not required <= raw.keys()
+        or set(raw)
+        - required
+        - {
+            "top",
+            "breaks",
+            "region",
+            "metric",
+            "entity",
+            "map_label",
+            "measure",
+            "lang",
+        }
+    ):
+        raise ValueError(
+            "ranked needs name_field, unit and three components {field: label}"
+        )
     lang = raw.get("lang", "zh")
     if lang not in ("zh", "en"):
         raise ValueError("Choose zh or en for ranked.lang")
-    defaults = (dict(entity="regions", region="All regions", metric="Total", measure="Total")
-                if lang == "en" else dict(entity="地区", region="全域", metric="合计", measure="合计"))
+    defaults = (
+        dict(entity="regions", region="All regions", metric="Total", measure="Total")
+        if lang == "en"
+        else dict(entity="地区", region="全域", metric="合计", measure="合计")
+    )
     cfg = {"top": 12, "lang": lang, **defaults, **raw}
     cfg.setdefault("map_label", cfg["metric"])
     components = cfg["components"]
     if not isinstance(components, dict) or len(components) != 3:
         raise ValueError("Supply exactly three additive components")
-    strings = [cfg[k] for k in ("unit", "name_field", "entity", "region", "metric", "map_label", "measure")]
-    if not all(isinstance(s, str) and s.strip() for s in [*strings, *components, *components.values()]):
+    strings = [
+        cfg[k]
+        for k in (
+            "unit",
+            "name_field",
+            "entity",
+            "region",
+            "metric",
+            "map_label",
+            "measure",
+        )
+    ]
+    if not all(
+        isinstance(s, str) and s.strip()
+        for s in [*strings, *components, *components.values()]
+    ):
         raise ValueError("Fields and labels must be nonempty")
     if len(set(components.values())) < 3 or cfg["name_field"] in components:
         raise ValueError("Component labels and fields must be distinct")
@@ -48,7 +81,9 @@ def summarize(features, config):
             raise ValueError("Supply a unique, nonempty name for every polygon")
         names.add(key.strip())
         values = [feature[field] for field in cfg["components"]]
-        if not all(type(x) in (int, float) and math.isfinite(x) and x >= 0 for x in values):
+        if not all(
+            type(x) in (int, float) and math.isfinite(x) and x >= 0 for x in values
+        ):
             raise ValueError(f"Missing or invalid numeric component for {key}")
         rows.append([key, *values, math.fsum(values)])
     rows.sort(key=lambda r: (-r[-1], r[0]))
@@ -65,26 +100,52 @@ def summarize(features, config):
 
 
 def _style(layer, cfg, data, ramp):
-    from qgis.core import (Qgis, QgsExpression, QgsCategorizedSymbolRenderer, QgsFillSymbol,
-                           QgsRendererCategory, QgsPalLayerSettings, QgsTextFormat,
-                           QgsTextBufferSettings, QgsVectorLayerSimpleLabeling)
+    from qgis.core import (
+        Qgis,
+        QgsExpression,
+        QgsCategorizedSymbolRenderer,
+        QgsFillSymbol,
+        QgsRendererCategory,
+        QgsPalLayerSettings,
+        QgsTextFormat,
+        QgsTextBufferSettings,
+        QgsVectorLayerSimpleLabeling,
+    )
     from qgis.PyQt.QtGui import QColor
     from .layout import cjk_font
 
     field = QgsExpression.quotedColumnRef
     total = " + ".join(field(k) for k in data["fields"])
     limits = [0, *data["cuts"]]
-    expr = "CASE " + " ".join(f"WHEN ({total}) <= {x} THEN {i}" for i, x in enumerate(limits)) + " ELSE 5 END"
-    bins = ["0", *[f"({a:,}, {b:,}]" for a, b in zip(limits, limits[1:])], f"> {limits[-1]:,}"]
-    symbols = [QgsFillSymbol.createSimple(dict(color=c, outline_color="#748e97", outline_width="0.105"))
-               for c in ramp]
+    expr = (
+        "CASE "
+        + " ".join(f"WHEN ({total}) <= {x} THEN {i}" for i, x in enumerate(limits))
+        + " ELSE 5 END"
+    )
+    bins = [
+        "0",
+        *[f"({a:,}, {b:,}]" for a, b in zip(limits, limits[1:])],
+        f"> {limits[-1]:,}",
+    ]
+    symbols = [
+        QgsFillSymbol.createSimple(
+            dict(color=c, outline_color="#748e97", outline_width="0.105")
+        )
+        for c in ramp
+    ]
     layer.setRenderer(QgsCategorizedSymbolRenderer(expr, [
         QgsRendererCategory(i, symbol, bins[i]) for i, symbol in enumerate(symbols)]))
     s = QgsPalLayerSettings()
     s.isExpression = True
-    s.fieldName = "CASE " + " ".join(
-        f"WHEN {field(cfg['name_field'])} = {QgsExpression.quotedString(row[0])} THEN '{i:02d}'"
-        for i, row in enumerate(data["rows"], 1)) + " END"
+    s.fieldName = (
+        "CASE "
+        + " ".join(
+            f"WHEN {field(cfg['name_field'])} = {QgsExpression.quotedString(row[0])} "
+            f"THEN '{i:02d}'"
+            for i, row in enumerate(data["rows"], 1)
+        )
+        + " END"
+    )
     s.geometryGeneratorEnabled = True
     s.geometryGenerator = "pole_of_inaccessibility($geometry, 5)"
     s.geometryGeneratorType = Qgis.GeometryType.Point
@@ -106,9 +167,18 @@ def _style(layer, cfg, data, ramp):
 
 
 def build(project, layers, config, layout_name, title, footer, design=None):
-    from qgis.core import (Qgis, QgsFillSymbol, QgsLayoutItemLabel, QgsLayoutItemMap,
-                           QgsLayoutItemShape, QgsLayoutMeasurement, QgsLayoutPoint, QgsLayoutSize,
-                           QgsPrintLayout, QgsUnitTypes)
+    from qgis.core import (
+        Qgis,
+        QgsFillSymbol,
+        QgsLayoutItemLabel,
+        QgsLayoutItemMap,
+        QgsLayoutItemShape,
+        QgsLayoutMeasurement,
+        QgsLayoutPoint,
+        QgsLayoutSize,
+        QgsPrintLayout,
+        QgsUnitTypes,
+    )
     from qgis.PyQt.QtCore import Qt
     from qgis.PyQt.QtGui import QColor
     from .layout import cjk_font, _text_format
@@ -146,7 +216,11 @@ def build(project, layers, config, layout_name, title, footer, design=None):
     def text(x, y, w, msg, size=7, bold=False, color=INK, align=0, h=5):
         item = QgsLayoutItemLabel(layout)
         item.setText(msg)
-        item.setTextFormat(_text_format(cjk_font(size, bold=bold, family="Arial" if en else None), color))
+        item.setTextFormat(
+            _text_format(
+                cjk_font(size, bold=bold, family="Arial" if en else None), color
+            )
+        )
         item.setHAlign([Qt.AlignLeft, Qt.AlignHCenter, Qt.AlignRight][align])
         item.setVAlign(Qt.AlignVCenter)
         return add(item, x, y, w, h, msg)
@@ -154,10 +228,14 @@ def build(project, layers, config, layout_name, title, footer, design=None):
     def box(x, y, w, h, color, key=""):
         item = QgsLayoutItemShape(layout)
         item.setShapeType(QgsLayoutItemShape.Rectangle)
-        item.setSymbol(QgsFillSymbol.createSimple(dict(color=color, outline_style="no")))
+        item.setSymbol(
+            QgsFillSymbol.createSimple(dict(color=color, outline_style="no"))
+        )
         return add(item, x, y, w, h, key)
 
-    frame = add(QgsLayoutItemMap(layout), 5, 21, 79, 117, "Distribution" if en else "地理分布")
+    frame = add(
+        QgsLayoutItemMap(layout), 5, 21, 79, 117, "Distribution" if en else "地理分布"
+    )
     frame.setLayers(layers)
     frame.setKeepLayerSet(True)
     frame.setCustomProperty("gismap/ranks", len(rows))
@@ -167,7 +245,15 @@ def build(project, layers, config, layout_name, title, footer, design=None):
     frame.setFrameEnabled(True)
     frame.setFrameStrokeWidth(QgsLayoutMeasurement(.16))
     frame.setFrameStrokeColor(QColor("#8198a0"))
-    text(5, 2, 184, title or metric + (" by category" if en else "与类型构成"), design.get("title_pt", 11.7), True, h=8)
+    text(
+        5,
+        2,
+        184,
+        title or metric + (" by category" if en else "与类型构成"),
+        design.get("title_pt", 11.7),
+        True,
+        h=8,
+    )
     box(5, 11, 184, .26, INK)
     text(5, 13, 80, "(a)  " + cfg["map_label"], panel_pt, True)
     heading = (f"Top {len(rows)} {cfg['entity']} by {metric}" if en
@@ -177,13 +263,22 @@ def build(project, layers, config, layout_name, title, footer, design=None):
     text(8, 29, 6, "▲", 10, True, align=1)
     width = frame.extent().width() / 1000
     power = 10 ** math.floor(math.log10(width * .16))
-    scale = min((m * power for m in (1, 2, 2.5, 5, 10)), key=lambda x: abs(x - width * .16))
+    scale = min(
+        (m * power for m in (1, 2, 2.5, 5, 10)), key=lambda x: abs(x - width * 0.16)
+    )
     length = scale * 79 / width
     for j, color in enumerate([INK, "#b2c6ca"]):
         box(9 + j*length/2, 132, length/2, 1.1, color, "Scale" if en else "比例尺")
     for j, label in enumerate(["0", f"{scale/2:g}", f"{scale:g} km"]):
         text(4 + j*length/2, 127, 10, label, 6.3, align=1)
-    text(62, 92, 22, f"{cfg['measure']} ({unit})" if en else f"{cfg['measure']}（{unit}）", 6.9, True)
+    text(
+        62,
+        92,
+        22,
+        f"{cfg['measure']} ({unit})" if en else f"{cfg['measure']}（{unit}）",
+        6.9,
+        True,
+    )
     for i in range(6):
         y = 99 + i*5.5
         box(62, y, 4, 3.1, ramp[5-i], bins[5-i])
@@ -210,7 +305,15 @@ def build(project, layers, config, layout_name, title, footer, design=None):
     box(90, 104, 99, .16, "#b6c9cd")
     caption = cfg["region"] + (" by category" if en else cfg["measure"] + "构成")
     text(90, 107, 51, "(c)  " + caption, panel_pt, True)
-    text(141, 107, 48, ("Total" if en else "合计") + f"  {totals[-1]:,.2f} {unit}", 7.6, True, align=2)
+    text(
+        141,
+        107,
+        48,
+        ("Total" if en else "合计") + f"  {totals[-1]:,.2f} {unit}",
+        7.6,
+        True,
+        align=2,
+    )
     x = 90
     for i, (a, color) in enumerate(zip(totals, colors)):
         w = a/totals[-1]*99
@@ -234,8 +337,20 @@ def build(project, layers, config, layout_name, title, footer, design=None):
     note = (f"Numbers on the map indicate rank among {data['count']} units." if en
             else f"统计覆盖 {data['count']} 个单元。图中编号对应排名。")
     text(5, 142, 185, footer or note, 6.55, color=GREY)
-    return layout, dict(page=dict(width_mm=194, height_mm=150), adjustments=[], ranked=data,
-                        observed=dict(title_pt=design.get("title_pt", 11.7), panel_pt=panel_pt,
-                                      stack_colors=colors, ramp=ramp),
-                        maps=[dict(rect_mm=dict(x_mm=5, y_mm=21, width_mm=79, height_mm=117),
-                                   north_arrow=dict(visible=True))])
+    return layout, dict(
+        page=dict(width_mm=194, height_mm=150),
+        adjustments=[],
+        ranked=data,
+        observed=dict(
+            title_pt=design.get("title_pt", 11.7),
+            panel_pt=panel_pt,
+            stack_colors=colors,
+            ramp=ramp,
+        ),
+        maps=[
+            dict(
+                rect_mm=dict(x_mm=5, y_mm=21, width_mm=79, height_mm=117),
+                north_arrow=dict(visible=True),
+            )
+        ],
+    )

@@ -11,10 +11,10 @@ import json
 import math
 from datetime import date, datetime, time
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from gismap_mcp.qgis_worker import turbo
-from gismap_mcp.qgis_worker.loader import LoadedLayer, load_layer
+from gismap_mcp.qgis_worker.loader import load_layer
 from gismap_mcp.utils.crs import recommendation_for_layer
 
 MAX_SAMPLE_ROWS = 5
@@ -60,7 +60,10 @@ def inspect_dataset(
 
 
 def _inspect_vector(
-    layer, sample_limit: int, include_invalid_count: bool, source_path: str | None = None
+    layer,
+    sample_limit: int,
+    include_invalid_count: bool,
+    source_path: str | None = None,
 ) -> dict[str, Any]:
     from qgis.core import QgsWkbTypes
 
@@ -105,7 +108,9 @@ def _inspect_vector(
         "provider": provider.name() if provider else None,
         "encoding": provider.encoding() if provider else None,
         "invalid_geometry_count": (
-            _count_invalid_geometries(layer, source_path) if include_invalid_count else None
+            _count_invalid_geometries(layer, source_path)
+            if include_invalid_count
+            else None
         ),
     }
     return metadata
@@ -118,7 +123,12 @@ def _inspect_raster(layer) -> dict[str, Any]:
     band_count = int(layer.bandCount())
     crs = layer.crs()
     extent = layer.extent()
-    bbox_list = [extent.xMinimum(), extent.yMinimum(), extent.xMaximum(), extent.yMaximum()]
+    bbox_list = [
+        extent.xMinimum(),
+        extent.yMinimum(),
+        extent.xMaximum(),
+        extent.yMaximum(),
+    ]
 
     bands = []
     for index in range(1, band_count + 1):
@@ -216,7 +226,6 @@ def _count_invalid_geometries(layer, source_path: str | None = None) -> int:
         if fast is not None:
             return fast
     try:
-        from qgis.core import QgsGeometry
 
         count = 0
         for feature in layer.getFeatures():

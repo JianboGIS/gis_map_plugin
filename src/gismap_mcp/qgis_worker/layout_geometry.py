@@ -18,7 +18,8 @@ COMPLIANCE_NOTICE = (
     "This map extent intersects China. For publication or public release, use an "
     "official standard basemap (e.g. the Ministry of Natural Resources standard "
     "map service), keep the South China Sea islands inset, Taiwan, Tibet and "
-    "Aksai Chin complete, and follow national map review (\u5ba1\u56fe\u53f7) requirements. "
+    "Aksai Chin complete, and follow national map review (\u5ba1\u56fe\u53f7) "
+    "requirements. "
     "Do not construct or redistribute unofficial boundary lines."
 )
 
@@ -49,7 +50,9 @@ def pixels_to_mm(pixels: int, dpi: float) -> float:
     return float(pixels) * MM_PER_INCH / float(dpi)
 
 
-def expected_pixel_size(width_mm: float, height_mm: float, dpi: float) -> tuple[int, int]:
+def expected_pixel_size(
+    width_mm: float, height_mm: float, dpi: float
+) -> tuple[int, int]:
     return mm_to_pixels(width_mm, dpi), mm_to_pixels(height_mm, dpi)
 
 
@@ -59,11 +62,17 @@ def page_rect(preset: LayoutPreset) -> tuple[float, float, float, float]:
 
 def grid_dimensions(preset: LayoutPreset) -> tuple[int, int]:
     columns = max(
-        [int(cell.get("col", 0)) + int(cell.get("col_span", 1)) for cell in preset.map_cells]
+        [
+            int(cell.get("col", 0)) + int(cell.get("col_span", 1))
+            for cell in preset.map_cells
+        ]
         or [preset.columns]
     )
     rows = max(
-        [int(cell.get("row", 0)) + int(cell.get("row_span", 1)) for cell in preset.map_cells]
+        [
+            int(cell.get("row", 0)) + int(cell.get("row_span", 1))
+            for cell in preset.map_cells
+        ]
         or [preset.rows]
     )
     return max(1, columns), max(1, rows)
@@ -114,6 +123,75 @@ def resolve_panel_labels(
     return labels[: preset.map_count]
 
 
+def panel_letter_for_index(index: int, existing_labels: Sequence[str] = ()) -> str:
+    """Return a consistent panel letter token for ``index`` (0='a', 1='b', ...).
+
+    Matches the convention of ``existing_labels`` when present (``(a)`` vs ``(A)``
+    vs bare ``a`` vs bare ``A``) and defaults to parenthesised lowercase ``(a)``.
+    """
+    idx = max(0, int(index))
+    letter_lower = chr(97 + (idx % 26))
+    letter_upper = chr(65 + (idx % 26))
+    first = str(existing_labels[0]).strip() if existing_labels else ""
+    if first:
+        if re.match(r"^[（(][A-Z][）)]", first):
+            return f"({letter_upper})"
+        if re.match(r"^[（(][a-z][）)]", first):
+            return f"({letter_lower})"
+        if re.match(r"^[A-Z](?:$|[\s.:：])", first):
+            return letter_upper
+        if re.match(r"^[a-z](?:$|[\s.:：])", first):
+            return letter_lower
+    return f"({letter_lower})"
+
+
+def short_panel_token(label: str | None, index: int) -> str:
+    """Return the short panel identifier (e.g. ``'(a)'``) from a full panel caption."""
+    text = str(label or "").strip()
+    if not text:
+        return f"({chr(97 + (max(0, int(index)) % 26))})"
+    match = re.match(r"^([（(][A-Za-z][）)])", text)
+    if match:
+        return match.group(1).replace("（", "(").replace("）", ")")
+    match = re.match(r"^([A-Za-z])(?:$|[\s.:：])", text)
+    if match:
+        return match.group(1)
+    return f"({chr(97 + (max(0, int(index)) % 26))})"
+
+
+def multi_panel_grid_for_width(
+    map_count: int,
+    width_mm: float,
+    *,
+    current_rows: int,
+    current_cols: int,
+    grid_locked: bool = False,
+) -> tuple[int, int]:
+    """Choose a legible ``(rows, cols)`` grid for single-column vs double-column widths.
+
+    When ``grid_locked`` is True (e.g. via ``reference_layout.grid``), the existing
+    grid is returned verbatim.  On narrow single-column pages (``<= 98 mm``), 2- and
+    3-panel series stack vertically so each panel keeps full column width, while
+    4- and 6-panel series use compact 2-column grids.
+    """
+    count = max(1, int(map_count))
+    rows = max(1, int(current_rows))
+    cols = max(1, int(current_cols))
+    if grid_locked or count <= 1:
+        return rows, cols
+    width = float(width_mm)
+    if width <= 98.0:
+        if count == 2:
+            return 2, 1
+        if count == 3:
+            return 3, 1
+        if count == 4:
+            return 2, 2
+        if count == 6:
+            return 3, 2
+    return rows, cols
+
+
 def _resolve_panel_token(
     token: Any,
     *,
@@ -158,6 +236,57 @@ def _layer_spec_identity(spec: Any, index: int) -> set[str]:
     return {str(index), stem.lower(), name.lower()}
 
 
+def _explicit_panel_layers(layer_specs, panel_layers, panel_count):
+    if isinstance(panel_layers, (str, bytes)) or not isinstance(
+        panel_layers, Sequence
+    ):
+        raise LayoutError(
+            "panel_layers must be a list of per-panel layer lists",
+            code="INVALID_PANEL_LAYER",
+        )
+    if len(panel_layers) > panel_count:
+        raise LayoutError(
+            "panel_layers has more entries than the layout has panels",
+            code="INVALID_PANEL_LAYER",
+            details={"panel_layers": len(panel_layers), "panel_count": panel_count},
+        )
+    identities = [
+        _layer_spec_identity(spec, index) for index, spec in enumerate(layer_specs)
+    ]
+    resolved: list[list[int]] = []
+    for entry in panel_layers:
+        if isinstance(entry, (str, int)) and not isinstance(entry, bool):
+            tokens: Sequence[Any] = [entry]
+        elif isinstance(entry, Sequence):
+            tokens = list(entry)
+        else:
+            raise LayoutError(
+                "Each panel_layers entry must be a layer list",
+                code="INVALID_PANEL_LAYER",
+            )
+        indices: list[int] = []
+        for token in tokens:
+            match = None
+            if isinstance(token, int) and not isinstance(token, bool):
+                if 0 <= token < len(layer_specs):
+                    match = token
+            else:
+                text = str(token).strip().lower()
+                for index, values in enumerate(identities):
+                    if text in values:
+                        match = index
+                        break
+            if match is None:
+                raise LayoutError(
+                    f"Unknown layer in panel_layers: {token!r}",
+                    code="INVALID_PANEL_LAYER",
+                )
+            if match not in indices:
+                indices.append(match)
+        resolved.append(indices)
+    return resolved
+
+
 def resolve_panel_layer_indices(
     layer_specs: Sequence[Any],
     *,
@@ -184,52 +313,7 @@ def resolve_panel_layer_indices(
     layer_specs = list(layer_specs)
 
     if panel_layers is not None:
-        if isinstance(panel_layers, (str, bytes)) or not isinstance(panel_layers, Sequence):
-            raise LayoutError(
-                "panel_layers must be a list of per-panel layer lists",
-                code="INVALID_PANEL_LAYER",
-            )
-        if len(panel_layers) > panel_count:
-            raise LayoutError(
-                "panel_layers has more entries than the layout has panels",
-                code="INVALID_PANEL_LAYER",
-                details={"panel_layers": len(panel_layers), "panel_count": panel_count},
-            )
-        identities = [
-            _layer_spec_identity(spec, index) for index, spec in enumerate(layer_specs)
-        ]
-        resolved: list[list[int]] = []
-        for entry in panel_layers:
-            if isinstance(entry, (str, int)) and not isinstance(entry, bool):
-                tokens: Sequence[Any] = [entry]
-            elif isinstance(entry, Sequence):
-                tokens = list(entry)
-            else:
-                raise LayoutError(
-                    "Each panel_layers entry must be a layer list",
-                    code="INVALID_PANEL_LAYER",
-                )
-            indices: list[int] = []
-            for token in tokens:
-                match = None
-                if isinstance(token, int) and not isinstance(token, bool):
-                    if 0 <= token < len(layer_specs):
-                        match = token
-                else:
-                    text = str(token).strip().lower()
-                    for index, values in enumerate(identities):
-                        if text in values:
-                            match = index
-                            break
-                if match is None:
-                    raise LayoutError(
-                        f"Unknown layer in panel_layers: {token!r}",
-                        code="INVALID_PANEL_LAYER",
-                    )
-                if match not in indices:
-                    indices.append(match)
-            resolved.append(indices)
-        return resolved
+        return _explicit_panel_layers(layer_specs, panel_layers, panel_count)
 
     per_layer: list[list[int] | None] = [None] * len(layer_specs)
     assigned = False
@@ -284,7 +368,9 @@ def panel_label_rect(
     # much taller than the text and looked off-centre even when aligned.
     width = max(
         float(config.get("min_width_mm", 3.8)),
-        len(str(text)) * float(config.get("char_width_mm", 1.4)) * max(0.6, float(font_pt) / 9.0)
+        len(str(text))
+        * float(config.get("char_width_mm", 1.4))
+        * max(0.6, float(font_pt) / 9.0)
         + padding * 2.0,
     )
     height = float(config.get("height_mm", 4.4)) * max(0.75, float(font_pt) / 9.0)
@@ -312,11 +398,17 @@ def map_cell_rects(preset: LayoutPreset) -> list[dict[str, Any]]:
     left = float(margin.get("left", 5.0))
 
     title = preset.title if isinstance(preset.title, Mapping) else {}
-    title_height = float(title.get("height_mm", 12.0)) if title.get("visible", True) else 0.0
+    title_height = (
+        float(title.get("height_mm", 12.0)) if title.get("visible", True) else 0.0
+    )
     subtitle = preset.subtitle if isinstance(preset.subtitle, Mapping) else {}
-    subtitle_height = float(subtitle.get("height_mm", 8.0)) if subtitle.get("visible") else 0.0
+    subtitle_height = (
+        float(subtitle.get("height_mm", 8.0)) if subtitle.get("visible") else 0.0
+    )
     footer = preset.footer if isinstance(preset.footer, Mapping) else {}
-    footer_height = float(footer.get("height_mm", 6.0)) if footer.get("visible") else 0.0
+    footer_height = (
+        float(footer.get("height_mm", 6.0)) if footer.get("visible") else 0.0
+    )
 
     legend = preset.legend if isinstance(preset.legend, Mapping) else {}
     legend_visible = bool(legend.get("visible", True))
@@ -349,7 +441,9 @@ def map_cell_rects(preset: LayoutPreset) -> list[dict[str, Any]]:
     if grid_config.get("visible", True) and grid_config.get("annotations", True):
         default_allowance = 3.6 if preset.width_mm <= 95.0 else 4.0
         raw_allowance = grid_config.get("annotation_margin_mm")
-        allowance = float(default_allowance if raw_allowance is None else raw_allowance or 0.0)
+        allowance = float(
+            default_allowance if raw_allowance is None else raw_allowance or 0.0
+        )
         content_left += allowance
         content_right -= allowance
         content_top += allowance
@@ -397,7 +491,9 @@ def legend_rect(preset: LayoutPreset) -> dict[str, float]:
     height = float(legend.get("min_height_mm", 18.0) or 0.0)
     position = str(legend.get("position") or "right").lower()
     footer = preset.footer if isinstance(preset.footer, Mapping) else {}
-    footer_height = float(footer.get("height_mm", 6.0)) if footer.get("visible") else 0.0
+    footer_height = (
+        float(footer.get("height_mm", 6.0)) if footer.get("visible") else 0.0
+    )
     rects = map_cell_rects(preset)
     if position in ("left", "right"):
         # The title spans the full page, including the side legend column.
@@ -405,7 +501,9 @@ def legend_rect(preset: LayoutPreset) -> dict[str, float]:
         if preset.grid.get("visible") and preset.grid.get("annotations"):
             gap += float(preset.grid.get("annotation_margin_mm", 0))
     if position == "right":
-        map_right = max((rect["x_mm"] + rect["width_mm"] for rect in rects), default=left)
+        map_right = max(
+            (rect["x_mm"] + rect["width_mm"] for rect in rects), default=left
+        )
         x = max(map_right + gap, preset.width_mm - right - width)
         x = min(x, max(left, preset.width_mm - right - 1.0))
         y = top
@@ -418,7 +516,9 @@ def legend_rect(preset: LayoutPreset) -> dict[str, float]:
         y = top
         height = preset.height_mm - top - bottom - footer_height
     else:  # bottom
-        map_bottom = max((rect["y_mm"] + rect["height_mm"] for rect in rects), default=top)
+        map_bottom = max(
+            (rect["y_mm"] + rect["height_mm"] for rect in rects), default=top
+        )
         grid_config = preset.grid if isinstance(preset.grid, Mapping) else {}
         grid_allowance = (
             float(grid_config.get("annotation_margin_mm", 4.0) or 0.0)
@@ -472,7 +572,9 @@ def footer_rect(preset: LayoutPreset) -> dict[str, float]:
     }
 
 
-def rect_within_page(rect: Mapping[str, Any], preset: LayoutPreset, tolerance_mm: float = 0.6) -> bool:
+def rect_within_page(
+    rect: Mapping[str, Any], preset: LayoutPreset, tolerance_mm: float = 0.6
+) -> bool:
     x = float(rect.get("x_mm", 0.0))
     y = float(rect.get("y_mm", 0.0))
     width = float(rect.get("width_mm", 0.0))
@@ -520,8 +622,19 @@ def auto_legend_columns(
         if count >= 10 and available_width_mm >= 56.0:
             return 2
         return 1
-    entry_width = max(14.0, float(symbol_width_mm) + max(8.0, float(max_label_width_mm)) + 3.0)
-    max_fit = max(1, min(4, int((float(available_width_mm) + float(column_space_mm)) // (entry_width + float(column_space_mm)))))
+    entry_width = max(
+        14.0, float(symbol_width_mm) + max(8.0, float(max_label_width_mm)) + 3.0
+    )
+    max_fit = max(
+        1,
+        min(
+            4,
+            int(
+                (float(available_width_mm) + float(column_space_mm))
+                // (entry_width + float(column_space_mm))
+            ),
+        ),
+    )
     if count <= 3:
         return min(count, max_fit)
     # Prefer balanced 2-3 rows for horizontal bottom legends so they stay compact.
@@ -591,8 +704,9 @@ def choose_auto_layout_shape(
     has_board: bool = False,
     explicit_legend_pos: str | None = None,
     explicit_grid: bool = False,
+    legend_entries: int | None = None,
 ) -> dict[str, Any]:
-    """Recommend grid stacking, legend placement and cell height bounds from aspect ratio.
+    """Recommend grid stacking, legend placement and cell height from aspect ratio.
 
     ``aspect_ratio`` is ``study_width / study_height``.
     """
@@ -605,10 +719,13 @@ def choose_auto_layout_shape(
         "legend_position": explicit_legend_pos,
         "legend_width_mm": None,
     }
-    if count == 2 and not explicit_grid and ratio >= 1.55:
+    if count == 2 and not explicit_grid and ratio >= 1.50:
         shape["stack_vertical"] = True
     if count == 1 and not has_board and explicit_legend_pos is None:
-        if ratio <= 0.55 and width >= 115.0:
+        dense_portrait = (
+            legend_entries is not None and int(legend_entries) >= 6 and ratio <= 0.82
+        )
+        if (ratio <= 0.58 or dense_portrait) and width >= 115.0:
             shape["legend_position"] = "right"
             shape["legend_width_mm"] = round(min(42.0, max(28.0, width * 0.24)), 2)
     return shape
@@ -696,7 +813,9 @@ def normalize_formats(formats: Sequence[str] | str | None) -> list[str]:
         if value not in result:
             result.append(value)
     if not result:
-        raise LayoutError("At least one export format is required", code="INVALID_PARAMETER")
+        raise LayoutError(
+            "At least one export format is required", code="INVALID_PARAMETER"
+        )
     return result
 
 
@@ -733,6 +852,8 @@ def _layer_path(layer_spec: Any) -> tuple[str, dict[str, Any]]:
     if isinstance(layer_spec, Mapping):
         path = layer_spec.get("path") or layer_spec.get("input_path")
         if not path:
-            raise LayoutError("Layer entry is missing 'path'", code="INVALID_LAYER_SPEC")
+            raise LayoutError(
+                "Layer entry is missing 'path'", code="INVALID_LAYER_SPEC"
+            )
         return str(path), dict(layer_spec)
     return str(layer_spec), {}

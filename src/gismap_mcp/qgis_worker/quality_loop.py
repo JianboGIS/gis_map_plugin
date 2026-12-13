@@ -1,361 +1,86 @@
 """Opt-in, deterministic layout search using rendered QGIS output."""
 
-from collections import Counter
-from dataclasses import replace
-from html import escape
 import json
-from pathlib import Path
 import shutil
-from urllib.parse import quote
+from pathlib import Path
 from uuid import uuid4
 
 from gismap_mcp.utils.presets import load_presets
 
-from .layout import LayoutError, _auto_preset_name, _canonical, _layer_path, export_map, safe_filename
+from .layout import LayoutError, _canonical, _layer_path, export_map, safe_filename
+from .layout import _auto_preset_name as _auto_preset_name
+from .quality_assessment import (
+    MAX_REVIEW85_REPAIRS,
+    _curated_alternative,
+    _repair,
+    _repair_actions as _repair_actions,
+    _review85_item_kind as _review85_item_kind,
+    _wrap_title_text as _wrap_title_text,
+    assessment,
+    check_regression_guard,
+    has_review85_defects,
+    propose_review85_repair,
+    review85_summary as review85_summary,
+)
+from .quality_options import _context as _context
+from .quality_options import _continuous as _continuous
+from .quality_options import (
+    _invalid,
+    _revise_layers,
+    locked_options,
+    plan,
+)
+from .quality_options import adjust as adjust
+from .quality_report import review_page
 from .render_plan import can_curated_have_alternative, candidate_signature
-
-
-def _invalid(message):
-    raise LayoutError(message, code="INVALID_PARAMETER")
-
-
-def _continuous(layer):
-    return (isinstance(layer, dict) and not _context(layer) and isinstance(layer.get("style"), dict)
-            and layer["style"].get("renderer") in ("pseudocolor", "singleband_pseudocolor"))
-
-
-def _context(layer):
-    return isinstance(layer, dict) and layer.get("context_layer") is True
-
-
-def _revise_layers(layers, design):
-    revised = []
-    for layer in layers:
-        if "context_opacity" in design and _context(layer):
-            layer = dict(layer, opacity=design["context_opacity"])
-        elif design.get("palette") is not None and _continuous(layer):
-            layer = dict(layer, style=dict(layer["style"], palette=design["palette"]))
-        revised.append(layer)
-    return revised
-
-
-def plan(params):
-    opts = params["quality_loop"]
-    if not isinstance(opts, dict) or set(opts) - {"purpose", "dpi", "column", "visual_feedback", "reference_layout", "mode", "reuse", "compact", "paper_style", "print_width_mm", "design"}:
-        _invalid("Unknown quality_loop option")
-    if opts.get("mode", "publication") not in ("fast", "standard", "publication", "curated"):
-        _invalid("mode must be fast, standard, curated or publication")
-    if any(type(opts.get(k, False)) is not bool for k in ("reuse", "compact", "paper_style")):
-        _invalid("reuse, compact and paper_style must be booleans")
-    width = opts.get("print_width_mm", 180)
-    if type(width) not in (int,float) or not 85 <= width <= 220:
-        _invalid("print_width_mm must be between 85 and 220")
-    geometry = opts.get("reference_layout", {})
-    if isinstance(geometry, dict) and "grid" in geometry:
-        geometry = dict(geometry)
-        grid = geometry.pop("grid")
-        if (not isinstance(grid, list) or len(grid) != 2 or
-                any(type(v) is not int or not 1 <= v <= 3 for v in grid)
-                or grid[0]*grid[1] != len(params.get("panel_layers") or [])
-                or opts.get("purpose") != "series"):
-            _invalid("reference grid must match the series panel count")
-    limits = {"gap_mm": (2, 4), "frame_mm": (.14, .26), "legend_mm": (24, 30)}
-    if not isinstance(geometry, dict) or any(k not in limits or type(v) not in (int, float)
-            or not limits[k][0] <= v <= limits[k][1] for k,v in geometry.items()):
-        _invalid("Invalid reference layout measurements")
-    feedback = opts.get("visual_feedback", {})
-    if (not isinstance(feedback, dict) or set(feedback) - {"north_arrow", "legend"}
-            or feedback.get("north_arrow", "top-left") not in ("top-left", "top-right")
-            or feedback.get("legend", "bottom-left") not in ("bottom-left", "bottom-right")):
-        _invalid("visual_feedback accepts north_arrow top-left/top-right and legend bottom-left/bottom-right")
-    if any(params.get(k) for k in ("template_path", "template", "qpt_path", "export")):
-        _invalid("quality_loop manages preset layouts and exports. Omit QPT templates and export overrides")
-    dpi = opts.get("dpi", 600)
-    if type(dpi) is not int or not 72 <= dpi <= 1200:
-        _invalid("quality_loop.dpi must be an integer between 72 and 1200")
-    layers = params.get("layers")
-    if not isinstance(layers, (list, tuple)) or not layers:
-        _invalid("quality_loop needs a nonempty layer list")
-    purpose = opts.get("purpose", "auto")
-    column = opts.get("column", "auto")
-    if column not in ("auto", "single", "double"):
-        _invalid("column must be auto, single or double")
-    explicit = params.get("preset") or params.get("layout_preset") or "auto"
-    raw_labels = params.get("panel_labels") or []
-    if isinstance(raw_labels, str):
-        raw_labels = [x for x in raw_labels.replace(";", ",").split(",") if x.strip()]
-    counts = [len(raw_labels), len(params.get("panel_layers") or []), len(params.get("panel_extents") or [])]
-    if purpose == "auto":
-        if params.get("map_statistics") is not None:
-            purpose = "statistics"
-        elif params.get("panel_extents") and 2 <= len(params["panel_extents"]) <= 7 and any(params["panel_extents"][1:]):
-            purpose = "detail"
-        elif (max(counts) > 1
-              or any(isinstance(x, dict) and any(k in x for k in ("panel", "panel_index", "map_index"))
-                     for x in layers)):
-            purpose = "comparison"
-        elif any(isinstance(x, dict) and isinstance(x.get("style"), dict)
-                 and x["style"].get("palette") in ("terrain_dem", "journal_relief") for x in layers):
-            purpose = "terrain"
-        else:
-            purpose = "regional"
-    if purpose not in ("regional", "terrain", "comparison", "series", "detail", "statistics"):
-        _invalid("Unknown quality_loop purpose")
-    if purpose == "statistics" and params.get("map_statistics") is None:
-        _invalid("Provide map_statistics with explicit class codes")
-    if column == "single" and purpose not in ("regional", "terrain"):
-        _invalid("Single-column search supports regional and terrain maps")
-    preset = explicit
-    if explicit == "auto":
-        if column == "single":
-            preset = "journal_compact"
-        elif purpose == "series" or (purpose == "comparison" and max(counts) == 6):
-            if max(counts) not in (2, 3, 4, 6):
-                _invalid("Series needs 2, 3, 4 or 6 panels")
-            preset = f"journal_series_{max(counts)}"
-        elif purpose == "comparison":
-            preset = "journal_series_3" if max(counts) == 3 else "auto"
-        elif purpose == "regional" and column == "double":
-            preset = "cn_journal_double_portrait"
-        else:
-            preset = {"statistics": "journal_statistics", "terrain": "journal_study_area",
-                      "detail": "journal_detail_pair"}.get(purpose, "auto")
-    if (explicit == "auto" and purpose == "statistics" and
-            isinstance(params.get("map_statistics"), dict) and params["map_statistics"].get("board")):
-        preset = "auto"
-    if preset == "auto":
-        _auto_preset_name(params)
-    if feedback and purpose not in ("regional", "terrain", "statistics"):
-        _invalid("visual_feedback requires a regional, terrain or statistics map")
-    if "design" in opts:
-        from gismap_mcp.preferences import validate
-        scope = {"regional": "zoning", "comparison": "series"}.get(purpose, purpose)
-        try:
-            if not isinstance(opts["design"], dict):
-                _invalid("design must be an object")
-            design = dict(opts["design"])
-            if "context_opacity" in design:
-                value = design.pop("context_opacity")
-                if type(value) not in (int, float) or not .15 <= value <= .85:
-                    _invalid("context_opacity must be between 0.15 and 0.85")
-                if not any(_context(layer) for layer in layers):
-                    _invalid("Mark background layers with context_layer=true")
-            columns = design.pop("legend_columns", 1)
-            if type(columns) is not int or not 1 <= columns <= 4:
-                _invalid("legend_columns must be an integer between 1 and 4")
-            palette = design.pop("palette", None)
-            if palette is not None:
-                validate("surface", {"palette": palette})
-                if not any(_continuous(layer) for layer in layers):
-                    _invalid("Palette revisions require explicit pseudocolor layers")
-            validate(scope, design)
-        except ValueError as exc:
-            _invalid(str(exc))
-    return {"purpose": purpose, "column": column, "preset": preset, "dpi": dpi, "visual_feedback": feedback}
-
-
-def adjust(preset, variant):
-    """Change layout geometry only. Never rewrite classes, weights or layer styles."""
-    legend = dict(preset.legend)
-    title = dict(preset.title)
-    arrow = dict(preset.north_arrow)
-    if variant.get("curated"):
-        if "north_arrow" in variant:
-            arrow["anchor"] = variant["north_arrow"]
-        if "legend" in variant:
-            legend.update(fit_space=True, external_only=False, inset_side=variant["legend"])
-    elif variant["name"] == "visual":
-        arrow.update(anchor=variant["preferences"]["north_arrow"], margin_mm=3)
-        legend.update(fit_space=True, external_only=False, inset_side=variant["preferences"]["legend"])
-    elif variant["name"] == "alternative":
-        legend.update(columns=1 if legend.get("columns", 1) != 1 else 2,
-                      column_space_mm=2.5, horizontal_align="center")
-        arrow["anchor"] = "bottom-right" if arrow.get("anchor") != "bottom-right" else "top-right"
-    elif not variant.get("wrap") or any(k in variant["triggers"] for k in ("legend_overflow", "layout_overlap")):
-        legend.update(horizontal_align="center", vertical_align="center")
-        if legend.get("position") == "bottom":
-            legend.update(external_only=True, columns=2, column_space_mm=5)
-            if "legend_overflow" in variant["triggers"]:
-                legend["min_height_mm"] = float(legend.get("min_height_mm", 20)) + 9
-        else:
-            legend["width_mm"] = float(legend.get("width_mm", 30)) + 5
-    if variant.get("wrap"):
-        title["height_mm"] = float(title.get("height_mm", 8)) + 5
-    return replace(preset, legend=legend, north_arrow=arrow, title=title)
-
-
-def assessment(created, exported):
-    """Score layout evidence, keeping export failures separate from aesthetic penalties."""
-    from .print_quality import composition, distribution, evaluate
-
-    layout = created["layout"]
-    page = layout["page"]
-    coverage = sum(m["rect_mm"]["height_mm"] * m["rect_mm"]["width_mm"]
-                   for m in layout["maps"]) / (page["height_mm"] * page["width_mm"])
-    warnings = Counter()
-    counts = []
-    for entry in exported["exports"]:
-        review = entry["review"]
-        warnings |= Counter(w["code"] for w in review["warnings"])
-        counts.append(sum(m["label_count"] or 0 for m in review["maps"]))
-    reductions = [1 - a["to_pt"] / a["from_pt"] for a in layout["adjustments"]
-                  if a["action"] == "fit_text" and a["from_pt"] > 0]
-    drift = max((l.get("generalization", {}).get("changed_fraction", 0) for l in created["layers"]), default=0)
-    png = next((e["path"] for e in exported["exports"] if e["format"] == "png"), None)
-    evidence = distribution(png) if png else {}
-    quality, design = evaluate({**layout.get("typography", {}), **evidence})
-    geometry, costs = composition(quality, layout)
-    mixed = bool(layout.get("ranked") or layout.get("map_statistics"))
-    penalties = {
-        **design, **costs,
-        "warnings": sum(n * (4 if code in ("high_whitespace", "similar_adjacent_colors") else 20)
-                        for code, n in warnings.items()),
-        "unused_page": 0 if mixed else round(max(0, .85 - coverage) * 30, 2),
-        "font_reduction": round(max(reductions, default=0) * 25, 2),
-        "changed_cells": round(drift * 50, 2),
-    }
-    series = {e["format"]: e["review"]["series"] for e in exported["exports"] if e["review"].get("series")}
-    return dict(export_ok=bool(exported["ok"]), warnings=dict(warnings), labels=min(counts), series=series,
-                print_quality=quality, composition=geometry,
-                frame_fraction=round(coverage, 4), penalties=penalties, page_mm=page,
-                layout_problems=exported["layout_problems"], preset=created["preset"])
-
 
 def rank(rows):
     for row in rows:
         row["score"] = None
+        row.pop("regression_guard_failed", None)
     eligible = [row for row in rows if row["export_ok"]]
     if not eligible:
-        raise LayoutError("No candidate passed export checks", code="NO_VALID_LAYOUT", details={"candidates": rows})
+        raise LayoutError(
+            "No candidate passed export checks",
+            code="NO_VALID_LAYOUT",
+            details={"candidates": rows},
+        )
     best_count = max(row["labels"] for row in eligible)
     for row in eligible:
-        row["penalties"]["lost_labels"] = round(20 * (best_count - row["labels"]) / max(1, best_count), 2)
-        row["score"] = round(max(0, 100 - sum(row["penalties"].values())), 2)
-    return max(eligible, key=lambda row: (not row["warnings"], row["score"]))
-
-
-def _repair(rows, title):
-    triggers = sorted({code for row in rows for code in row["warnings"]})
-    if not triggers:
-        return None
-    proposal = {"name": "repair", "triggers": triggers}
-    if (isinstance(title, str) and len(title) >= 12 and "\n" not in title
-            and ("text_overflow" in triggers or rows[0]["penalties"].get("font_reduction", 0) > 4)):
-        mid = len(title) // 2
-        breaks = [i for i, ch in enumerate(title) if ch.isspace() or "\u3400" <= ch <= "\u9fff"]
-        if breaks:
-            pos = min(breaks, key=lambda i: abs(i - mid) - (3 if title[i] in "与及和" else 0))
-            if len(title) / 4 < pos < len(title) * .75:
-                proposal["wrap"] = title[:pos].rstrip() + "\n" + title[pos:].lstrip()
-    if proposal.get("wrap") or {"layout_overlap", "legend_overflow"}.intersection(triggers):
-        return proposal
-    return None
-
-
-def _curated_alternative(baseline, design):
-    """Only move visible, unlocked furniture to a different corner."""
-    positions = baseline.get("visual", {}).get("positions", {})
-    moves = {}
-    for key, edge in (("north_arrow", "top"), ("legend", "bottom")):
-        if key in design or key not in positions:
-            continue
-        side = "left" if positions[key].endswith("right") else "right"
-        moves[key] = f"{edge}-{side}"
-    return dict(name="alternative", curated=True, **moves) if moves else None
-
-
-def review_page(report, target, title):
-    """Offline, relocatable visual comparison alongside the machine-readable audit."""
-    names = {"baseline": "基础版", "alternative": "备选版", "repair": "调整版", "visual": "留白优化版"}
-    reasons = {"balance": "视觉重心偏离较多", "blank_asymmetry": "两侧留白差异较大",
-               "proportions": "图饰比例偏离建议范围", "breathing_room": "图例周围空间较小",
-               "failed_export_checks": "导出检查未通过", "tie_prefer_earlier": "同分，优先保留较早方案",
-               "review_warnings": "存在审图提示", "unused_page": "图框占比较低",
-               "font_reduction": "字号缩减较多", "lost_labels": "保留注记较少",
-               "changed_cells": "改动像元较多", "warnings": "审图扣分较多",
-               "placement": "图例或指北针位置未满足偏好", "density": "内容密度异常",
-               "whitespace": "整页留白较多", "small_text": "小字过多", "hierarchy": "标题层级不足"}
-    words = {"top-left": "左上", "top-right": "右上", "bottom-left": "左下", "bottom-right": "右下",
-             "middle-right": "右侧", "middle-left": "左侧"}
-    cards = []
-    for row in report["candidates"]:
-        name = row["variant"]["name"]
-        selected = name == report["selected"]
-        status = "已选用" if selected else reasons[report["rejected_because"][name]]
-        score = "淘汰" if row["score"] is None else f'{row["score"]:.2f} 分'
-        image = ""
-        if row.get("preview"):
-            path = quote(Path(row["preview"]).relative_to(target.parent).as_posix())
-            project = quote(Path(row["project_path"]).relative_to(target.parent).as_posix())
-            image = f'<a href="{path}"><img src="{path}" alt="{names[name]}"></a><a href="{project}">候选工程</a>'
-        c = row.get("composition", {})
-        if c.get("center"):
-            x, y = c["center"]
-            lr, tb = c["blank_delta"]
-            image += (f'<p>重心（距左、距顶） {x:.1%}、{y:.1%}<br>留白差（左右、上下） {lr:+.1%}、{tb:+.1%}'
-                      f'<br>指北针占短边 {"、".join(f"{v:.1%}" for v in c["arrow_ratios"]) or "—"}'
-                      f'　标题字号比 {c.get("title_body_ratio") or "—"}</p>')
-        warnings = escape(" · ".join(row["warnings"]))
-        positions = row.get("visual", {}).get("positions", {})
-        if positions:
-            image += f'<p>指北针 {words.get(positions.get("north_arrow"), "—")}　图例 {words.get(positions.get("legend"), "图外")}</p>'
-        cards.append(f'<article class="{"chosen" if selected else ""}"><h2>{names[name]} ｜ {score}</h2>'
-                     f'<p>{status}</p>{image}<p>注记 {row.get("labels", "—")}　图框占比 '
-                     f'{row.get("frame_fraction", 0):.1%}</p><small>{warnings}</small></article>')
-    stem = quote(safe_filename(target.stem))
-    state = "需人工复核" if report["review_required"] else "导出检查通过"
-    clear = report["candidates"][0].get("visual", {}).get("clear_fraction", {})
-    fractions = "　".join(f"{words[k]} {value:.1%}" for k, value in clear.items())
-    audit = f"<p>基础版四角留白率（剔除图饰后采样）　{fractions}</p>" if fractions else ""
-    q = report["final"].get("print_quality", {})
-    if report.get("design"):
-        design = report["design"]
-        origin = {"request": "本次指定", "saved": "固定模板", "pinned": "个人设置", "learned": "反馈学习"}
-        labels = {"title_pt": "标题字号", "panel_pt": "分图字号", "legend_pt": "图例字号",
-                  "ramp": "分级色带", "stack_colors": "堆叠配色", "palette": "色带",
-                  "legend": "图例位置", "north_arrow": "指北针", "ticks": "刻度", "captions": "分图标题",
-                  "scale_fraction": "比例尺最大宽度占比", "arrow_fraction": "指北针与图框短边比例"}
-        rows = []
-        for key, value in design["values"].items():
-            source = origin.get(design["sources"].get(key), "模板或自动排版")
-            shown = " ".join(value) if isinstance(value, list) else str(value)
-            rows.append(f"<li>{labels[key]}　{escape(shown)}　{source}</li>")
-        if rows:
-            audit += "<details><summary>查看实际版式与偏好来源</summary><ul>" + "".join(rows) + "</ul></details>"
-    if "ink_fraction" in q:
-        audit += (f"<p>空白网格 {q['blank_tile_fraction']:.1%}　非白像素 {q['ink_fraction']:.1%}　"
-                  f"最小排版字号 {q.get('min_pt') or '—'} pt　标题与正文中位字号比 {q.get('title_body_ratio') or '—'}"
-                  f"　{'、'.join(reasons[k] for k in q['flags']) or '未触发版式提示'}</p>")
-    for fmt, group in report["final"].get("series", {}).items():
-        audit += (f"<p>{escape(fmt.upper())}　{group['panels']} 幅联排　图框最大偏差 {group['frame_error_mm']} mm"
-                  f"　共享注记最大偏移 {group['max_label_drift_mm']} mm　未匹配 {group['unmatched']} 组</p>")
-    for key in report["final"].get("unmet_preferences", []):
-        label = "指北针" if key == "north_arrow" else "图例"
-        audit += f"<p>{label}位置未满足指定偏好，请复核。</p>"
-    skipped = report.get("skipped_candidates") or []
-    if skipped:
-        skip_text = "；".join(
-            f"{names.get(item['name'], item['name'])}（{escape(str(item.get('reason', '')))}"
-            + (f" → {names.get(item['equivalent_to'], item['equivalent_to'])}" if item.get("equivalent_to") else "")
-            + "）"
-            for item in skipped
+        row["penalties"]["lost_labels"] = round(
+            20 * (best_count - row["labels"]) / max(1, best_count), 2
         )
-        audit += f"<p>渲染前跳过候选：{skip_text}</p>"
-    return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>候选图比较</title>
-<style>body{{background:#f2f5f5;color:#183442;max-width:1250px;margin:auto;padding:3%;font:16px/1.5 sans-serif}}
-main{{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px}}
-article{{background:white;padding:18px;border:2px solid #d5dfe1;border-radius:12px}}
-.chosen{{border-color:#008674}} img{{width:100%;height:45vh;object-fit:contain}} a{{color:#00695f}}
-small{{color:#924021}}h2{{font-size:19px}}</style>
-<h1>{escape(str(title or target.stem))}</h1>
-{audit}
-<p>{state}　{report['plan']['dpi']} DPI　最终注记 {report['final']['labels']} 条　
-<a href="{stem}.png">PNG</a>　<a href="{stem}.pdf">PDF</a>　<a href="{quote(target.name)}">QGIS 工程</a>　
-<a href="{quote(target.with_suffix('.quality.json').name)}">评分明细</a></p>
-<main>{''.join(cards)}</main><p>点击预览图可放大。预览采用 {report.get('preview_dpi') or report['plan']['dpi']} DPI。
-先排除未通过导出检查的候选，再优先选择无审图提示的方案。分数仅供本轮比较。
-请在正式使用前核对地理内容、色阶和注记位置。</p></html>"""
+        row["score"] = round(max(0, 100 - sum(row["penalties"].values())), 2)
+    baseline = next(
+        (
+            row
+            for row in eligible
+            if (row.get("variant") or {}).get("name") == "baseline"
+        ),
+        None,
+    )
+    contenders = []
+    for row in eligible:
+        variant = row.get("variant") or {}
+        if (
+            baseline is not None
+            and row is not baseline
+            and (variant.get("review85") or variant.get("name") == "repair")
+        ):
+            regressions = check_regression_guard(row, baseline)
+            if regressions:
+                row["regression_guard_failed"] = regressions
+                continue
+        contenders.append(row)
+    pool = contenders or eligible
+    return max(
+        pool,
+        key=lambda row: (
+            not row["warnings"],
+            not has_review85_defects(row),
+            row["score"],
+        ),
+    )
 
 
 def run(params, create):
@@ -364,277 +89,741 @@ def run(params, create):
     return execute(params, lambda: _render(params, create, decision))
 
 
-def _render(params, create, decision):
-    from . import turbo
-    from .visual_review import inspect_print, mismatches, suggest
+class _RenderSearch:
+    """Candidate and export state for one quality search."""
 
-    mode = params["quality_loop"].get("mode", "publication")
-    path = params.get("project_path") or params.get("output_path")
-    if not path:
-        _invalid("quality_loop needs project_path")
-    target = Path(path).expanduser().resolve().with_suffix(".qgz")
-    inputs = {_canonical(_layer_path(x)[0]) for x in params["layers"]}
-    outputs = [target.with_suffix(ext) for ext in (".qgz", ".qpt", ".quality.json", ".quality.html")]
-    outputs += [target.parent / (safe_filename(target.stem) + ext) for ext in (".png", ".pdf")]
-    if any(_canonical(p) in inputs for p in outputs):
-        _invalid("Quality loop output overlaps an input")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    base = {**params, "preset": decision["preset"], "project_path": str(target)}
-    base.pop("quality_loop")
-    if params["quality_loop"].get("reference_layout"):
-        base["_reference_layout"] = params["quality_loop"]["reference_layout"]
-    if "print_width_mm" in params["quality_loop"]:
-        base["_print_width"] = params["quality_loop"]["print_width_mm"]
-    curated = mode == "curated"
-    preview_dpi = min(decision["dpi"], 150) if curated else 180
-    if params["quality_loop"].get("paper_style"):
-        base["_paper_style"] = True
-    if params["quality_loop"].get("design"):
-        base["_design"] = {**base.get("_design", {}), **params["quality_loop"]["design"]}
-        base["layers"] = _revise_layers(base["layers"], base["_design"])
-    ranked = isinstance(base.get("map_statistics"), dict) and "ranked" in base["map_statistics"]
-    if curated and decision["purpose"] in ("regional", "statistics", "terrain") and not ranked:
-        base["_adaptive_furniture"] = True
-        base["_design"] = {**base.get("_design", {}), **decision["visual_feedback"]}
-    trial_layers = [{k: v for k, v in x.items() if k != "style_path"} if isinstance(x, dict) else x
-                    for x in base["layers"]]
-    library = load_presets()
-    rows = []
-    skipped = []
-    seen_signatures = {}
+    def __init__(self, params, create, decision):
+        from .visual_review import suggest
 
-    def record_skip(name, reason, *, equivalent_to=None):
+        self.params = params
+        self.create = create
+        self.decision = decision
+        self.mode = self.params["quality_loop"].get("mode", "publication")
+        self._prepare_project()
+        self.library = load_presets()
+        self.rows = []
+        self.skipped = []
+        self.seen_signatures = {}
+
+        # OGR may keep GeoPackages open after project.clear() on Windows. Keep the
+        # candidates editable and separate from the selected project's dependencies.
+        self.preview_dir = (
+            self.target.parent / (self.target.stem + "_candidates") / uuid4().hex[:10]
+        )
+        self.requested = self.decision["visual_feedback"]
+        if self.ranked and self.requested:
+            _invalid("ranked uses fixed map furniture")
+        self.direct_fast = self.ranked or (self.mode == "fast" and not self.requested)
+        curated_can_alt, self.curated_alt_skip = (
+            can_curated_have_alternative(self.decision, self.base, library=self.library)
+            if self.curated and not self.ranked
+            else (False, None)
+        )
+        self.curated_direct = self.curated and not self.ranked and not curated_can_alt
+        self.preferences = (
+            self.requested
+            if self.curated
+            else (suggest({}, self.requested) if self.requested else None)
+        )
+        self.locked = locked_options(self.params, self.decision)
+        self.original_title = self.base.get("title")
+        self.actual_preview_count = 0
+        self.review85_attempts = 0
+        self.final_regression_rejected = []
+        self.final = None
+        self.exported = None
+        self.checked = None
+
+    def _prepare_project(self):
+        path = self.params.get("project_path") or self.params.get("output_path")
+        if not path:
+            _invalid("quality_loop needs project_path")
+        self.target = Path(path).expanduser().resolve().with_suffix(".qgz")
+        inputs = {_canonical(_layer_path(x)[0]) for x in self.params["layers"]}
+        outputs = [
+            self.target.with_suffix(ext)
+            for ext in (".qgz", ".qpt", ".quality.json", ".quality.html")
+        ]
+        outputs += [
+            self.target.parent / (safe_filename(self.target.stem) + ext)
+            for ext in (".png", ".pdf")
+        ]
+        if any(_canonical(p) in inputs for p in outputs):
+            _invalid("Quality loop output overlaps an input")
+        self.target.parent.mkdir(parents=True, exist_ok=True)
+        self.base = {
+            **self.params,
+            "preset": self.decision["preset"],
+            "project_path": str(self.target),
+        }
+        self.base.pop("quality_loop")
+        if self.params["quality_loop"].get("reference_layout"):
+            self.base["_reference_layout"] = self.params["quality_loop"][
+                "reference_layout"
+            ]
+        if "print_width_mm" in self.params["quality_loop"]:
+            self.base["_print_width"] = self.params["quality_loop"]["print_width_mm"]
+        elif self.decision["column"] == "single" and (
+            str(self.decision["preset"]).startswith("journal_series_")
+            or self.params.get("map_statistics") is not None
+        ):
+            self.base["_print_width"] = 89
+        self.curated = self.mode == "curated"
+        self.preview_dpi = min(self.decision["dpi"], 150) if self.curated else 180
+        if self.params["quality_loop"].get("paper_style"):
+            self.base["_paper_style"] = True
+        if self.params["quality_loop"].get("design"):
+            self.base["_design"] = {
+                **self.base.get("_design", {}),
+                **self.params["quality_loop"]["design"],
+            }
+            self.base["layers"] = _revise_layers(
+                self.base["layers"], self.base["_design"]
+            )
+        self.ranked = (
+            isinstance(self.base.get("map_statistics"), dict)
+            and "ranked" in self.base["map_statistics"]
+        )
+        if not self.ranked:
+            self.base["_adaptive_layout"] = True
+        if (
+            self.curated
+            and self.decision["purpose"] in ("regional", "statistics", "terrain")
+            and not self.ranked
+        ):
+            self.base["_adaptive_furniture"] = True
+            self.base["_design"] = {
+                **self.base.get("_design", {}),
+                **self.decision["visual_feedback"],
+            }
+        self.trial_layers = [
+            {k: v for k, v in x.items() if k != "style_path"}
+            if isinstance(x, dict)
+            else x
+            for x in self.base["layers"]
+        ]
+
+    def record_skip(self, name, reason, *, equivalent_to=None):
         entry = {"name": name, "reason": reason}
         if equivalent_to:
             entry["equivalent_to"] = equivalent_to
-        skipped.append(entry)
+        self.skipped.append(entry)
 
-    # OGR may keep GeoPackages open after project.clear() on Windows. Keep the
-    # candidates editable and separate from the selected project's dependencies.
-    preview_dir = target.parent / (target.stem + "_candidates") / uuid4().hex[:10]
-    requested = decision["visual_feedback"]
-    if ranked and requested:
-        _invalid("ranked uses fixed map furniture")
-    direct_fast = ranked or (mode == "fast" and not requested)
-    curated_can_alt, curated_alt_skip = (
-        can_curated_have_alternative(decision, base, library=library)
-        if curated and not ranked
-        else (False, None)
-    )
-    curated_direct = curated and not ranked and not curated_can_alt
-    preferences = requested if curated else (suggest({}, requested) if requested else None)
-    actual_preview_count = 0
-    final = None
-    exported = None
-    checked = None
+    def _current_best_row(self):
+        eligible_rows = [r for r in self.rows if r.get("export_ok")]
+        if not eligible_rows:
+            return self.rows[0] if self.rows else None
+        base_row = next(
+            (
+                r
+                for r in eligible_rows
+                if (r.get("variant") or {}).get("name") == "baseline"
+            ),
+            None,
+        )
+        pool = [
+            r
+            for r in eligible_rows
+            if base_row is None
+            or r is base_row
+            or not check_regression_guard(r, base_row)
+        ] or eligible_rows
+        return max(
+            pool,
+            key=lambda r: (
+                not r.get("warnings"),
+                not has_review85_defects(r),
+                float((r.get("layout_review") or {}).get("score", 0.0)),
+                r.get("labels") or 0,
+            ),
+        )
 
-    if direct_fast:
-        skip_reason = "ranked_fixed_furniture" if ranked else "fast_direct"
-        for skip_name in (("alternative", "repair") if curated else ("alternative", "repair", "visual")):
-            record_skip(skip_name, skip_reason)
-    elif curated_direct:
-        record_skip("alternative", curated_alt_skip or "no_movable_furniture")
-        baseline_variant = {"name": "baseline"}
-        seen_signatures[candidate_signature(base, variant=None, library=library)] = "baseline"
-        final = create(base, None)
+    def _review85_improved(self, cand, ref):
+        c_lr = cand.get("layout_review") or {}
+        r_lr = ref.get("layout_review") or {}
+        if not (c_lr.get("available") and r_lr.get("available")):
+            return False
+        return (
+            int(c_lr.get("collision_count", 0)) < int(r_lr.get("collision_count", 0))
+            or len(c_lr.get("overflow") or []) < len(r_lr.get("overflow") or [])
+            or int(c_lr.get("missing_labels", 0)) < int(r_lr.get("missing_labels", 0))
+            or float(c_lr.get("score", 0.0)) > float(r_lr.get("score", 0.0))
+        )
+
+    def _trial(self, name, variant, *, review=False):
+        options = dict(
+            self.base,
+            layers=self.trial_layers,
+            project_path=str(self.preview_dir / f"{name}.qgz"),
+            export=dict(
+                formats=["png"],
+                dpi=self.preview_dpi,
+                output_dir=str(self.preview_dir),
+                filename=name,
+            ),
+        )
+        if "wrap" in variant:
+            options["title"] = variant["wrap"]
+        if review:
+            self.review85_attempts += 1
+        self.actual_preview_count += 1
+        try:
+            trial = self.create(options, None if name == "baseline" else variant)
+        except LayoutError as exc:
+            if not exc.code.startswith("EXPORT_"):
+                raise
+            self.rows.append(
+                dict(
+                    variant=variant,
+                    warnings={exc.code: 1},
+                    export_ok=False,
+                    penalties={},
+                    error=str(exc),
+                )
+            )
+            return None
+        return trial
+
+    def _run_review85_repairs(self, *, preserve_direct_baseline=False):
+        from .visual_review import inspect_print, mismatches
+
+        current_best = self._current_best_row()
+        if not current_best or not has_review85_defects(current_best):
+            return
+        baseline_row = next(
+            (
+                r
+                for r in self.rows
+                if (r.get("variant") or {}).get("name") == "baseline"
+            ),
+            None,
+        )
+        tried_actions = set()
+        preserved = False
+        for step in range(1, MAX_REVIEW85_REPAIRS + 1):
+            if not has_review85_defects(current_best):
+                break
+            proposal = propose_review85_repair(
+                current_best,
+                self.base,
+                self.locked,
+                step=step,
+                tried_actions=tried_actions,
+            )
+            if not proposal:
+                self.record_skip(
+                    f"review85_fix_{step}",
+                    "all_applicable_controls_locked"
+                    if self.locked
+                    else "no_applicable_review85_repair",
+                )
+                break
+            tried_actions.add(proposal["_action_key"])
+            sig = candidate_signature(self.base, variant=proposal, library=self.library)
+            if sig in self.seen_signatures:
+                self.record_skip(
+                    proposal["name"],
+                    "equivalent_layout_and_style",
+                    equivalent_to=self.seen_signatures[sig],
+                )
+                continue
+            self.seen_signatures[sig] = proposal["name"]
+            self.preview_dir.mkdir(parents=True, exist_ok=True)
+            if preserve_direct_baseline and not preserved and baseline_row is not None:
+                self._preserve_baseline(baseline_row)
+                preserved = True
+            trial = self._trial(proposal["name"], proposal, review=True)
+            if trial is None:
+                continue
+            row = assessment(trial, trial["export"])
+            if (
+                self.decision["purpose"] in ("regional", "terrain", "statistics")
+                and len(trial["layout"]["maps"]) == 1
+                and trial["layout"]["maps"][0]["north_arrow"].get("visible")
+            ):
+                evidence = inspect_print(trial, trial["export"])
+                row["visual"] = evidence
+                if self.preferences:
+                    missing = mismatches(evidence, self.preferences)
+                    row["penalties"]["placement"] = sum(
+                        12 if k in self.decision["visual_feedback"] else 3
+                        for k in missing
+                    )
+            candidate_row = {
+                **row,
+                "variant": proposal,
+                "preview": trial["export"]["exports"][0]["path"],
+                "project_path": trial["project_path"],
+            }
+            self.rows.append(candidate_row)
+            if candidate_row["export_ok"] and not check_regression_guard(
+                candidate_row, baseline_row
+            ):
+                if not has_review85_defects(candidate_row):
+                    current_best = candidate_row
+                    break
+                if self._review85_improved(candidate_row, current_best):
+                    current_best = candidate_row
+
+    def _preserve_baseline(self, baseline_row):
+        saved_base_png = self.preview_dir / "baseline.png"
+        saved_base_qgz = self.preview_dir / "baseline.qgz"
+        if not saved_base_png.exists() and Path(baseline_row["preview"]).is_file():
+            shutil.copy2(baseline_row["preview"], saved_base_png)
+        if not saved_base_qgz.exists() and Path(baseline_row["project_path"]).is_file():
+            shutil.copy2(baseline_row["project_path"], saved_base_qgz)
+        if saved_base_png.is_file():
+            baseline_row["preview"] = str(saved_base_png)
+        if saved_base_qgz.is_file():
+            baseline_row["project_path"] = str(saved_base_qgz)
+
+    def _export_final(self, variant):
+        from . import turbo
+
+        final = self.create(self.base, variant)
         # Re-open from disk to check that saved layer and layout bindings survived.
         turbo.set_loaded_project_sig(None)
-        exported = export_map(dict(project_path=str(target), layout_name=final["layout_name"],
-                                   output_dir=str(target.parent), filename=target.stem,
-                                   dpi=decision["dpi"], formats=["png", "pdf"]))
-        checked = assessment(final, exported)
-        baseline_row = {**checked, "variant": baseline_variant,
-                        "preview": exported["exports"][0]["path"], "project_path": final["project_path"]}
-        rows.append(baseline_row)
-        repair_variant = _repair(rows, base.get("title"))
+        exported = export_map(dict(
+            project_path=str(self.target), layout_name=final["layout_name"],
+            output_dir=str(self.target.parent), filename=self.target.stem,
+            dpi=self.decision["dpi"], formats=["png", "pdf"],
+        ))
+        return final, exported, assessment(final, exported)
+
+    def _curated(self):
+        self.record_skip("alternative", self.curated_alt_skip or "no_movable_furniture")
+        baseline_variant = {"name": "baseline"}
+        self.seen_signatures[
+            candidate_signature(self.base, variant=None, library=self.library)
+        ] = "baseline"
+        self.final, self.exported, self.checked = self._export_final(None)
+        baseline_row = {
+            **self.checked,
+            "variant": baseline_variant,
+            "preview": self.exported["exports"][0]["path"],
+            "project_path": self.final["project_path"],
+        }
+        self.rows.append(baseline_row)
+        repair_variant = _repair(self.rows, self.base.get("title"))
+        if repair_variant and self.locked:
+            repair_variant = {**repair_variant, "locked": sorted(self.locked)}
         if not repair_variant:
-            record_skip("repair", "no_applicable_repair" if checked["warnings"] else "no_repair_triggers")
-            if checked["export_ok"]:
-                rank(rows)
-            else:
-                rows[0]["score"] = None
+            self.record_skip(
+                "repair",
+                "no_applicable_repair"
+                if self.checked["warnings"]
+                else "no_repair_triggers",
+            )
         else:
-            repair_sig = candidate_signature(base, variant=repair_variant, library=library)
-            if repair_sig in seen_signatures:
-                record_skip("repair", "equivalent_layout_and_style", equivalent_to=seen_signatures[repair_sig])
-                if checked["export_ok"]:
-                    rank(rows)
-                else:
-                    rows[0]["score"] = None
+            repair_sig = candidate_signature(
+                self.base, variant=repair_variant, library=self.library
+            )
+            if repair_sig in self.seen_signatures:
+                self.record_skip(
+                    "repair",
+                    "equivalent_layout_and_style",
+                    equivalent_to=self.seen_signatures[repair_sig],
+                )
             else:
-                seen_signatures[repair_sig] = "repair"
-                preview_dir.mkdir(parents=True, exist_ok=True)
+                self.seen_signatures[repair_sig] = "repair"
+                self.preview_dir.mkdir(parents=True, exist_ok=True)
                 # Preserve baseline artifacts before repair may overwrite target.
-                saved_base_png = preview_dir / "baseline.png"
-                saved_base_qgz = preview_dir / "baseline.qgz"
-                shutil.copy2(exported["exports"][0]["path"], saved_base_png)
-                shutil.copy2(final["project_path"], saved_base_qgz)
+                saved_base_png = self.preview_dir / "baseline.png"
+                saved_base_qgz = self.preview_dir / "baseline.qgz"
+                shutil.copy2(self.exported["exports"][0]["path"], saved_base_png)
+                shutil.copy2(self.final["project_path"], saved_base_qgz)
                 baseline_row["preview"] = str(saved_base_png)
                 baseline_row["project_path"] = str(saved_base_qgz)
-                options = dict(base, layers=trial_layers, project_path=str(preview_dir / "repair.qgz"),
-                               export=dict(formats=["png"], dpi=preview_dpi, output_dir=str(preview_dir), filename="repair"))
-                if "wrap" in repair_variant:
-                    options["title"] = repair_variant["wrap"]
-                try:
-                    trial = create(options, repair_variant)
-                except LayoutError as exc:
-                    if not exc.code.startswith("EXPORT_"):
-                        raise
-                    rows.append(dict(variant=repair_variant, warnings={exc.code: 1}, export_ok=False,
-                                     penalties={}, error=str(exc)))
-                    actual_preview_count += 1
-                else:
+                trial = self._trial("repair", repair_variant)
+                if trial is not None:
                     row = assessment(trial, trial["export"])
-                    rows.append({**row, "variant": repair_variant,
+                    self.rows.append({**row, "variant": repair_variant,
                                  "preview": trial["export"]["exports"][0]["path"],
                                  "project_path": trial["project_path"]})
-                    actual_preview_count += 1
-                choice = rank(rows)["variant"]
-                if choice["name"] != "baseline":
-                    if "wrap" in choice:
-                        base["title"] = choice["wrap"]
-                    final = create(base, choice)
-                    turbo.set_loaded_project_sig(None)
-                    exported = export_map(dict(project_path=str(target), layout_name=final["layout_name"],
-                                               output_dir=str(target.parent), filename=target.stem,
-                                               dpi=decision["dpi"], formats=["png", "pdf"]))
-                    checked = assessment(final, exported)
-    else:
-        preview_dir.mkdir(parents=True)
-        if curated:
+        self._run_review85_repairs(preserve_direct_baseline=True)
+        if len(self.rows) > 1:
+            self.choice = rank(self.rows)["variant"]
+            if self.choice["name"] != "baseline":
+                if "wrap" in self.choice:
+                    self.base["title"] = self.choice["wrap"]
+                final_cand, exported_cand, checked_cand = self._export_final(
+                    self.choice
+                )
+                final_regs = (
+                    check_regression_guard(checked_cand, baseline_row)
+                    if self.choice.get("review85")
+                    else []
+                )
+                if final_regs:
+                    self.final_regression_rejected.append(
+                        {"name": self.choice["name"], "reasons": final_regs}
+                    )
+                    self.choice = baseline_row["variant"]
+                    if self.original_title is not None:
+                        self.base["title"] = self.original_title
+                    else:
+                        self.base.pop("title", None)
+                    self.final, self.exported, self.checked = self._export_final(None)
+                else:
+                    self.final, self.exported, self.checked = (
+                        final_cand,
+                        exported_cand,
+                        checked_cand,
+                    )
+        elif self.checked["export_ok"]:
+            rank(self.rows)
+        else:
+            self.rows[0]["score"] = None
+
+    def _assess_preview(self, trial, name, variant):
+        from .visual_review import inspect_print, mismatches, suggest
+
+        row = assessment(trial, trial["export"])
+        if (
+            self.decision["purpose"] in ("regional", "terrain", "statistics")
+            and len(trial["layout"]["maps"]) == 1
+            and trial["layout"]["maps"][0]["north_arrow"].get("visible")
+        ):
+            evidence = inspect_print(trial, trial["export"])
+            row["visual"] = evidence
+            if not self.curated and name == "baseline" and evidence["available"]:
+                proposed = suggest(evidence, self.requested)
+                if self.requested or mismatches(evidence, proposed):
+                    self.preferences = proposed
+            if self.preferences:
+                missing = mismatches(evidence, self.preferences)
+                row["penalties"]["placement"] = sum(
+                    12 if k in self.decision["visual_feedback"] else 3
+                    for k in missing
+                )
+        self.rows.append(
+            {
+                **row,
+                "variant": variant,
+                "preview": trial["export"]["exports"][0]["path"],
+                "project_path": trial["project_path"],
+            }
+        )
+        return row
+
+    def _previews(self):
+        from .visual_review import mismatches
+
+        self.preview_dir.mkdir(parents=True)
+        if self.curated:
             sequence = ("baseline", "alternative", "repair")
-        elif mode == "fast":
-            record_skip("alternative", "fast_mode_skips_alternative")
+        elif self.mode == "fast":
+            self.record_skip("alternative", "fast_mode_skips_alternative")
             sequence = ("baseline", "repair", "visual")
         else:
             sequence = ("baseline", "alternative", "repair", "visual")
         for idx, name in enumerate(sequence):
-            variant = _repair(rows, base.get("title")) if name == "repair" else {"name": name}
-            if curated and name == "alternative":
-                variant = _curated_alternative(rows[0], base.get("_design", {}))
+            variant = (
+                _repair(self.rows, self.base.get("title"))
+                if name == "repair"
+                else {"name": name}
+            )
+            if self.curated and name == "alternative":
+                variant = _curated_alternative(
+                    self.rows[0], self.base.get("_design", {})
+                )
                 if not variant:
-                    has_pos = bool(rows[0].get("visual", {}).get("positions"))
-                    record_skip("alternative", "furniture_locked_by_design" if has_pos else "no_movable_furniture")
+                    has_pos = bool(self.rows[0].get("visual", {}).get("positions"))
+                    self.record_skip(
+                        "alternative",
+                        "furniture_locked_by_design"
+                        if has_pos
+                        else "no_movable_furniture",
+                    )
                     continue
             if name == "repair" and not variant:
-                has_warn = any(row.get("warnings") for row in rows)
-                record_skip("repair", "no_applicable_repair" if has_warn else "no_repair_triggers")
+                has_warn = any(row.get("warnings") for row in self.rows)
+                self.record_skip(
+                    "repair",
+                    "no_applicable_repair" if has_warn else "no_repair_triggers",
+                )
                 continue
             if name == "visual":
-                if not preferences:
-                    record_skip("visual", "no_visual_preferences")
+                if not self.preferences:
+                    self.record_skip("visual", "no_visual_preferences")
                     break
-                variant["preferences"] = preferences
-                if rows[-1]["variant"].get("wrap"):
-                    variant["wrap"] = rows[-1]["variant"]["wrap"]
+                variant["preferences"] = self.preferences
+                if self.rows[-1]["variant"].get("wrap"):
+                    variant["wrap"] = self.rows[-1]["variant"]["wrap"]
             if not variant:
                 continue
-            sig = candidate_signature(base, variant=None if name == "baseline" else variant, library=library)
-            if sig in seen_signatures:
-                record_skip(name, "equivalent_layout_and_style", equivalent_to=seen_signatures[sig])
+            if name in ("alternative", "repair") and self.locked:
+                variant = {**variant, "locked": sorted(self.locked)}
+            sig = candidate_signature(
+                self.base,
+                variant=None if name == "baseline" else variant,
+                library=self.library,
+            )
+            if sig in self.seen_signatures:
+                self.record_skip(
+                    name,
+                    "equivalent_layout_and_style",
+                    equivalent_to=self.seen_signatures[sig],
+                )
                 continue
-            seen_signatures[sig] = name
-            options = dict(base, layers=trial_layers, project_path=str(preview_dir / f"{name}.qgz"),
-                           export=dict(formats=["png"], dpi=preview_dpi, output_dir=str(preview_dir), filename=name))
-            if "wrap" in variant:
-                options["title"] = variant["wrap"]
-            try:
-                trial = create(options, None if name == "baseline" else variant)
-            except LayoutError as exc:
-                if not exc.code.startswith("EXPORT_"):
-                    raise
-                rows.append(dict(variant=variant, warnings={exc.code: 1}, export_ok=False,
-                                 penalties={}, error=str(exc)))
-                actual_preview_count += 1
+            self.seen_signatures[sig] = name
+            trial = self._trial(name, variant)
+            if trial is None:
                 continue
-            actual_preview_count += 1
-            row = assessment(trial, trial["export"])
-            if (decision["purpose"] in ("regional", "terrain", "statistics") and len(trial["layout"]["maps"]) == 1
-                    and trial["layout"]["maps"][0]["north_arrow"].get("visible")):
-                evidence = inspect_print(trial, trial["export"])
-                row["visual"] = evidence
-                if not curated and name == "baseline" and evidence["available"]:
-                    proposed = suggest(evidence, requested)
-                    if requested or mismatches(evidence, proposed):
-                        preferences = proposed
-                if preferences:
-                    missing = mismatches(evidence, preferences)
-                    row["penalties"]["placement"] = sum(12 if k in decision["visual_feedback"] else 3 for k in missing)
-            rows.append({**row, "variant": variant, "preview": trial["export"]["exports"][0]["path"],
-                         "project_path": trial["project_path"]})
-            matched = (base.get("_design") and requested and row.get("visual", {}).get("available")
-                       and not mismatches(row["visual"], preferences or {}))
-            if (mode == "standard" and name == "baseline" and (not preferences or matched)
-                    and row["export_ok"] and not row["warnings"] and not row["layout_problems"]
-                    and not trial["export"]["review_required"] and not row["penalties"]["font_reduction"]
-                    and not row["print_quality"]["flags"] and row["frame_fraction"] >= .6):
+            row = self._assess_preview(trial, name, variant)
+            matched = (
+                self.base.get("_design")
+                and self.requested
+                and row.get("visual", {}).get("available")
+                and not mismatches(row["visual"], self.preferences or {})
+            )
+            if (
+                self.mode == "standard"
+                and name == "baseline"
+                and (not self.preferences or matched)
+                and row["export_ok"]
+                and not row["warnings"]
+                and not row["layout_problems"]
+                and not has_review85_defects(row)
+                and not trial["export"]["review_required"]
+                and not row["penalties"]["font_reduction"]
+                and not row["print_quality"]["flags"]
+                and row["frame_fraction"] >= 0.6
+            ):
                 for remaining in sequence[idx + 1:]:
-                    record_skip(remaining, "standard_early_exit")
+                    self.record_skip(remaining, "standard_early_exit")
                 break
-    if final is None:
-        choice = rank(rows)["variant"] if rows else {"name": "baseline"}
-        if "wrap" in choice:
-            base["title"] = choice["wrap"]
-        final = create(base, None if choice["name"] == "baseline" else choice)
-        # Re-open from disk to check that saved layer and layout bindings survived.
-        turbo.set_loaded_project_sig(None)
-        exported = export_map(dict(project_path=str(target), layout_name=final["layout_name"],
-                                   output_dir=str(target.parent), filename=target.stem,
-                                   dpi=decision["dpi"], formats=["png", "pdf"]))
-        checked = assessment(final, exported)
-        if direct_fast:
-            rows.append({**checked, "variant": choice, "preview": exported["exports"][0]["path"],
-                         "project_path": final["project_path"]})
-            if checked["export_ok"]:
-                rank(rows)
-            else:
-                rows[0]["score"] = None
-    else:
-        choice = next((row["variant"] for row in rows if row.get("score") is not None), rows[0]["variant"])
-        if len(rows) > 1:
-            choice = rank(rows)["variant"]
-    winner = next(row for row in rows if row["variant"] is choice)
-    if (preferences or base.get("_adaptive_furniture")) and len(final["layout"]["maps"]) == 1:
-        checked["visual"] = inspect_print(final, exported)
-    if base.get("_adaptive_furniture"):
-        for frame in final["layout"]["maps"]:
-            for key in ("north_arrow", "scale_bar"):
-                if frame[key].get("placement") in ("preset", "unverified"):
-                    checked["warnings"][key + "_clearance_unverified"] = 1
-    if any(frame.get("locator", {}).get("visible") is False for frame in final["layout"]["maps"]):
-        checked["warnings"]["locator_clearance_unverified"] = 1
-    checked["unmet_preferences"] = mismatches(checked.get("visual", {}), requested)
-    checked["lost_labels"] = max(0, winner["labels"] - checked["labels"])
-    if ranked:
-        checked["lost_labels"] = max(0, len(final["layout"]["ranked"]["rows"]) - checked["labels"])
-    checked["score"] = round(max(0, 100 - sum(checked["penalties"].values())), 2)
-    reasons = {}
-    for row in rows:
-        if row is winner:
-            continue
-        if not row["export_ok"]:
-            cause = "failed_export_checks"
-        elif row["warnings"] and not winner["warnings"]:
-            cause = "review_warnings"
-        elif row["score"] == winner["score"]:
-            cause = "tie_prefer_earlier"
+        self._run_review85_repairs(preserve_direct_baseline=False)
+
+    def _select(self):
+        if self.final is None:
+            self.choice = (
+                rank(self.rows)["variant"] if self.rows else {"name": "baseline"}
+            )
+            if "wrap" in self.choice:
+                self.base["title"] = self.choice["wrap"]
+            self.final, self.exported, self.checked = self._export_final(
+                None if self.choice["name"] == "baseline" else self.choice
+            )
+            baseline_preview = next(
+                (
+                    r
+                    for r in self.rows
+                    if (r.get("variant") or {}).get("name") == "baseline"
+                ),
+                None,
+            )
+            if self.choice.get("review85") and baseline_preview is not None:
+                final_regs = check_regression_guard(self.checked, baseline_preview)
+                if final_regs:
+                    self.final_regression_rejected.append(
+                        {"name": self.choice["name"], "reasons": final_regs}
+                    )
+                    self.choice = baseline_preview["variant"]
+                    if self.original_title is not None:
+                        self.base["title"] = self.original_title
+                    else:
+                        self.base.pop("title", None)
+                    self.final, self.exported, self.checked = self._export_final(None)
+            if self.direct_fast:
+                self.rows.append(
+                    {
+                        **self.checked,
+                        "variant": self.choice,
+                        "preview": self.exported["exports"][0]["path"],
+                        "project_path": self.final["project_path"],
+                    }
+                )
+                if self.checked["export_ok"]:
+                    rank(self.rows)
+                else:
+                    self.rows[0]["score"] = None
         else:
-            cause = max(row["penalties"], key=lambda k: row["penalties"][k] - winner["penalties"].get(k, 0))
-        reasons[row["variant"]["name"]] = cause
-    report = dict(plan=decision, mode=mode, preview_dpi=None if actual_preview_count == 0 else preview_dpi,
-                  preview_count=actual_preview_count, candidates=rows, skipped_candidates=skipped,
-                  selected=choice["name"], rejected_because=reasons, final=checked,
-                  review_required=bool(exported["review_required"] or checked["lost_labels"]
-                                       or any(k.endswith("_clearance_unverified") for k in checked["warnings"])
-                                       or checked["print_quality"]["flags"] or checked.get("unmet_preferences")))
-    if params.get("_preference_scope") and exported["ok"]:
-        from gismap_mcp.preferences import snapshot
-        report["design"] = snapshot(params, final, exported, checked)
-        final["preferences"] = report["design"]["sources"]
-    audit = target.with_suffix(".quality.json")
-    audit.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf8")
-    html = target.with_suffix(".quality.html")
-    html.write_text(review_page(report, target, params.get("title")), encoding="utf8")
-    final.update(export=exported, quality_loop=report, review_required=report["review_required"],
-                 ok=exported["ok"], quality_path=str(audit), comparison_path=str(html))
-    return final
+            if self.final_regression_rejected:
+                self.choice = next(
+                    (
+                        r["variant"]
+                        for r in self.rows
+                        if (r.get("variant") or {}).get("name") == "baseline"
+                    ),
+                    self.rows[0]["variant"],
+                )
+            else:
+                self.choice = next(
+                    (
+                        row["variant"]
+                        for row in self.rows
+                        if row.get("score") is not None
+                    ),
+                    self.rows[0]["variant"],
+                )
+                if len(self.rows) > 1:
+                    self.choice = rank(self.rows)["variant"]
+
+    def _auto_review(self):
+        baseline_candidate = next(
+            (
+                r
+                for r in self.rows
+                if (r.get("variant") or {}).get("name") == "baseline"
+            ),
+            None,
+        )
+        base_lr = (
+            (baseline_candidate or {}).get("layout_review")
+            if baseline_candidate
+            else None
+        )
+        final_lr = self.checked.get("layout_review")
+        base_lr_score = (
+            base_lr.get("score")
+            if isinstance(base_lr, dict) and base_lr.get("available")
+            else None
+        )
+        final_lr_score = (
+            final_lr.get("score")
+            if isinstance(final_lr, dict) and final_lr.get("available")
+            else None
+        )
+        auto_review = {
+            "enabled": not self.direct_fast,
+            "max_rounds": MAX_REVIEW85_REPAIRS,
+            "attempted_rounds": self.review85_attempts,
+            "locked_options": sorted(self.locked),
+            "baseline_score": base_lr_score,
+            "final_score": final_lr_score,
+            "improved": bool(
+                base_lr_score is not None
+                and final_lr_score is not None
+                and final_lr_score > base_lr_score
+            ),
+            "regression_rejected": [
+                {
+                    "name": r["variant"]["name"],
+                    "reasons": list(r["regression_guard_failed"]),
+                }
+                for r in self.rows
+                if r.get("regression_guard_failed")
+            ]
+            + self.final_regression_rejected,
+        }
+        return auto_review
+
+    def _report(self):
+        from .visual_review import inspect_print, mismatches
+
+        winner = next(row for row in self.rows if row["variant"] is self.choice)
+        if (self.preferences or self.base.get("_adaptive_furniture")) and len(
+            self.final["layout"]["maps"]
+        ) == 1:
+            self.checked["visual"] = inspect_print(self.final, self.exported)
+        if self.base.get("_adaptive_furniture"):
+            for frame in self.final["layout"]["maps"]:
+                for key in ("north_arrow", "scale_bar"):
+                    if frame[key].get("placement") in ("preset", "unverified"):
+                        self.checked["warnings"][key + "_clearance_unverified"] = 1
+        if any(
+            frame.get("locator", {}).get("visible") is False
+            for frame in self.final["layout"]["maps"]
+        ):
+            self.checked["warnings"]["locator_clearance_unverified"] = 1
+        self.checked["unmet_preferences"] = mismatches(
+            self.checked.get("visual", {}), self.requested
+        )
+        self.checked["lost_labels"] = max(0, winner["labels"] - self.checked["labels"])
+        if self.ranked:
+            self.checked["lost_labels"] = max(
+                0, len(self.final["layout"]["ranked"]["rows"]) - self.checked["labels"]
+            )
+        self.checked["score"] = round(
+            max(0, 100 - sum(self.checked["penalties"].values())), 2
+        )
+        reasons = {}
+        for row in self.rows:
+            if row is winner:
+                continue
+            if not row["export_ok"]:
+                cause = "failed_export_checks"
+            elif row.get("regression_guard_failed"):
+                cause = "regression_guard"
+            elif row["warnings"] and not winner["warnings"]:
+                cause = "review_warnings"
+            elif has_review85_defects(row) and not has_review85_defects(winner):
+                cause = "layout_review"
+            elif row["score"] == winner["score"]:
+                cause = "tie_prefer_earlier"
+            else:
+                cause = max(
+                    row["penalties"],
+                    key=lambda k: row["penalties"][k] - winner["penalties"].get(k, 0),
+                )
+            reasons[row["variant"]["name"]] = cause
+        auto_review = self._auto_review()
+        report = dict(
+            plan=self.decision,
+            mode=self.mode,
+            preview_dpi=None if self.actual_preview_count == 0 else self.preview_dpi,
+            preview_count=self.actual_preview_count,
+            candidates=self.rows,
+            skipped_candidates=self.skipped,
+            selected=self.choice["name"],
+            rejected_because=reasons,
+            final=self.checked,
+            auto_review=auto_review,
+            review_required=bool(
+                self.exported["review_required"]
+                or self.checked["lost_labels"]
+                or has_review85_defects(self.checked)
+                or any(
+                    k.endswith("_clearance_unverified")
+                    for k in self.checked["warnings"]
+                )
+                or self.checked["print_quality"]["flags"]
+                or self.checked.get("unmet_preferences")
+            ),
+        )
+        if self.params.get("_preference_scope") and self.exported["ok"]:
+            from gismap_mcp.preferences import snapshot
+
+            report["design"] = snapshot(
+                self.params, self.final, self.exported, self.checked
+            )
+            self.final["preferences"] = report["design"]["sources"]
+        audit = self.target.with_suffix(".quality.json")
+        audit.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2), encoding="utf8"
+        )
+        html = self.target.with_suffix(".quality.html")
+        html.write_text(
+            review_page(report, self.target, self.params.get("title")), encoding="utf8"
+        )
+        self.final.update(
+            export=self.exported,
+            quality_loop=report,
+            review_required=report["review_required"],
+            ok=self.exported["ok"],
+            quality_path=str(audit),
+            comparison_path=str(html),
+        )
+        return self.final
+
+    def run(self):
+        if self.direct_fast:
+            skip_reason = "ranked_fixed_furniture" if self.ranked else "fast_direct"
+            for skip_name in (
+                ("alternative", "repair")
+                if self.curated
+                else ("alternative", "repair", "visual")
+            ):
+                self.record_skip(skip_name, skip_reason)
+        elif self.curated_direct:
+            self._curated()
+        else:
+            self._previews()
+        self._select()
+        return self._report()
+
+
+
+def _render(params, create, decision):
+    return _RenderSearch(params, create, decision).run()

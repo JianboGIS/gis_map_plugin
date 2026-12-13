@@ -7,15 +7,23 @@ def typography(layout, title):
 
     sizes, heading = [], None
     for item in layout.items():
-        if not isinstance(item, QgsLayoutItemLabel) or not item.isVisible() or not item.text().strip():
+        if (
+            not isinstance(item, QgsLayoutItemLabel)
+            or not item.isVisible()
+            or not item.text().strip()
+        ):
             continue
         size = item.textFormat().size()
         if item.text() == title:
             heading = size
         elif size > 0:
             sizes.append(size)
-    return dict(min_pt=min(sizes, default=None), body_pt=median(sizes) if sizes else None,
-                title_pt=heading, text_count=len(sizes))
+    return dict(
+        min_pt=min(sizes, default=None),
+        body_pt=median(sizes) if sizes else None,
+        title_pt=heading,
+        text_count=len(sizes),
+    )
 
 
 def balance(tiles):
@@ -36,7 +44,9 @@ def balance(tiles):
         return {}
     x, y = x / (total*w), y / (total*h)
     lr, tb = 2*lr/(w*h), 2*tb/(w*h)
-    return dict(center=[round(x, 4), round(y, 4)], blank_delta=[round(lr, 4), round(tb, 4)])
+    return dict(
+        center=[round(x, 4), round(y, 4)], blank_delta=[round(lr, 4), round(tb, 4)]
+    )
 
 
 def composition(metrics, layout):
@@ -62,12 +72,20 @@ def composition(metrics, layout):
         x, y = metrics["center"]
         costs.update(balance=round(min(6, 32*((x-.5)**2+(y-.5)**2)**.5), 2),
                      blank_asymmetry=round(sum(map(abs, metrics["blank_delta"]))*4, 2))
-    return dict(arrow_ratios=ratios, clearance_mm=min(clearance, default=None),
-                **{k: metrics[k] for k in ("center", "blank_delta", "title_body_ratio") if k in metrics}), costs
+    return dict(
+        arrow_ratios=ratios,
+        clearance_mm=min(clearance, default=None),
+        **{
+            k: metrics[k]
+            for k in ("center", "blank_delta", "title_body_ratio")
+            if k in metrics
+        },
+    ), costs
 
 
 def distribution(path):
-    """12 x 16 tile coverage avoids treating white space between bars as empty panels."""
+    """12 x 16 tile coverage avoids treating white space between bars as empty
+    panels."""
     import numpy as np
     from qgis.PyQt.QtCore import QSize
     from qgis.PyQt.QtGui import QImage, QImageReader
@@ -81,8 +99,11 @@ def distribution(path):
     pixels = pixels.reshape(480, 640, 4)
     ink = (pixels[:, :, :3].min(axis=2) < 239) & (pixels[:, :, 3] > 32)
     tiles = ink.reshape(12, 40, 16, 40).mean(axis=(1, 3))
-    return dict(**balance(tiles), blank_tile_fraction=round(float((tiles < .015).mean()), 4),
-                ink_fraction=round(float(ink.mean()), 4))
+    return dict(
+        **balance(tiles),
+        blank_tile_fraction=round(float((tiles < 0.015).mean()), 4),
+        ink_fraction=round(float(ink.mean()), 4),
+    )
 
 
 def evaluate(metrics):

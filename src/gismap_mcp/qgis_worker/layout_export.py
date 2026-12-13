@@ -62,7 +62,9 @@ def _export_one(
         settings.dpi = int(dpi)
         result = exporter.exportToSvg(str(path), settings)
     else:  # normalized earlier
-        raise LayoutError(f"Unsupported format: {fmt}", code="UNSUPPORTED_EXPORT_FORMAT")
+        raise LayoutError(
+            f"Unsupported format: {fmt}", code="UNSUPPORTED_EXPORT_FORMAT"
+        )
     if result != QgsLayoutExporter.Success:
         raise LayoutError(
             f"QGIS layout export failed for {fmt} (status {result})",
@@ -118,11 +120,116 @@ def _read_layout_metadata(project_path: Path) -> dict[str, Any] | None:
     }
 
 
-def export_map(params: Mapping[str, Any], *, _retry_blank: bool = True) -> dict[str, Any]:
+def _open_export_layout(params, project_file, layout_name):
+    from .layout import _resolve_layout, load_qpt_layout
+    from qgis.core import QgsProject
+
+    project = QgsProject.instance()
+    if params.get("template_path") or not (
+        turbo.is_loaded_project_fresh(project_file)
+        and project.layoutManager().printLayouts()
+    ):
+        turbo.set_loaded_project_sig(None)
+        project.clear()
+        project.setFileName(str(project_file))
+        if not project.read(str(project_file)):
+            raise LayoutError(
+                f"Could not open QGIS project: {project_file}",
+                code="PROJECT_READ_ERROR",
+                details={"path": str(project_file)},
+            )
+        turbo.set_loaded_project_sig(project_file)
+    if not project.layoutManager().printLayouts():
+        # A .qgz can carry a layout saved through a template only; try to add
+        # the sibling .qpt when callers pass one explicitly.
+        template = params.get("template_path")
+        if template:
+            path = Path(str(template))
+            layout, _ = load_qpt_layout(
+                project, str(path), layout_name=str(layout_name or path.stem)
+            )
+            project.layoutManager().addLayout(layout)
+        else:
+            raise LayoutError(
+                "The project contains no print layouts and no template_path was given",
+                code="LAYOUT_NOT_FOUND",
+                details={"path": str(project_file)},
+            )
+
+    return _resolve_layout(layout_name)
+
+
+def _export_report(
+    params, project_file, layout, dpi, page_size, expected_pixels, exports, diagnostics
+):
+    from .layout import _layout_item_bounds
+
+    page_width_mm, page_height_mm = page_size
+    expected_width, expected_height = expected_pixels
+    items = _layout_item_bounds(
+        layout,
+        _PresetProxy(page_width_mm, page_height_mm),
+    )
+    layout_problems = [
+        f"{item['type']} '{item['id']}' extends outside the page"
+        for item in items
+        if not item.get("within_page", True)
+    ]
+    raster_ok = all(entry.get("ok") for entry in diagnostics)
+    primary_layout_review = None
+    for fmt_pref in ("png", None):
+        for entry in exports:
+            if fmt_pref is not None and entry.get("format") != fmt_pref:
+                continue
+            lr = (entry.get("review") or {}).get("layout_review")
+            if isinstance(lr, dict):
+                primary_layout_review = lr
+                break
+        if primary_layout_review is not None:
+            break
+    layout_review_issues = bool(
+        primary_layout_review
+        and primary_layout_review.get("available")
+        and (
+            int(primary_layout_review.get("collision_count", 0)) > 0
+            or bool(primary_layout_review.get("overflow"))
+            or int(primary_layout_review.get("missing_labels", 0)) > 0
+        )
+    )
+    report = {
+        "project_path": str(project_file),
+        "layout_name": layout.name(),
+        "dpi": dpi,
+        "page_mm": {"width": page_width_mm, "height": page_height_mm},
+        "expected_pixels": {"width": expected_width, "height": expected_height},
+        "exports": exports,
+        "diagnostics": diagnostics,
+        "layout_items": items,
+        "layout_problems": layout_problems,
+        "layout_review": primary_layout_review,
+        "layout_ok": not layout_problems,
+        "raster_checks_ok": raster_ok,
+        "review_required": bool(layout_problems)
+        or not raster_ok
+        or layout_review_issues
+        or any(entry["review"]["warnings"] for entry in exports),
+        "ok": bool(exports) and raster_ok and not layout_problems,
+        "project_metadata": _read_layout_metadata(project_file),
+        "pdf_vector_text": bool(params.get("pdf_vector_text", True)),
+    }
+    if params.get("include_png_base64"):
+        # Reserved for future preview support; deliberately not implemented to
+        # keep worker frames small.
+        report["png_base64_supported"] = False
+    return report
+
+
+def export_map(
+    params: Mapping[str, Any], *, _retry_blank: bool = True
+) -> dict[str, Any]:
     """Worker action ``export_map``: export a named layout with diagnostics."""
 
-    from .layout import _resolve_layout, _layout_item_bounds, load_qpt_layout, _canonical
-    from qgis.core import QgsProject
+    from .layout import _canonical
 
     project_path = params.get("project_path")
     if not project_path:
@@ -145,40 +252,17 @@ def export_map(params: Mapping[str, Any], *, _retry_blank: bool = True) -> dict[
     output_dir = params.get("output_dir")
     layout_name = params.get("layout_name")
 
-    project = QgsProject.instance()
-    if params.get("template_path") or not (
-        turbo.is_loaded_project_fresh(project_file) and project.layoutManager().printLayouts()
-    ):
-        turbo.set_loaded_project_sig(None)
-        project.clear()
-        project.setFileName(str(project_file))
-        if not project.read(str(project_file)):
-            raise LayoutError(
-                f"Could not open QGIS project: {project_file}",
-                code="PROJECT_READ_ERROR",
-                details={"path": str(project_file)},
-            )
-        turbo.set_loaded_project_sig(project_file)
-    if not project.layoutManager().printLayouts():
-        # A .qgz can carry a layout saved through a template only; try to add
-        # the sibling .qpt when callers pass one explicitly.
-        template = params.get("template_path")
-        if template:
-            path = Path(str(template))
-            layout, _ = load_qpt_layout(project, str(path), layout_name=str(layout_name or path.stem))
-            project.layoutManager().addLayout(layout)
-        else:
-            raise LayoutError(
-                "The project contains no print layouts and no template_path was given",
-                code="LAYOUT_NOT_FOUND",
-                details={"path": str(project_file)},
-            )
-
-    layout = _resolve_layout(layout_name)
+    layout = _open_export_layout(params, project_file, layout_name)
     page_width_mm, page_height_mm = _project_page_size(layout)
-    expected_width, expected_height = expected_pixel_size(page_width_mm, page_height_mm, dpi)
+    expected_width, expected_height = expected_pixel_size(
+        page_width_mm, page_height_mm, dpi
+    )
 
-    target_dir = Path(str(output_dir)).expanduser() if output_dir else project_file.parent / "exports"
+    target_dir = (
+        Path(str(output_dir)).expanduser()
+        if output_dir
+        else project_file.parent / "exports"
+    )
     target_dir.mkdir(parents=True, exist_ok=True)
     stem = safe_filename(params.get("filename") or layout.name())
     exports: list[dict[str, Any]] = []
@@ -210,7 +294,9 @@ def export_map(params: Mapping[str, Any], *, _retry_blank: bool = True) -> dict[
                 white = round(1 - image_diagnostics["non_white_fraction"], 5)
                 entry["review"]["white_fraction"] = white
                 if white > .9:
-                    entry["review"]["warnings"].append({"code": "high_whitespace", "fraction": white})
+                    entry["review"]["warnings"].append(
+                        {"code": "high_whitespace", "fraction": white}
+                    )
             if _retry_blank and image_diagnostics.get("blank"):
                 turbo.set_loaded_project_sig(None)
                 retry = export_map(params, _retry_blank=False)
@@ -227,40 +313,11 @@ def export_map(params: Mapping[str, Any], *, _retry_blank: bool = True) -> dict[
                 }
             )
 
-    items = _layout_item_bounds(
-        layout,
-        _PresetProxy(page_width_mm, page_height_mm),
+    return _export_report(
+        params, project_file, layout, dpi,
+        (page_width_mm, page_height_mm), (expected_width, expected_height),
+        exports, diagnostics,
     )
-    layout_problems = [
-        f"{item['type']} '{item['id']}' extends outside the page"
-        for item in items
-        if not item.get("within_page", True)
-    ]
-    raster_ok = all(entry.get("ok") for entry in diagnostics)
-    report = {
-        "project_path": str(project_file),
-        "layout_name": layout.name(),
-        "dpi": dpi,
-        "page_mm": {"width": page_width_mm, "height": page_height_mm},
-        "expected_pixels": {"width": expected_width, "height": expected_height},
-        "exports": exports,
-        "diagnostics": diagnostics,
-        "layout_items": items,
-        "layout_problems": layout_problems,
-        "layout_ok": not layout_problems,
-        "raster_checks_ok": raster_ok,
-        "review_required": bool(layout_problems) or not raster_ok or any(
-            entry["review"]["warnings"] for entry in exports
-        ),
-        "ok": bool(exports) and raster_ok and not layout_problems,
-        "project_metadata": _read_layout_metadata(project_file),
-        "pdf_vector_text": bool(params.get("pdf_vector_text", True)),
-    }
-    if params.get("include_png_base64"):
-        # Reserved for future preview support; deliberately not implemented to
-        # keep worker frames small.
-        report["png_base64_supported"] = False
-    return report
 
 
 class _PresetProxy:
@@ -337,7 +394,11 @@ def inspect_png(path: Path, *, expected_width: int | None = None,
         problems.append(f"width {width}px != expected {expected_width}px")
     if expected_height is not None and abs(height - expected_height) > tolerance_px:
         problems.append(f"height {height}px != expected {expected_height}px")
-    blank = bool(problems) and unique < MIN_IMAGE_UNIQUE_COLORS or ink_fraction < MIN_INK_FRACTION
+    blank = (
+        bool(problems)
+        and unique < MIN_IMAGE_UNIQUE_COLORS
+        or ink_fraction < MIN_INK_FRACTION
+    )
     diagnostics.update(
         {
             "readable": True,

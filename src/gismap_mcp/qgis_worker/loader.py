@@ -97,7 +97,9 @@ def normalize_encoding(cpg_value: str | None) -> str | None:
     if upper in aliases:
         return aliases[upper]
 
-    candidate = "cp" + upper[2:] if upper.startswith("CP") and upper[2:].isdigit() else label
+    candidate = (
+        "cp" + upper[2:] if upper.startswith("CP") and upper[2:].isdigit() else label
+    )
     try:
         codecs.lookup(candidate)
     except LookupError:
@@ -195,7 +197,9 @@ def _load_vector(path: Path, encoding: str | None):
         )
 
     if encoding:
-        current = (layer.dataProvider().encoding() if layer.dataProvider() else "") or ""
+        current = (
+            layer.dataProvider().encoding() if layer.dataProvider() else ""
+        ) or ""
         if current.upper() != encoding.upper():
             try:
                 layer.setProviderEncoding(encoding)
@@ -223,7 +227,9 @@ def _load_raster(path: Path):
     return layer
 
 
-def load_layer(path: str | os.PathLike[str], *, layer_name: str | None = None) -> LoadedLayer:
+def load_layer(
+    path: str | os.PathLike[str], *, layer_name: str | None = None
+) -> LoadedLayer:
     """Load a vector or raster layer read-only."""
 
     resolved = Path(path).expanduser()

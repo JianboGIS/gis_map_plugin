@@ -71,7 +71,11 @@ def _lab_to_rgb(lab: Sequence[float]) -> tuple[float, float, float]:
 
     lightness, a, b = lab
     fy = (lightness + 16) / 116
-    x, y, z = 0.95047 * inverse(fy + a / 500), inverse(fy), 1.08883 * inverse(fy - b / 200)
+    x, y, z = (
+        0.95047 * inverse(fy + a / 500),
+        inverse(fy),
+        1.08883 * inverse(fy - b / 200),
+    )
     return (
         encode(3.2404542 * x - 1.5371385 * y - 0.4985314 * z),
         encode(-0.969266 * x + 1.8760108 * y + 0.041556 * z),
@@ -79,12 +83,16 @@ def _lab_to_rgb(lab: Sequence[float]) -> tuple[float, float, float]:
     )
 
 
-def interpolate_palette(colors: Sequence[str], count: int, *, space: str = "rgb") -> list[str]:
+def interpolate_palette(
+    colors: Sequence[str], count: int, *, space: str = "rgb"
+) -> list[str]:
     """Sample ordered stops, retaining Qt alpha and exact anchor colors."""
     from .color_spaces import mix_oklch, to_oklch
 
     if space not in ("rgb", "cielab", "oklch"):
-        raise StylingError("color_space must be rgb, cielab or oklch", code="INVALID_PARAMETER")
+        raise StylingError(
+            "color_space must be rgb, cielab or oklch", code="INVALID_PARAMETER"
+        )
     if type(count) is not int or count <= 0:
         raise StylingError("count must be positive", code="INVALID_PARAMETER")
     rgb = [hex_to_rgb(c) for c in colors]
@@ -96,11 +104,13 @@ def interpolate_palette(colors: Sequence[str], count: int, *, space: str = "rgb"
     palette = list(map(convert, rgb))
     result = []
     for index in range(count):
-        position = (index * (len(rgb) - 1) / (count - 1) if count > 1 else len(rgb) // 2)
+        position = index * (len(rgb) - 1) / (count - 1) if count > 1 else len(rgb) // 2
         i = int(position)
         t = position - i
         if not t:
-            result.append("#" + raw[i].upper() if len(raw[i]) == 8 else rgb_to_hex(rgb[i]))
+            result.append(
+                "#" + raw[i].upper() if len(raw[i]) == 8 else rgb_to_hex(rgb[i])
+            )
             continue
         left, right = palette[i:i + 2]
         if space == "oklch":
@@ -120,13 +130,17 @@ def interpolate_palette(colors: Sequence[str], count: int, *, space: str = "rgb"
 def _ordered_colors(palette, count, space, *, discrete=False):
     kind = palette.kind.lower()
     if kind in ("categorical", "qualitative", "nominal"):
-        raise StylingError("Use categorized or paletted for nominal colors", code="INVALID_PALETTE")
+        raise StylingError(
+            "Use categorized or paletted for nominal colors", code="INVALID_PALETTE"
+        )
     colors = palette.colors
     cyclic = kind in ("cyclic", "circular")
     if cyclic and colors and colors[0] != colors[-1]:
         colors = (*colors, colors[0])
     # Discrete angular classes must not repeat the first class at the seam.
-    return interpolate_palette(colors, count + int(cyclic and discrete), space=space)[:count]
+    return interpolate_palette(colors, count + int(cyclic and discrete), space=space)[
+        :count
+    ]
 
 
 def categorical_colors(colors: Sequence[str], count: int) -> list[str]:
@@ -162,7 +176,10 @@ def _dedupe_breaks(breaks: Iterable[float], last: float) -> list[float]:
     if not ordered:
         ordered = [0.0, float(last)]
     elif len(ordered) < 2:
-        ordered = [ordered[0], float(last) if float(last) > ordered[0] else ordered[0] + 1.0]
+        ordered = [
+            ordered[0],
+            float(last) if float(last) > ordered[0] else ordered[0] + 1.0,
+        ]
     return ordered
 
 
@@ -315,10 +332,15 @@ def _jenks_numpy(sample, classes, np):
 def _downsample(sorted_values: Sequence[float], limit: int) -> list[float]:
     if len(sorted_values) <= limit:
         return list(sorted_values)
-    return [sorted_values[index * (len(sorted_values) - 1) // (limit - 1)] for index in range(limit)]
+    return [
+        sorted_values[index * (len(sorted_values) - 1) // (limit - 1)]
+        for index in range(limit)
+    ]
 
 
-def _segment_cost(prefix: Sequence[float], prefix_sq: Sequence[float], start: int, end: int) -> float:
+def _segment_cost(
+    prefix: Sequence[float], prefix_sq: Sequence[float], start: int, end: int
+) -> float:
     count = end - start + 1
     if count <= 0:
         return 0.0
@@ -356,7 +378,9 @@ def compute_breaks(
         return pretty_breaks(values, classes)
     if normalised in {"custom", "manual"}:
         if not breaks:
-            raise StylingError("custom classification requires breaks", code="INVALID_BREAKS")
+            raise StylingError(
+                "custom classification requires breaks", code="INVALID_BREAKS"
+            )
         return custom_breaks(values, breaks)
     raise StylingError(
         f"Unsupported graduated mode: {mode}",
@@ -399,7 +423,11 @@ def normalize_paletted_classes(
     if isinstance(classes_spec, Mapping):
         for raw_val, entry in classes_spec.items():
             try:
-                num = int(raw_val) if str(raw_val).lstrip("-").isdigit() else float(raw_val)
+                num = (
+                    int(raw_val)
+                    if str(raw_val).lstrip("-").isdigit()
+                    else float(raw_val)
+                )
             except (TypeError, ValueError) as exc:
                 raise StylingError(
                     f"Paletted class key must be numeric: {raw_val!r}",
@@ -409,7 +437,9 @@ def normalize_paletted_classes(
                 raw_entries.append((num, entry.get("color"), entry.get("label")))
             else:
                 raw_entries.append((num, None, None if entry is None else str(entry)))
-    elif isinstance(classes_spec, Sequence) and not isinstance(classes_spec, (str, bytes)):
+    elif isinstance(classes_spec, Sequence) and not isinstance(
+        classes_spec, (str, bytes)
+    ):
         for item in classes_spec:
             if isinstance(item, Mapping):
                 if item.get("value") is None:
@@ -418,17 +448,31 @@ def normalize_paletted_classes(
                         code="INVALID_PARAMETER",
                     )
                 raw_val = item["value"]
-                num = int(raw_val) if isinstance(raw_val, bool) or str(raw_val).lstrip("-").isdigit() else float(raw_val)
+                num = (
+                    int(raw_val)
+                    if isinstance(raw_val, bool) or str(raw_val).lstrip("-").isdigit()
+                    else float(raw_val)
+                )
                 raw_entries.append(
                     (
-                        int(raw_val) if isinstance(raw_val, int) and not isinstance(raw_val, bool) else num,
+                        int(raw_val)
+                        if isinstance(raw_val, int) and not isinstance(raw_val, bool)
+                        else num,
                         item.get("color"),
                         item.get("label"),
                     )
                 )
-            elif isinstance(item, Sequence) and not isinstance(item, (str, bytes)) and len(item) >= 2:
+            elif (
+                isinstance(item, Sequence)
+                and not isinstance(item, (str, bytes))
+                and len(item) >= 2
+            ):
                 raw_val = item[0]
-                num = int(raw_val) if str(raw_val).lstrip("-").isdigit() else float(raw_val)
+                num = (
+                    int(raw_val)
+                    if str(raw_val).lstrip("-").isdigit()
+                    else float(raw_val)
+                )
                 color = None if item[1] is None else str(item[1])
                 label = str(item[2]) if len(item) >= 3 and item[2] is not None else None
                 raw_entries.append((num, color, label))

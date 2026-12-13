@@ -606,7 +606,8 @@ def write_vector_mem_or_disk(mem: MemVector, output: str | Path) -> dict[str, An
     if driver is None:
         raise ValueError(f"Unsupported fast vector format: {suffix}")
     gdf = mem.gdf
-    # GeoPackage preserves mixed single/multi geometry cleanly; FlatGeobuf wants uniform or Unknown
+    # GeoPackage preserves mixed single/multi geometry cleanly; FlatGeobuf wants
+    # uniform or Unknown
     with GDAL_IO_LOCK:
         pyogrio.write_dataframe(gdf, str(out_path), driver=driver)
     if len(gdf) <= 100000:
