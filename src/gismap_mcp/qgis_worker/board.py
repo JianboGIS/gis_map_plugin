@@ -23,8 +23,9 @@ def validate(board):
         or any(k not in ("summary", "bars", "workflow", *PLOTS) for k in order)
         or len(set(order)) != len(order)
     ):
+        allowed_names = ", ".join(("summary", "bars", "workflow", *PLOTS))
         raise ValueError(
-            "Choose unique board modules from summary, bars, workflow, histogram, scatter, box, error, time"
+            f"Choose unique board modules from {allowed_names}"
         )
     if board.get("placement") not in ("right", "bottom"):
         raise ValueError("Choose right or bottom for the analysis board")
@@ -83,9 +84,9 @@ def _estimate_label_width_mm(label: str) -> float:
 def bars_label_width(classes, span: float, separate_bars: bool) -> float:
     """Compute a balanced class-label column width in millimetres."""
     if separate_bars:
-        return max(16.0, span - 30.0)
+        return round(max(16.0, span - 32.5), 2)
     widest = max((_estimate_label_width_mm(c.get("label", "")) for c in classes), default=12.0)
-    return round(max(15.0, min(24.0, span * 0.34, widest + 2.4)), 2)
+    return round(max(15.0, min(24.0, span * 0.32, widest + 2.4)), 2)
 
 
 def draw(layout, preset, rect, summary, config):
@@ -106,29 +107,43 @@ def draw(layout, preset, rect, summary, config):
     heading_pt = float(preset.panel_label_pt or (8.0 if compact_page else 8.5))
     body_pt = (6.8 if en else 6.6) if compact_page else 7.0
     header_pt = 6.4 if compact_page else 6.8
-    stack = not side and width < 55 * len(order) + 6
-    gap = 5.0 if side else (3.5 if stack else 6.0)
-    x, y = (width + 1, rect["y_mm"]) if side else (6, height - 3.5)
-    span = (
-        RAIL - 7
-        if side
-        else width - 12
-        if stack
-        else (width - 12 - gap * (len(order) - 1)) / len(order)
-    )
+    if side:
+        grid_cols = 1
+        gap = 5.0
+        row_gap = 5.0
+        x0, y0 = width + 1, rect["y_mm"]
+        span = RAIL - 7
+    elif width >= 55 * len(order) + 6:
+        grid_cols = len(order)
+        gap = 6.0
+        row_gap = 4.5
+        x0, y0 = 6.0, height - 3.5
+        span = (width - 12.0 - gap * (grid_cols - 1)) / grid_cols
+    elif width >= 116.0 and len(order) >= 3:
+        grid_cols = 2
+        gap = 5.5
+        row_gap = 4.5
+        x0, y0 = 6.0, height - 3.5
+        span = (width - 12.0 - gap) / 2.0
+    else:
+        grid_cols = 1
+        gap = 3.5
+        row_gap = 3.5
+        x0, y0 = 6.0, height - 3.5
+        span = width - 12.0
     ncols = 2 if span >= 73 and all(len(s) <= 12 for s in steps) else 1
     separate_bars = span < 65
     row = 7.4 if separate_bars else 5.5
     heights = {
-        "summary": 30.0,
+        "summary": 31.0,
         "bars": (11.5 if separate_bars else 10.5) + row * len(classes),
         "workflow": 7.0 + row * ((len(steps) + ncols - 1) // ncols),
     }
-    heights.update({k: 46.0 for k in PLOTS})
+    heights.update({k: 48.0 for k in PLOTS})
     if side:
         width += RAIL
         spare = (
-            rect["height_mm"] - sum(heights[k] for k in order) - gap * (len(order) - 1)
+            rect["height_mm"] - sum(heights[k] for k in order) - row_gap * (len(order) - 1)
         )
         if spare > 0:
             if "bars" in order and classes:
@@ -142,16 +157,16 @@ def draw(layout, preset, rect, summary, config):
                 per = min(34.0, spare / len(flexible))
                 for k in flexible:
                     heights[k] += per
-    if stack or side:
-        bottom = y + sum(heights[k] for k in order) + gap * (len(order) - 1)
-    else:
-        bottom = y + max(heights[k] for k in order)
+    rows_order = [order[i : i + grid_cols] for i in range(0, len(order), grid_cols)]
+    row_heights = [max(heights[k] for k in row_keys) for row_keys in rows_order]
+    bottom = y0 + sum(row_heights) + row_gap * max(0, len(row_heights) - 1)
     bottom_margin = 5.5 if side else 4.5
     height = max(height, bottom + bottom_margin)
     if height > 400:
         raise ValueError("Too many classes or modules for this board")
     layout.pageCollection().pages()[0].setPageSize(_size(width, height))
     sections = []
+    x, y = x0, y0
 
     def text(value, dx, dy, wide, pt=None, bold=False, align="left", color=ink):
         size_pt = body_pt if pt is None else pt
@@ -185,7 +200,11 @@ def draw(layout, preset, rect, summary, config):
         "workflow": "Methods" if en else "分析流程",
     }
     for index, key in enumerate(order):
-        high = heights[key]
+        row_idx = index // grid_cols
+        col_idx = index % grid_cols
+        x = x0 + col_idx * (span + gap)
+        y = y0 + sum(row_heights[:row_idx]) + row_gap * row_idx
+        high = row_heights[row_idx] if (grid_cols > 1 and key in PLOTS) else heights[key]
         panel = f"({chr(98 + index)})"
         section = {
             "module": key,
@@ -207,11 +226,11 @@ def draw(layout, preset, rect, summary, config):
                 5,
                 span,
             )
-            base = high - 5
+            base = high - 5.4
             if peak > 0:
                 pts = [(x, y + base)]
                 for i, val in enumerate(series):
-                    py = y + base - (base - 11) * val / peak
+                    py = y + base - (base - 11.2) * val / peak
                     pts.extend(
                         [
                             (x + span * i / len(series), py),
@@ -220,18 +239,20 @@ def draw(layout, preset, rect, summary, config):
                     )
                 _polygon(layout, "Eastings", [*pts, (x + span, y + base)], accent)
             rule("axis", 0, base, span, 0.2, ink)
-            text("W", 0, base + 0.6, 6)
-            text("E", span - 6, base + 0.6, 6, align="right")
+            foot_pt = 6.3 if span < 56.0 else body_pt
+            text("W", 0, base + 0.7, 5, foot_pt)
+            text("E", span - 5, base + 0.7, 5, foot_pt, align="right")
             note = "Peak" if en else "峰值"
-            text(f"{note} {peak:.3g} km²", 6, base + 0.6, span - 12, align="center")
+            text(f"{note} {peak:.3g} km²", 5, base + 0.7, span - 10, foot_pt, align="center")
         elif key == "bars":
             label_width = bars_label_width(classes, span, separate_bars)
-            bar_max = span if separate_bars else max(10.0, span - 30.0 - label_width)
+            bar_x0 = 0.0 if separate_bars else label_width + 1.0
+            bar_max = span if separate_bars else max(10.0, span - 33.5 - label_width)
             text("Class" if en else "类别", 0, 5.0, label_width, header_pt, color=muted)
-            text("km²", span - 30, 5.0, 17, header_pt, align="right", color=muted)
-            text("%", span - 13, 5.0, 13, header_pt, align="right", color=muted)
+            text("km²", span - 31.5, 5.0, 17.5, header_pt, align="right", color=muted)
+            text("%", span - 12.5, 5.0, 12.5, header_pt, align="right", color=muted)
             rule("header", 0, 9.2, span, 0.2, "#99aab4")
-            max_pct = max(c["percent"] for c in classes)
+            max_pct = max((c["percent"] for c in classes), default=0.0)
             for i, c in enumerate(classes):
                 dy = 10.2 + row * i
                 text(c["label"], 0, dy, label_width)
@@ -241,12 +262,12 @@ def draw(layout, preset, rect, summary, config):
                     if length > 0:
                         rule(str(i), 0, dy + 3.9, length, 2.2, c["color"])
                 else:
-                    rule(f"track-{i}", label_width, dy + 0.7, bar_max, 2.4, track)
+                    rule(f"track-{i}", bar_x0, dy + 0.7, bar_max, 2.4, track)
                     if length > 0:
-                        rule(str(i), label_width, dy + 0.7, length, 2.4, c["color"])
+                        rule(str(i), bar_x0, dy + 0.7, length, 2.4, c["color"])
                 area = summary["area_km2"] * c["percent"] / 100
-                text(f"{area:,.2f}", span - 29, dy, 16, align="right")
-                text(f"{c['percent']:.2f}", span - 13, dy, 13, align="right")
+                text(f"{area:,.2f}", span - 31.5, dy, 17.5, align="right")
+                text(f"{c['percent']:.2f}", span - 12.5, dy, 12.5, align="right")
             rule("footer", 0, 10.2 + row * len(classes) + 0.4, span, 0.16, "#c8d5da")
         elif key == "workflow":
             for i, label in enumerate(steps):
@@ -257,10 +278,6 @@ def draw(layout, preset, rect, summary, config):
             plot = prepare_plot(key, config["plots"][key])
             section["plot"] = plot
             render_plot(layout, section, text, rule, _line, _polygon)
-        if side or stack:
-            y += high + gap
-        else:
-            x += span + gap
     summary["sections"] = sections
     return replace(
         preset,
