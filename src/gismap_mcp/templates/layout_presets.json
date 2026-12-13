@@ -49,7 +49,7 @@
       "page": {"width_mm": 182, "height_mm": 93, "orientation": "landscape"},
       "grid": {"visible": true, "frame": "interior_ticks", "frame_width_mm": 1.2,
                "frame_pen_mm": 0.18, "annotations": true, "annotation_margin_mm": 3.7,
-               "annotation_format": "custom", "annotation_expression": "concat(format_number(@grid_number, 0), '°')"},
+               "annotation_format": "custom", "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"},
       "columns": 3, "rows": 1, "map_gap_mm": 2,
       "map": {"extent_padding": 0.03, "shared_extent": true},
       "north_arrow": {"visible": true, "anchor": "top-left", "size_mm": 5.6, "margin_mm": 2},
@@ -64,7 +64,7 @@
       "page": {"width_mm": 182, "height_mm": 164, "orientation": "landscape"},
       "grid": {"visible": true, "frame": "interior_ticks", "frame_width_mm": 1.2,
                "frame_pen_mm": 0.18, "annotations": true, "annotation_margin_mm": 3.7,
-               "annotation_format": "custom", "annotation_expression": "concat(format_number(@grid_number, 0), '°')"},
+               "annotation_format": "custom", "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"},
       "columns": 3, "rows": 2, "map_gap_mm": 2,
       "map": {"extent_padding": 0.03, "shared_extent": true},
       "north_arrow": {"visible": true, "anchor": "top-left", "size_mm": 5.6, "margin_mm": 2},
@@ -79,7 +79,7 @@
       "page": {"width_mm": 182, "height_mm": 222, "orientation": "portrait"},
       "grid": {"visible": true, "frame": "interior_ticks", "frame_width_mm": 1.2,
                "frame_pen_mm": 0.18, "annotations": true, "annotation_margin_mm": 3.7,
-               "annotation_format": "custom", "annotation_expression": "concat(format_number(@grid_number, 0), '°')"},
+               "annotation_format": "custom", "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"},
       "columns": 2, "rows": 2, "map_gap_mm": 2,
       "map": {"extent_padding": 0.03, "shared_extent": true},
       "north_arrow": {"visible": true, "anchor": "top-left", "size_mm": 5.6, "margin_mm": 2},
@@ -94,7 +94,7 @@
       "page": {"width_mm": 182, "height_mm": 127, "orientation": "landscape"},
       "grid": {"visible": true, "frame": "interior_ticks", "frame_width_mm": 1.2,
                "frame_pen_mm": 0.18, "annotations": true, "annotation_margin_mm": 3.7,
-               "annotation_format": "custom", "annotation_expression": "concat(format_number(@grid_number, 0), '°')"},
+               "annotation_format": "custom", "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"},
       "columns": 2, "rows": 1, "map_gap_mm": 2,
       "map": {"extent_padding": 0.03, "shared_extent": true},
       "north_arrow": {"visible": true, "anchor": "top-left", "size_mm": 5.6, "margin_mm": 2},
@@ -237,7 +237,7 @@
         "frame_pen_mm": 0.15,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.2,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"
       },
       "footer": {
         "visible": false,
@@ -324,7 +324,7 @@
         "frame_pen_mm": 0.15,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.2,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"
       },
       "footer": {
         "visible": false,
@@ -417,7 +417,7 @@
         "frame_pen_mm": 0.15,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.2,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"
       },
       "footer": {
         "visible": false,
@@ -522,7 +522,7 @@
         "frame_pen_mm": 0.15,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.2,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"
       },
       "footer": {
         "visible": false,
@@ -609,7 +609,7 @@
         "frame_pen_mm": 0.15,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.2,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"
       },
       "footer": {
         "visible": false,
@@ -700,7 +700,7 @@
         "frame_pen_mm": 0.15,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.2,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"
       },
       "footer": {
         "visible": false,
@@ -790,7 +790,7 @@
         "frame_pen_mm": 0.15,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.2,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"
       },
       "footer": {
         "visible": false,
@@ -881,7 +881,7 @@
         "frame_pen_mm": 0.15,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.2,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"
       },
       "footer": {
         "visible": false,
@@ -972,7 +972,7 @@
         "frame_pen_mm": 0.15,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.2,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"
       },
       "footer": {
         "visible": false,
@@ -1063,7 +1063,7 @@
         "frame_pen_mm": 0.15,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.2,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"
       },
       "footer": {
         "visible": false,
@@ -1149,7 +1149,7 @@
         "frame_pen_mm": 0.15,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.2,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')"
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))"
       },
       "footer": {
         "visible": false,
@@ -1243,7 +1243,7 @@
         "frame_pen_mm": 0.12,
         "annotation_margin_mm": 4,
         "cross_length_mm": 1.1,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))",
         "cut": false,
         "annotation_sides": [
           "top",
@@ -1344,7 +1344,7 @@
         "frame_pen_mm": 0.12,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.1,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))",
         "cut": false,
         "annotation_sides": [
           "top",
@@ -1454,7 +1454,7 @@
         "frame_pen_mm": 0.12,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.1,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))",
         "cut": false,
         "annotation_sides": [
           "top",
@@ -1573,7 +1573,7 @@
         "frame_pen_mm": 0.12,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.1,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))",
         "cut": false,
         "annotation_sides": [
           "top",
@@ -1689,7 +1689,7 @@
         "frame_pen_mm": 0.12,
         "annotation_margin_mm": 4,
         "cross_length_mm": 1.1,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))",
         "cut": false,
         "annotation_sides": [
           "top",
@@ -1790,7 +1790,7 @@
         "frame_pen_mm": 0.12,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.1,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))",
         "cut": false,
         "annotation_sides": [
           "top",
@@ -1909,7 +1909,7 @@
         "frame_pen_mm": 0.12,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.1,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))",
         "cut": false,
         "annotation_sides": [
           "top",
@@ -2022,7 +2022,7 @@
         "frame_pen_mm": 0.12,
         "annotation_margin_mm": 4,
         "cross_length_mm": 1.1,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))",
         "cut": false,
         "annotation_sides": [
           "top",
@@ -2132,7 +2132,7 @@
         "frame_pen_mm": 0.12,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.1,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))",
         "cut": false,
         "annotation_sides": [
           "top",
@@ -2244,7 +2244,7 @@
         "frame_pen_mm": 0.12,
         "annotation_margin_mm": 4.5,
         "cross_length_mm": 1.1,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))",
         "cut": false,
         "annotation_sides": [
           "top",
@@ -2363,7 +2363,7 @@
         "frame_pen_mm": 0.24,
         "annotation_margin_mm": 4.2,
         "cross_length_mm": 0.0,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))",
         "cut": false,
         "annotation_sides": [
           "top",
@@ -2483,7 +2483,7 @@
         "frame_pen_mm": 0.24,
         "annotation_margin_mm": 4.0,
         "cross_length_mm": 0.0,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))",
         "cut": false,
         "annotation_sides": [
           "top",
@@ -2612,7 +2612,7 @@
         "frame_pen_mm": 0.24,
         "annotation_margin_mm": 4.2,
         "cross_length_mm": 0.0,
-        "annotation_expression": "concat(format_number(@grid_number, 0), '°')",
+        "annotation_expression": "concat(format_number(abs(@grid_number), 0), '°', if(@grid_axis = 'x', if(@grid_number < 0, 'W', 'E'), if(@grid_number < 0, 'S', 'N')))",
         "cut": false,
         "annotation_sides": [
           "top",

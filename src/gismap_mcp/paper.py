@@ -6,12 +6,13 @@ from pathlib import Path
 import re
 import shutil
 from uuid import uuid4
+from urllib.parse import quote
 from zipfile import ZipFile, ZIP_DEFLATED
 
 import anyio
 
 from .reference_style import transfer
-from .vision import preview
+from .vision import patch_loop, preview
 from . import gallery, publication
 
 INTENTS = {
@@ -23,6 +24,8 @@ INTENTS = {
 
 
 def plan(args, profile):
+    if args.get("lang") not in (None, "en", "zh"):
+        raise ValueError("lang must be en or zh")
     loop = dict(args["quality_loop"])
     brief = loop.pop("paper")
     if not isinstance(brief,dict) or not isinstance(brief.get("request"),str) or not brief["request"].strip():
@@ -37,8 +40,7 @@ def plan(args, profile):
     loop.setdefault("mode", "curated")
     loop["paper_style"] = True
     from .preferences import show
-    anchor = show("zoning")["zoning"]["effective"].get("north_arrow", "top-left")
-    if any(v is not None and k not in ("layers","project_path","quality_loop","footer") for k,v in args.items()):
+    if any(v is not None and k not in ("layers","project_path","quality_loop","footer","lang") for k,v in args.items()):
         raise ValueError("Use layers, project_path, footer and quality_loop for a paper")
     layers = args["layers"]
     if not isinstance(layers,list) or not layers:
@@ -70,6 +72,9 @@ def plan(args, profile):
     metric = str(brief.get("metric",""))
     jobs = []
     for number,goal in enumerate(goals,1):
+        scope = "statistics" if goal == "analysis" else goal
+        design = dict(show(scope)[scope]["effective"]) if brief.get("memory", True) else {}
+        palette = design.pop("palette", None)
         title = region + ("" if goal=="terrain" else metric)
         common = groups["base"] + (groups["context"] if goal=="terrain" else []) + groups["relief"]
         selected = list(common)
@@ -99,6 +104,9 @@ def plan(args, profile):
             for k in ("min_value","max_value","classes","palette","gamma","discrete"):
                 if any(s.get(k)!=styles[0].get(k) for s in styles):
                     raise ValueError(f"Scenarios must agree on {k}")
+            grid = ((profile or {}).get("structure") or {}).get("grid")
+            if grid and grid[0] * grid[1] == len(scenarios):
+                options["quality_grid"] = grid
             options["panel_labels"] = [f"({chr(97+i)}) {label}" for i,label in enumerate(labels)]
             options["panel_layers"] = [list(range(len(common)))+[len(common)+i] for i in range(len(scenarios))]
         else:
@@ -136,7 +144,14 @@ def plan(args, profile):
         selected += groups["background"]
         specs = []
         for index in selected:
-            spec = transfer(deepcopy(layers[index]),profile)
+            spec = deepcopy(layers[index])
+            if palette and spec["role"] in ("scenario", "dem"):
+                style = spec.setdefault("style", {})
+                if (style.get("palette") in (None, "auto")
+                        and style.get("renderer", "pseudocolor") in ("pseudocolor", "singleband_pseudocolor")):
+                    style.setdefault("renderer", "pseudocolor")
+                    style["palette"] = palette
+            spec = transfer(spec,profile)
             role = spec.pop("role")
             spec.pop("caption",None)
             if role=="dem" and goal=="analysis":
@@ -144,10 +159,26 @@ def plan(args, profile):
             if role in ("relief","background"):
                 spec["legend"] = False
             specs.append(spec)
+        if args.get("lang") == "en":
+            heading = {
+                "terrain": "Study area and terrain", "series": "Scenario comparison",
+                "zoning": "Spatial distribution",
+                "analysis": "Area by class and elevation profile" if brief.get("line") else "Area by class",
+            }[goal]
+            title = " · ".join(filter(None, (region, metric if goal != "terrain" else "", heading)))
+        grid = options.pop("quality_grid", None)
         job = dict(layers=specs, title=title, project_path=f"fig{number:02}_{goal}.qgz",
                    quality_loop=dict(loop,purpose=purpose),**options)
+        if grid:
+            job["quality_loop"]["reference_layout"] = {**loop.get("reference_layout", {}), "grid": grid}
+        if args.get("lang") is not None:
+            job["lang"] = args["lang"]
         if goal != "series" and loop["mode"] == "curated":
-            job["quality_loop"]["visual_feedback"] = {"north_arrow": anchor}
+            feedback = {k: design.pop(k) for k in ("north_arrow", "legend") if k in design}
+            if feedback:
+                job["quality_loop"]["visual_feedback"] = feedback
+        if design:
+            job["quality_loop"]["design"] = design
         if args.get("footer"):
             job["footer"]=args["footer"]
         jobs.append(job)
@@ -180,6 +211,12 @@ def prepare(args, design):
     save(out/"plan.json",dict(request=config["request"],style=design,jobs=jobs))
     shutil.copyfile(Path(__file__).with_name("reproduce_paper.py"),out/"reproduce.py")
     (out/"README.md").write_text(
+        ("# Figure collection\n\nExtract the archive before opening index.html. Keep data/ beside the "
+         "QGIS projects. Edit each figure in Layout Manager. See captions.txt and plan.json for "
+         "captions and rendering settings. With GISMap and QGIS installed, run reproduce.py to "
+         "rebuild from the bundled data without an external vision model. Regenerate statistics "
+         "and profiles after changes to the data, map extent or transect.\n")
+        if args.get("lang") == "en" else
         "# 科研图集\n\n完整解压，打开 index.html 浏览各图。保留 data 目录，使用 QGIS 布局管理器编辑对应 QGZ。"
         "图注见 captions.txt。制图方案 plan.json 记录参考图特征和实际渲染参数。"
         "在安装本版 GISMap 和 QGIS 的 Python 环境中运行 reproduce.py 可从随附数据重新生成各图。"
@@ -209,23 +246,30 @@ def record(out,job,data):
     entry["previews"] = quality.get("preview_count", 0)
     entry["composition"] = quality["final"].get("composition", {})
     notes = []
+    english = job.get("lang") == "en"
     if "panel_labels" in job:
-        notes.append("、".join(job["panel_labels"])+"。各情景采用相同的地图范围、色带和数值上下限。")
+        notes.append(", ".join(job["panel_labels"]) + ". All scenarios share an extent, palette and range."
+                     if english else "、".join(job["panel_labels"])+"。各情景采用相同的地图范围、色带和数值上下限。")
     if quality["plan"]["purpose"]=="terrain":
-        notes.append("底图采用数字高程模型。")
+        notes.append("The base map uses a digital elevation model." if english else "底图采用数字高程模型。")
     if data.get("vision_path"):
         entry["vision"] = Path(data["vision_path"]).name
     stats = data["layout"].get("map_statistics")
     if stats:
         entry["statistics"] = stem+".statistics.json"
         save(out/entry["statistics"],stats)
-        notes.append(f'{stats["label"]}面积为 {stats["selected_km2"]:,.2f} km²，占图内有效栅格投影面积的 {stats["selected_percent"]:.2f}%。')
+        notes.append(f'{stats["label"]} covers {stats["selected_km2"]:,.2f} km² '
+                     f'({stats["selected_percent"]:.2f}% of the valid raster area).'
+                     if english else f'{stats["label"]}面积为 {stats["selected_km2"]:,.2f} km²，占图内有效栅格面积的 {stats["selected_percent"]:.2f}%。')
         if "marginals" in stats["charts"]:
-            notes.append("上方与左侧分别沿东西、南北方向等分 100 带，统计各带内所选等级面积。")
+            notes.append("The top and left plots show selected area in 100 east–west and north–south bins, respectively."
+                         if english else "上方与左侧分别沿东西、南北方向等分 100 带，统计各带内所选等级面积。")
         if "profile" in stats:
             p = stats["profile"]
-            notes.append(f'A–B 剖面长 {p["distance_km"]:g} km，等距取样 {len(p["elevations_m"])} 次，其中缺失 {p["missing"]} 次。')
-    entry["caption"] = "".join(notes)
+            notes.append(f'Transect A–B spans {p["distance_km"]:g} km with {len(p["elevations_m"])} equally spaced '
+                         f'samples, including {p["missing"]} missing values.'
+                         if english else f'A–B 剖面长 {p["distance_km"]:g} km，等距取样 {len(p["elevations_m"])} 次，其中缺失 {p["missing"]} 次。')
+    entry["caption"] = (" " if english else "").join(notes)
     return entry
 
 
@@ -257,22 +301,28 @@ def consistency(entries):
     return dict(shared=shared, scale_distances=distances, issues=issues, figures=len(entries))
 
 
-def finish(out,design,entries,request,print_spec=None):
+def finish(out,design,entries,request,print_spec=None,lang="zh"):
+    english = lang == "en"
+    def label(zh, en):
+        return en if english else zh
     check = consistency(entries)
     save(out/"consistency.json", check)
     if print_spec:
         save(out/"preflight.json", dict(target=print_spec, checks=[e["preflight"] for e in entries],
-             consistency=check["issues"], manual=["字体嵌入、版权、行政界线、期刊具体规范须另行核实"]))
+             consistency=check["issues"], manual=[label("字体嵌入、版权、行政界线、期刊具体规范须另行核实",
+                 "Check font embedding, copyright, administrative boundaries and journal requirements.")]))
     pending = any(e["review_required"] for e in entries)
-    captions = [f'图 {i}　{e["title"]}。{e["caption"]}' for i,e in enumerate(entries,1)]
+    captions = [(f'Figure {i}. {e["title"]}. {e["caption"]}' if english else f'图 {i}　{e["title"]}。{e["caption"]}')
+                for i,e in enumerate(entries,1)]
     (out/"captions.txt").write_text("\n\n".join(captions),encoding="utf8")
     save(out/"manifest.json",dict(request=request,review_required=pending,figures=entries,consistency=check,style=design))
     cards = []
     for i,e in enumerate(entries,1):
         links = "　".join(f'<a href="{escape(e[k])}">{title}</a>' for k,title in
-                         (("png","PNG"),("pdf","PDF"),("project","QGIS 工程"),("audit","候选版"),
-                          ("statistics","统计数据"),("vision","视觉审图")) if k in e)
-        state = "需复核" if e["review_required"] else "导出检查通过"
+                         (("png","PNG"),("pdf","PDF"),("project",label("QGIS 工程","QGIS project")),
+                          ("audit",label("候选版","Candidates")),("statistics",label("统计数据","Statistics")),
+                          ("vision",label("视觉审图","Visual review"))) if k in e)
+        state = label("需复核","Review required") if e["review_required"] else label("导出检查通过","Export checks passed")
         cards.append(f'<article><small>FIG. {i:02}　{state}</small><h2>{escape(e["title"])}</h2>'
                      f'<a href="{escape(e["png"])}"><img src="{escape(e["image"])}"></a>'
                      f'<p>{escape(e["caption"])}</p><p>{links}</p></article>')
@@ -281,29 +331,48 @@ def finish(out,design,entries,request,print_spec=None):
                      for _,label,c in palette if re.fullmatch(r"#[0-9a-fA-F]{6}", c))
     if design and design.get("matches"):
         chosen = design["matches"][0]
-        colors += f'<p>构图参考　{escape(chosen["id"])}　{escape(chosen["title"])}</p>'
+        colors += f'<p>{label("构图参考","Reference")}　{escape(chosen["id"])}　{escape(chosen["title"])}</p>'
     html = """<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>科研图集</title><style>body{max-width:1360px;margin:auto;padding:3%;background:#f1f5f3;color:#163833;font:16px/1.6 system-ui}
 main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(510px,100%),1fr));gap:18px}
 article{padding:4%;background:white;border-top:3px solid #38776e}img{width:100%;height:58vh;object-fit:contain}
 i{display:inline-block;width:38px;height:14px}h2{font-size:19px}a{color:#216259}</style>"""
+    title = label("科研图集", "Figure collection")
+    if english:
+        html = html.replace('lang="zh"', 'lang="en"').replace("科研图集", title)
     if print_spec:
-        html += '<a href="preflight.json">投稿前检查</a>　'
-    (out/"index.html").write_text(html+f'<h1>科研图集</h1><p>{escape(request)}</p>{colors}　'
-        '<a href="consistency.json">系列一致性报告</a>　<a href="plan.json">制图方案</a>　<a href="manifest.json">交付清单</a>　<a href="captions.txt">图注</a><main>'
+        html += f'<a href="preflight.json">{label("投稿前检查","Preflight")}</a>　'
+    (out/"index.html").write_text(html+f'<h1>{title}</h1><p>{escape(request)}</p>{colors}　'
+        f'<a href="consistency.json">{label("系列一致性报告","Consistency")}</a>　<a href="plan.json">{label("制图方案","Plan")}</a>　'
+        f'<a href="manifest.json">{label("交付清单","Manifest")}</a>　<a href="captions.txt">{label("图注","Captions")}</a><main>'
         +''.join(cards)+'</main></html>',encoding="utf8")
     archive = Path(str(out)+".zip")
+    omitted = set()
+    for audit in out.glob("*.quality.json"):
+        report = json.loads(audit.read_text("utf8"))
+        for row in report["candidates"]:
+            if row.get("project_path") and row["variant"]["name"] != report["selected"]:
+                omitted.add(Path(row["project_path"]).relative_to(out).as_posix())
     with ZipFile(archive,"x",ZIP_DEFLATED) as z:
         for p in sorted(out.rglob("*")):
             if not p.is_file() or p.name.endswith(("-shm","-wal")):
                 continue
             rel = p.relative_to(out).as_posix()
-            if p.name.endswith(".quality.json"):
+            if rel in omitted:
+                continue
+            if p.name.endswith(".quality.html"):
+                page = p.read_text("utf8")
+                for dropped in omitted:
+                    page = page.replace(f'<a href="{quote(dropped)}">候选工程</a>', "")
+                z.writestr(rel, page)
+            elif p.name.endswith(".quality.json"):
                 report = json.loads(p.read_text("utf8"))
                 for row in report["candidates"]:
                     for k in ("preview","project_path"):
                         if row.get(k):
                             row[k] = Path(row[k]).relative_to(out).as_posix()
+                    if row.get("project_path") in omitted:
+                        row.pop("project_path")
                 z.writestr(rel,json.dumps(report,ensure_ascii=False,indent=2))
             else:
                 z.write(p,rel)
@@ -313,7 +382,20 @@ i{display:inline-block;width:38px;height:14px}h2{font-size:19px}a{color:#216259}
                 export_paths=[str(out/e[k]) for k in ("png","pdf")]) for e in entries])
 
 
-async def publish(args,call,session=None):
+def _record_selected_changes(job, audit):
+    """A review requests edits to the next render, never the current one."""
+    rounds = audit["rounds"]
+    selected = next((i for i, row in enumerate(rounds) if row["project"] == audit["selected"]), None)
+    if selected is None:
+        raise ValueError("Selected vision project missing from review history")
+    for row in rounds[:selected]:
+        changes = dict(row.get("review", {}).get("changes", {}))
+        if "chart_size" in changes:
+            job["map_statistics"]["chart_size"] = changes.pop("chart_size")
+        job["quality_loop"] = patch_loop(job["quality_loop"], changes)
+
+
+async def publish(args,call,session=None, *, workers=1):
     args = deepcopy(args)
     brief = args["quality_loop"]["paper"]
     if not isinstance(brief, dict) or not isinstance(brief.get("request"),str):
@@ -333,26 +415,40 @@ async def publish(args,call,session=None):
     if brief.get("board") is not None:
         brief["board"] = publication.compose(brief,design,votes,advice)
     out,design,jobs = await anyio.to_thread.run_sync(prepare,args,design)
-    entries,images = [],[]
-    for job in jobs:
+    entries = [None] * len(jobs)
+    previews = [[] for _ in jobs]
+    parallel = workers > 1 and len(jobs) > 1 and "vision" not in args["quality_loop"]
+    limiter = anyio.CapacityLimiter(workers)
+
+    async def render(index, job):
         item = deepcopy(job)
         item["project_path"] = str(out/item["project_path"])
         for layer in item["layers"]:
             layer["path"] = str(out/layer["path"])
-        content,data = await call("create_map_layout",item)
-        images.extend(c for c in content if c.type=="image")
+        if parallel:
+            # FastMCP executes synchronous tools inline. Dispatch independent
+            # calls off the host event loop into the existing backend pool.
+            content, data = await anyio.to_thread.run_sync(
+                anyio.run, call, "create_map_layout", item, limiter=limiter)
+        else:
+            content, data = await call("create_map_layout", item)
+        previews[index] = [c for c in content if c.type=="image"]
         if data.get("vision_review"):
-            for row in data["vision_review"]["rounds"][:-1]:
-                changes = dict(row.get("review",{}).get("changes",{}))
-                if "chart_size" in changes:
-                    job["map_statistics"]["chart_size"] = changes.pop("chart_size")
-                if changes:
-                    job["quality_loop"].setdefault("visual_feedback",{}).update(changes)
+            _record_selected_changes(job, data["vision_review"])
         entry = await anyio.to_thread.run_sync(record,out,job,data)
         if spec:
             entry["preflight"] = await anyio.to_thread.run_sync(publication.preflight,out,entry,data,spec)
             entry["review_required"] |= bool(entry["preflight"]["issues"])
-        entries.append(entry)
+        entries[index] = entry
+
+    if parallel:
+        async with anyio.create_task_group() as group:
+            for index, job in enumerate(jobs):
+                group.start_soon(render, index, job)
+    else:
+        for index, job in enumerate(jobs):
+            await render(index, job)
+    images = [image for group in previews for image in group]
     save(out/"plan.json",dict(request=args["quality_loop"]["paper"]["request"],style=design,jobs=jobs))
-    result = await anyio.to_thread.run_sync(finish,out,design,entries,brief["request"],spec)
+    result = await anyio.to_thread.run_sync(finish,out,design,entries,brief["request"],spec,args.get("lang"))
     return result,images

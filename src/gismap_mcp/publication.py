@@ -92,5 +92,19 @@ def preflight(out, entry, result, spec):
         stats = layout["map_statistics"]
         if not math.isclose(sum(c["percent"] for c in stats["classes"]),100,abs_tol=.01):
             issues.append("class_total")
-    return dict(project=entry["project"], pixels=pixels, dpi=round(min(dpi),2),
+    from .prepress import inspect_pdf, proof_colors
+    evidence = inspect_pdf(pdf) if "pdf_header" not in issues else {}
+    if evidence.get("missing_fonts"):
+        issues.append("unembedded_fonts")
+    if evidence.get("error"):
+        issues.append("pdf_unverified")
+    if evidence.get("vector_paths") == 0:
+        issues.append("no_vector_paths")
+    if evidence.get("minimum_stroke_mm") is not None and evidence["minimum_stroke_mm"] < .08:
+        issues.append("thin_stroke")
+    colors = proof_colors(out/entry["png"], style.get("palettes", {}))
+    if any(item["collisions"] for item in colors.values()):
+        issues.append("palette_contrast")
+    return dict(pdf_evidence=evidence, color_proofs=colors,
+                project=entry["project"], pixels=pixels, dpi=round(min(dpi),2),
                 minimum_measured_pt=minimum, page_mm=page, issues=issues)

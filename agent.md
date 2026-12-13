@@ -536,3 +536,35 @@
   - `BridgeHTTPServer` `allow_reuse_address = True`, POSIX `0o600` discovery state permissions, symlink-safe `_layer_source_key()`, and portable cross-platform docs (`README.md`, `docs/client-setup.md`, `qgis_desktop_plugin/README.md`).
 - Full suite (Windows): **445 passed, 3 skipped** (the 3 skips are POSIX `0o600` mode, Windows symlink privilege, and case-insensitive FS dedupe — all targeted for Linux/macOS CI).
 - MCP tool count: **17** (unchanged; `compileall` and clean `stdout` import probe verified).
+
+### [ISSUE-059] Turbo 静默回退与空间统计偏差（2026-12-13）
+
+- **发生阶段**：P6.3 审查后的科学计算回归。
+- **问题现象**：异网格计算悄悄回退，重叠面漏计，裁切后分类值溢出，KDE 边界漏点，DEM 空洞旁出现伪影，墨卡托面积失真。
+- **根因分析**：重投影引用未初始化变量，单层分区编号无法表达重叠关系，缺失 CRS 编号被视作匹配。计算未区分空值与有效零值，面积和坡度也依赖坐标单位及投影方法。
+- **解决方案**：GDAL MEM 对齐并保留空值，完整 CRS 比较与 STRtree 面内部相交检测，重叠或小分区交给原生算法。裁切按需升型，KDE 扩边后裁回并独立计算覆盖范围。山体阴影使用局部中心值补邻域和正弦平方权重，在算法分流前检查地理 CRS。面积统计拒绝墨卡托并为未确认等积的投影返回警告。
+- **防复发规则**：同时验证实际算法 ID 和数值。用 `tests/test_turbo_parity.py` 对照 Turbo 与原生 QGIS，用 `tests/test_turbo_clip_kde.py`、`tests/test_hillshade_science.py`、`tests/test_map_chart_area.py` 验证边界条件。
+
+### [ISSUE-060] 同一轮多个 Qt 步骤被提交到线程池（2026-12-13）
+
+- **发生阶段**：并行 DAG 与批处理。
+- **问题现象**：多个独立的检查、几何修复或制图步骤可能在子线程创建 Qt 对象。
+- **根因分析**：检查与修复被列为免锁任务，调度器每轮只挑出首个主线程步骤，其余全部提交线程池。
+- **解决方案**：移除两项免锁声明，延后执行其他需要主线程的步骤，保留可并发任务的并行度。
+- **防复发规则**：用多个同时就绪的步骤断言线程身份，单独检查锁标志无法覆盖调度错误。
+
+### [ISSUE-061] 高分辨率栅格整列错位（2026-12-13）
+
+- **发生阶段**：Turbo 栅格计算差分复核。
+- **问题现象**：两行相同的 [1, 2, 3]，第二幅东移一个 5e-7° 像元后相加仍得 [2, 4, 6]。
+- **根因分析**：固定 1e-6 地图单位的绝对容差大于像元宽度。
+- **解决方案**：严格比较六个仿射变换系数，不一致时重新对齐，删除无调用的旧比较函数。
+- **防复发规则**：tests/test_turbo_parity.py 断言结果为 [NoData, 3, 5]，同时确认使用了快路径。
+
+### [ISSUE-062] Windows 无头导出替换英文字体（2026-12-13）
+
+- **发生阶段**：长株潭双语布局 PDF 验收。
+- **问题现象**：QPT 声明 Arial，英文 PDF 实际只嵌入微软雅黑。
+- **根因分析**：offscreen Qt 字体库缺少 Arial，原注册逻辑只补充了中文字体。
+- **解决方案**：在 Windows 字体库缺少 Arial 时注册常规和粗体文件。
+- **防复发规则**：scripts/phase7_boards.py 检查实际 PDF 字体流，保留 prepress.json。两张样图的最小描边为 0 mm，属于设备相关细线，印刷前仍需打样。EPSG:4526 的像元面积为投影近似值。

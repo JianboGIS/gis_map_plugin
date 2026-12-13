@@ -58,31 +58,43 @@ def measure(path):
         rgba = src.convert("RGBA")
         bg.paste(rgba, mask=rgba.getchannel("A"))
     w, h = bg.size
-    hues = Counter()
-    cols, rows = [0]*w, [0]*h
-    edge = [0]*w
-    white = 0
-    for i, (r, g, b) in enumerate(bg.get_flattened_data() if hasattr(bg, "get_flattened_data") else bg.getdata()):
-        x, y = i%w, i//w
-        hi, lo = max(r,g,b), min(r,g,b)
-        if hi-lo < 35 and hi < 156:
-            cols[x] += 1
-            rows[y] += 1
-        elif lo > 237:
-            white += 1
-        elif hi-lo > 38 and hi > 70:
-            hue = colorsys.rgb_to_hsv(r/255,g/255,b/255)[0]*360
-            hues[round(hue/15)%24] += 1
-            if x >= w*.9:
-                edge[x] += 1
+    import numpy as np
+    pixels = np.asarray(bg, dtype=np.int16)
+    hi, lo = pixels.max(axis=2), pixels.min(axis=2)
+    spread = hi - lo
+    dark = (spread < 35) & (hi < 156)
+    cols, rows = dark.sum(axis=0), dark.sum(axis=1)
+    white = int((lo > 237).sum())
+    colored = (spread > 38) & (hi > 70)
+    edge = colored.sum(axis=0)
+    edge[:math.ceil(w*.9)] = 0
+    r, g, b = pixels[colored].T
+    top, delta = hi[colored], spread[colored]
+    sectors = np.where(top == r, (g-b)/delta,
+                       np.where(top == g, 2+(b-r)/delta, 4+(r-g)/delta))
+    hues = np.bincount(np.rint(sectors*4).astype(int) % 24, minlength=24)
+    measured = None
+    for start, end in _bands(edge, .53*h):
+        if not 2 <= end-start <= .07*w:
+            continue
+        x = (start+end)//2
+        runs = _bands(colored[:, x], 1)
+        for first, last in runs:
+            if last-first < .5*h:
+                continue
+            samples = pixels[np.linspace(last, first, 7).astype(int), x]
+            light = samples @ np.array([.2126, .7152, .0722])
+            if np.ptp(light) > 60 and (np.all(np.diff(light)>0) or np.all(np.diff(light)<0)):
+                measured = ["#%02x%02x%02x" % tuple(c) for c in samples]
+                break
     vertical = _bands(cols, .43*h)
     horizontal = _bands(rows, .43*w)
     thickness = [b-a+1 for a,b in vertical+horizontal if b-a < 6]
-    return dict(source=path.name, aspect=round(w/h,3), whitespace=round(white/(w*h),3),
+    return dict(measured_ramp=measured, source=path.name, aspect=round(w/h,3), whitespace=round(white/(w*h),3),
                 vertical_rules=len(vertical), horizontal_rules=len(horizontal), rings=ring_count(bg),
                 pen_mm=round(max(.14,min(.26,median(thickness)*180/w)),2) if thickness else .2,
                 right_colorbar=any(b-a >= 2 for a,b in _bands(edge,.53*h)),
-                hue_degrees=hues.most_common(1)[0][0]*15 if sum(hues.values()) > .005*w*h else None)
+                hue_degrees=int(hues.argmax())*15 if hues.sum() > .005*w*h else None)
 
 
 def ramp(hue, count):
@@ -104,24 +116,43 @@ def learn(paths):
     hues = [i["hue_degrees"] for i in images if i["hue_degrees"] is not None]
     hue = Counter(hues).most_common(1)[0][0] if hues else None
     dense = any(i["vertical_rules"] >= 3 and i["horizontal_rules"] >= 2 for i in images)
-    return dict(images=images, hue=hue, ramp=ramp(hue,7) if hue is not None else None,
+    measured = next((im["measured_ramp"] for im in images if im["measured_ramp"]), None)
+    return dict(images=images, hue=hue, ramp=measured or (ramp(hue,7) if hue is not None else None),
+                ramp_source="colorbar" if measured else "hue" if hue is not None else None,
                 composition=any(i["rings"]>=2 for i in images),
                 frame_mm=median(i["pen_mm"] for i in images), gap_mm=2 if dense else 3.5,
                 legend_mm=25 if any(i["right_colorbar"] for i in images) else 28)
 
 
 def transfer(layer, profile):
-    if not profile or profile["hue"] is None or layer.get("role") not in ("scenario","classes"):
+    if not profile or layer.get("role") not in ("scenario","classes"):
         return layer
     style = layer.get("style", {})
     if style.get("palette") not in (None,"auto"):
         return layer
     if layer["role"] == "scenario":
+        if not profile.get("ramp"):
+            return layer
         return {**layer,"style":{**style,"palette":profile["ramp"]}}
     entries = style.get("classes")
     if not isinstance(entries,list) or not all(isinstance(e,dict) for e in entries):
         raise ValueError("Ordinal classes require a list of labeled class objects")
-    # Explicit colors (including water) remain fixed. List order defines rank.
-    colors = iter(ramp(profile["hue"],sum(not e.get("color") for e in entries)))
+    style = dict(style)
+    scale = style.pop("measurement", "nominal")
+    if scale not in ("ordinal", "nominal"):
+        raise ValueError("measurement must be nominal or ordinal")
+    count = sum(not e.get("color") for e in entries)
+    if scale == "ordinal":
+        colors = iter(ramp(profile["hue"] if profile.get("hue") is not None else 165, count))
+    else:
+        from .recipes import COLORS
+        fixed = {str(e.get("color")).lower() for e in entries}
+        choices = [c for c in COLORS if c.lower() not in fixed]
+        for i in range(len(entries) + len(fixed)):
+            rgb = colorsys.hls_to_rgb((i * .381966 + .08) % 1, .43 + .15*(i % 2), .54)
+            color = "#%02x%02x%02x" % tuple(round(v*255) for v in rgb)
+            if color not in fixed and color not in choices:
+                choices.append(color)
+        colors = iter(choices)
     entries = [e if e.get("color") else dict(e,color=next(colors)) for e in entries]
     return {**layer,"style":{**style,"classes":entries}}

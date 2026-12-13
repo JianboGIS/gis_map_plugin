@@ -871,6 +871,7 @@ def create_server(
             "Processing algorithm by id, or use 'gismap:workflow' (parallel DAG "
             "with $step_id.output_path refs and persist=false zero-disk RAM chaining) "
             "and 'gismap:batch' (parallel batch execution across cores). "
+            "Use gismap:preferences for explicit local feedback with action, scope and values. "
             "Deliver each map with its editable project link from map_deliverables. "
             "Inputs are protected from overwrite and parent directories are created automatically."
         ),
@@ -886,6 +887,14 @@ def create_server(
             params_in = parameters or {}
             if not isinstance(params_in, dict):
                 raise BackendError("parameters must be an object", code="INVALID_PARAMS")
+            if algorithm_id == "gismap:preferences":
+                from .preferences import apply_action
+                try:
+                    if output_path:
+                        raise ValueError("Preference actions do not accept output_path")
+                    return {"ok": True, "preferences": apply_action(params_in)}
+                except (ValueError, TypeError, KeyError, OSError) as exc:
+                    raise BackendError(str(exc), code="INVALID_PARAMETER") from exc
             # Canonical paths are only used for overwrite comparisons; the
             # user-supplied parameter values must be forwarded untouched.
             input_paths = _walk_existing_paths(params_in)
@@ -958,7 +967,7 @@ def create_server(
             "Style a vector layer (single, categorized, graduated with "
             "jenks/equal_interval/quantile/pretty/custom breaks, heatmap; "
             "supports transparent fills and stroke_width) or a raster layer "
-            "(singleband_pseudocolor, paletted with labeled classes). Optional "
+            "(singleband_pseudocolor, paletted, multiband_rgb). Supports significance patterns, bivariate and CIELAB. Optional "
             "Chinese labels with a runtime CJK font fallback, white halo and "
             "collision avoidance. Writes a reusable .qml style; the input "
             "dataset is never modified."
@@ -1008,24 +1017,12 @@ def create_server(
     @server.tool(
         name="create_map_layout",
         description=(
-            "Build editable QGZ + QPT. Deliver the QGZ with the map. "
-            "Use recipe='auto' or {name:'auto',request:'research goal',plan_only:true} to inspect inputs "
-            "and match a workflow. Omit plan_only for one-call PNG/PDF. Explicit recipes include "
-            "{name:'choropleth',field:'area'}, zoning, surface, "
-            "terrain, detail, statistics, series, ranked (linked polygon ranks and stacked bars) or '@saved'. "
-            "See list_cartography_presets(category='recipes' or 'preferences'). "
-            "Set memory=false in recipe to skip learned defaults, or design for one-off style settings. "
-            "Recipe layers: thematic first, optional profile DEM next, then boundary overlays. "
-            "Recipes default to standard 600 DPI compact review with local reuse. "
-            "Otherwise layers are top first, paths or {path,name,style,legend,visible}. "
-            "Use preset='auto' or template_path. panel_layers uses zero-based indices, "
-            "panel_extents uses [xmin,ymin,xmax,ymax] or null in first layer CRS. "
-            "Use mode curated for three local previews up to 150 dpi and one final render per figure (paper default). "
-            "For automated PNG/PDF use quality_loop={mode:'standard',compact:true,reuse:true}. "
-            "fast skips previews, publication compares candidates. vision='host' or 'sampling' "
-            "inside quality_loop enables visual review. Paper options include gallery, example, board, print, memory and design_review. "
-            "quality_loop.paper accepts a research brief "
-            "with role-tagged layers. Check review_required and compliance_notice."
+            "Build editable QGZ + QPT with optional PNG/PDF. Layers are top first. "
+            "Choose preset, template_path or recipe='auto' (plan_only in recipe for inspection). "
+            "Use list_cartography_presets(category='recipes' or 'preferences') for details. "
+            "quality_loop supports fast/standard/curated/publication, vision='host' or 'sampling', "
+            "or paper with role-tagged layers. Check review_required and compliance_notice. "
+            "Deliver project_path with exports."
         ),
     )
     def create_map_layout(
@@ -1045,6 +1042,8 @@ def create_server(
         scale_adaptive: bool = False,
         quality_loop: dict[str, Any] | None = None,
         recipe: str | dict[str, Any] | None = None,
+        lang: str | None = None,
+        locator: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
             if not isinstance(layers, list) or not layers:
@@ -1105,6 +1104,12 @@ def create_server(
                 "project_path": str(target.resolve()),
                 "preset": preset or ("auto" if quality_loop is not None or recipe is not None else "standard_a4_landscape"),
             }
+            if lang is not None:
+                if lang not in ("en", "zh"):
+                    raise BackendError("lang must be zh or en", code="INVALID_PARAMETER")
+                params["lang"] = lang
+            if locator is not None:
+                params["locator"] = locator
             if quality_loop is not None:
                 params["quality_loop"] = quality_loop
             if template_path:
@@ -1148,13 +1153,11 @@ def create_server(
                     )
                 params["panel_layers"] = [list(entry) for entry in panel_layers]
             if recipe is not None:
-                from .recipes import expand
+                from .recipes import prepare_layout
                 if not preset:
                     params.pop("preset")
                 try:
-                    params = expand(params, recipe)
-                    if "auto_recipe" not in params:
-                        params.setdefault("preset", "auto")
+                    params = prepare_layout(dict(params, recipe=recipe))
                 except (ValueError, TypeError) as exc:
                     raise BackendError(str(exc), code="INVALID_PARAMETER") from exc
         except BackendError as exc:
@@ -1181,6 +1184,7 @@ def create_server(
         output_dir: str | None = None,
         filename: str | None = None,
         pdf_vector_text: bool = True,
+        include_items: bool = False,
     ) -> dict[str, Any]:
         try:
             project = Path(project_path).expanduser()
@@ -1236,8 +1240,14 @@ def create_server(
             params["output_dir"] = output_dir
         if filename:
             params["filename"] = str(filename)
-        return _execute("export_map", params)
+        result = _execute("export_map", params)
+        if not include_items and "layout_items" in result:
+            result = dict(result)
+            result["layout_item_count"] = len(result.pop("layout_items"))
+        return result
 
+    server.paper_workers = lambda: getattr(manager.get(), "pool_size", 1)
+    server.render_layout = create_map_layout
     server._gismap_manager = manager  # type: ignore[attr-defined]
     return server
 

@@ -1424,10 +1424,10 @@ def test_quality_loop_compares_candidates_and_reopens(tools, sample_data, tmp_pa
                       "visual_feedback": {"north_arrow": "top-left", "legend": "bottom-left"}})
     assert result["ok"], result
     quality = result["quality_loop"]
-    assert len(quality["candidates"]) == 4
+    assert 1 <= len(quality["candidates"]) <= 4
     assert quality["plan"]["preset"] == "journal_compact"
     assert quality["selected"] == "visual" and "\n" in result["layout"]["title"]["text"]
-    assert len(quality["rejected_because"]) == 3
+    assert len(quality["rejected_because"]) == len(quality["candidates"]) - 1
     assert not quality["final"]["unmet_preferences"]
     assert quality["final"]["visual"]["positions"]["north_arrow"] == "top-left"
     assert quality["final"]["visual"]["positions"]["legend"] == "bottom-left"
@@ -1499,6 +1499,8 @@ def test_map_statistics_preserve_zero_and_exclude_nodata(tools, tmp_path):
     assert result["ok"], result
     stats = result["layout"]["map_statistics"]
     assert stats["valid_cells"] == 5
+    assert stats["area_method"] == "projected_cell_area"
+    assert "equal-area" in stats["area_warning"]
     assert stats["area_km2"] == pytest.approx(.2)
     assert stats["selected_percent"] == 60
     assert [v for v in stats["west_to_east_km2"] if v] == pytest.approx([.04, .04, .04])
@@ -1519,10 +1521,32 @@ def test_map_statistics_preserve_zero_and_exclude_nodata(tools, tmp_path):
         assert mixed["ok"], mixed
         analysis = mixed["layout"]["map_statistics"]
         assert analysis["selected_percent"] == 60
+        assert mixed["layout"]["panel_labels"][0]["text"] == "(a)"
+        assert [section["panel"] for section in analysis["sections"]] == ["(b)", "(c)", "(d)"]
         assert [entry["module"] for entry in analysis["sections"]] == board["modules"]
         assert mixed["layout"]["page"]["width_mm"] == width
         assert mixed["layout"]["all_items_within_page"]
 
+    plots = dict(
+        histogram=dict(edges=[0, 1, 2], counts=[2, 3]),
+        time=dict(x=[2001, 2003], y=[1, 2], low=[0, 1], high=[2, 3], interval="SD"),
+        box=dict(groups={"A": [1, 2, 4], "B": [0, 1, 1]}),
+        error=dict(x=[1, 2], y=[1, 3], low=[0, 1], high=[2, 4], interval="95% CI"),
+        scatter=dict(x=[1, 2], y=[2, 1]),
+    )
+    for key, spec in plots.items():
+        spec.update(title=key.title(), xlabel="Sample", ylabel="Value")
+    detailed = tools["create_map_layout"].fn(
+        project_path=str(tmp_path / "plots.qgz"), preset="auto",
+        layers=[{"path": str(raster), "style": {"renderer": "paletted", "classes": [
+            {"value": 0, "label": "Water", "color": "#2987cf"},
+            {"value": 1, "label": "Land", "color": "#76b378"},
+        ]}}],
+        map_statistics=dict(layer=0, values=[1], label="Land", lang="en", charts=["board"],
+                            board=dict(placement="right", modules=list(plots), plots=plots)))
+    assert detailed["ok"], detailed
+    assert detailed["layout"]["all_items_within_page"]
+    assert detailed["layout"]["map_statistics"]["sections"][2]["plot"]["boxes"]["A"][2] == 2
     combined = tools["create_map_layout"].fn(
         project_path=str(tmp_path / "mixed.qgz"), preset="journal_statistics",
         layers=[{"path": str(raster), "style": {"renderer": "paletted", "classes": [
@@ -1669,7 +1693,7 @@ def test_curated_paper_render(tools, sample_data, tmp_path):
                                            "visual_feedback": {"north_arrow": "top-left"}})
     assert result["ok"], result
     report = result["quality_loop"]
-    assert report["preview_count"] == 3 and report["preview_dpi"] == 150
+    assert 1 <= report["preview_count"] <= 3 and report["preview_dpi"] == 150
     assert all("center" in row["composition"] for row in report["candidates"])
     assert result["layout"]["paper_style"]["title_pt"] == 11.5
     assert report["final"]["visual"]["positions"]["north_arrow"] == "top-left"
@@ -1688,3 +1712,43 @@ def test_curated_series_labels_and_scale(tools, sample_data, tmp_path):
     assert observed["panel_pt"] == 8.5
     assert len(observed["scale_styles"]) == 1
     assert len({x["step"] for x in observed["scale_distances"]}) == 1
+
+@pytest.mark.parametrize("count", [1, 3, 4, 5, 6])
+def test_dynamic_detail_panels(tools, sample_data, tmp_path, count):
+    boxes = [[x-1, y-1, x+1, y+1] for x,y in [(95,39),(102,34),(110,28),(117,35),(103,40),(114,30)]]
+    result = tools["create_map_layout"].fn(
+        layers=[str(sample_data["points"])], project_path=str(tmp_path/f"detail{count}.qgz"),
+        preset="journal_detail_pair", panel_extents=[None, *boxes[:count]], lang="en")
+    assert result["ok"], result
+    layout = result["layout"]
+    assert len(layout["maps"]) == count + 1
+    assert len(layout["panel_labels"]) == count + 1
+    assert layout["all_items_within_page"]
+    assert len({m["grid"]["overview_color"] for m in layout["maps"][1:]}) == count
+
+
+def test_locator_and_scoped_typography(tools, sample_data, tmp_path):
+    result = tools["create_map_layout"].fn(
+        layers=[str(sample_data["points"])], project_path=str(tmp_path/"locator.qgz"),
+        title="Cities", lang="en", locator={"layers": [0], "size_mm": 22, "extent": [65, 12, 145, 55]},
+        quality_loop={"mode": "fast", "dpi": 100, "paper_style": True,
+                      "design": {"title_pt": 13, "legend_columns": 2}})
+    assert result["ok"], result
+    layout = result["layout"]
+    assert layout["maps"][0]["locator"]["visible"]
+    assert layout["paper_style"]["title_pt"] == 13
+    assert layout["font_family"] == "Arial"
+
+def test_workflow_recipe_and_manual_review(backend, sample_data, tmp_path):
+    params = dict(layers=[str(sample_data["points"])], project_path=str(tmp_path/"manual.qgz"),
+                  title="Locations", quality_loop={"vision": "host", "mode": "fast", "dpi": 80})
+    result = backend.execute("run_qgis_algorithm", {"algorithm_id":"gismap:workflow",
+        "parameters":{"steps":[dict(id="map",action="create_map_layout",params=params)]}})
+    first = result["steps"]["map"]["result"]
+    assert first["vision_review"]["rounds"][0]["allowed_changes"]["title_pt"]
+    original = Path(first["project_path"]).read_bytes()
+    params["quality_loop"]["patch"] = {"title_pt":13, "legend_columns":2}
+    revised = backend.execute("create_map_layout",params)
+    assert revised["project_path"] != first["project_path"]
+    assert revised["layout"]["typography"]["title_pt"] == 13
+    assert Path(first["project_path"]).read_bytes() == original

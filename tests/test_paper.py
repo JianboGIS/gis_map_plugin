@@ -115,3 +115,82 @@ def test_curated_series_normalizes_captions_and_orders_background(tmp_path):
                for j in (terrain, series, zones, stats))
     assert zones["layers"][-1]["legend"] is False
     assert stats["map_statistics"]["layer"] == 1
+
+
+def test_scoped_paper_preferences_and_opt_out(tmp_path, monkeypatch):
+    from gismap_mcp import preferences
+
+    settings = {
+        "zoning": {"north_arrow": "top-left", "title_pt": 12},
+        "terrain": {"north_arrow": "top-right", "palette": "journal_relief"},
+        "statistics": {"legend": "bottom-right", "scale_fraction": .2},
+        "series": {"panel_pt": 8, "palette": "viridis"},
+    }
+    monkeypatch.setattr(preferences, "show", lambda scope: {scope: {"effective": settings[scope]}})
+    args = spec(tmp_path)
+    args["lang"] = "en"
+    terrain, series, zoning, analysis = plan(args, reference(tmp_path))
+    assert all(j["lang"] == "en" for j in (terrain, series, zoning, analysis))
+    assert terrain["quality_loop"]["visual_feedback"] == {"north_arrow": "top-right"}
+    assert terrain["layers"][-1]["style"]["palette"] == "journal_relief"
+    assert zoning["quality_loop"]["design"] == {"title_pt": 12}
+    assert series["quality_loop"]["design"] == {"panel_pt": 8}
+    assert series["layers"][-1]["style"]["palette"] == "viridis"
+    assert analysis["quality_loop"]["design"] == {"scale_fraction": .2}
+    assert analysis["quality_loop"]["visual_feedback"] == {"legend": "bottom-right"}
+    args["quality_loop"]["paper"]["memory"] = False
+    assert all("design" not in j["quality_loop"] for j in plan(args, None))
+
+
+def test_replay_stops_at_selected_project():
+    from gismap_mcp.paper import _record_selected_changes
+
+    job = {"quality_loop": {}, "map_statistics": {}}
+    audit = {"selected": "b", "rounds": [
+        {"project": "a", "review": {"changes": {"chart_size": "normal", "title_pt": 11}}},
+        {"project": "b", "review": {"changes": {"legend": "bottom-left"}}},
+        {"project": "c", "review": {"changes": {"north_arrow": "top-right"}}},
+    ]}
+    _record_selected_changes(job, audit)
+    assert job == {"quality_loop": {"design": {"title_pt": 11}}, "map_statistics": {"chart_size": "normal"}}
+
+
+def test_parallel_publish_preserves_order_and_trims_rejected_projects(tmp_path):
+    from threading import Barrier
+
+    args = spec(tmp_path)
+    args["quality_loop"]["paper"]["figures"] = ["terrain", "zoning"]
+    for layer in args["layers"][:3]:
+        p = tmp_path / layer["path"]
+        p.write_text("source")
+        layer["path"] = str(p)
+    barrier = Barrier(2, timeout=10)
+
+    async def call(name, item):
+        barrier.wait()
+        q = Path(item["project_path"])
+        png = q.with_suffix(".png")
+        Image.new("RGB", (70, 70), "green").save(png)
+        q.write_bytes(b"winner")
+        rejected = q.parent / (q.stem + "_candidates") / "alternative.qgz"
+        rejected.parent.mkdir()
+        rejected.write_bytes(b"not needed")
+        candidates = [
+            dict(variant=dict(name="baseline"), project_path=str(q)),
+            dict(variant=dict(name="alternative"), project_path=str(rejected)),
+        ]
+        q.with_suffix(".quality.json").write_text(json.dumps(dict(selected="baseline", candidates=candidates)))
+        q.with_suffix(".quality.html").write_text(
+            f'<a href="{rejected.relative_to(q.parent).as_posix()}">候选工程</a>', encoding="utf8")
+        return [], dict(ok=True, review_required=False, project_path=str(q), preset="auto",
+                        quality_loop=dict(selected="baseline", plan=dict(purpose="regional", dpi=600),
+                                          final=dict(page_mm={}, labels=1)),
+                        export=dict(exports=[dict(format="png", path=str(png))]), layout={})
+
+    report, _ = asyncio.run(publish(args, call, workers=2))
+    assert [e["project"] for e in report["figures"]] == ["fig01_terrain.qgz", "fig02_zoning.qgz"]
+    with ZipFile(report["archive"]) as z:
+        assert not any("alternative.qgz" in p for p in z.namelist())
+        assert b"alternative.qgz" not in z.read("fig01_terrain.quality.html")
+        assert b"alternative.qgz" not in z.read("fig02_zoning.quality.json")
+        assert z.read("fig01_terrain.qgz") == b"winner"

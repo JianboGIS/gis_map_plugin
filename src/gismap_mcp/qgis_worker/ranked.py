@@ -10,9 +10,14 @@ COLORS = ["#00776e", "#eb9a38", "#9465a9"]
 def settings(raw):
     required = {"components", "name_field", "unit"}
     if not isinstance(raw, dict) or not required <= raw.keys() or set(raw) - required - {
-            "top", "breaks", "region", "metric", "entity", "map_label", "measure"}:
+            "top", "breaks", "region", "metric", "entity", "map_label", "measure", "lang"}:
         raise ValueError("ranked needs name_field, unit and three components {field: label}")
-    cfg = dict({"top": 12, "entity": "地区", "region": "全域", "metric": "合计", "measure": "合计"}, **raw)
+    lang = raw.get("lang", "zh")
+    if lang not in ("zh", "en"):
+        raise ValueError("Choose zh or en for ranked.lang")
+    defaults = (dict(entity="regions", region="All regions", metric="Total", measure="Total")
+                if lang == "en" else dict(entity="地区", region="全域", metric="合计", measure="合计"))
+    cfg = {"top": 12, "lang": lang, **defaults, **raw}
     cfg.setdefault("map_label", cfg["metric"])
     components = cfg["components"]
     if not isinstance(components, dict) or len(components) != 3:
@@ -110,6 +115,7 @@ def build(project, layers, config, layout_name, title, footer, design=None):
 
     cfg = settings(config)
     design = design or {}
+    en = cfg["lang"] == "en"
     ramp = design.get("ramp", RAMP)
     colors = design.get("stack_colors", COLORS)
     panel_pt = design.get("panel_pt", 8.8)
@@ -140,7 +146,7 @@ def build(project, layers, config, layout_name, title, footer, design=None):
     def text(x, y, w, msg, size=7, bold=False, color=INK, align=0, h=5):
         item = QgsLayoutItemLabel(layout)
         item.setText(msg)
-        item.setTextFormat(_text_format(cjk_font(size, bold=bold), color))
+        item.setTextFormat(_text_format(cjk_font(size, bold=bold, family="Arial" if en else None), color))
         item.setHAlign([Qt.AlignLeft, Qt.AlignHCenter, Qt.AlignRight][align])
         item.setVAlign(Qt.AlignVCenter)
         return add(item, x, y, w, h, msg)
@@ -151,7 +157,7 @@ def build(project, layers, config, layout_name, title, footer, design=None):
         item.setSymbol(QgsFillSymbol.createSimple(dict(color=color, outline_style="no")))
         return add(item, x, y, w, h, key)
 
-    frame = add(QgsLayoutItemMap(layout), 5, 21, 79, 117, "地理分布")
+    frame = add(QgsLayoutItemMap(layout), 5, 21, 79, 117, "Distribution" if en else "地理分布")
     frame.setLayers(layers)
     frame.setKeepLayerSet(True)
     frame.setCustomProperty("gismap/ranks", len(rows))
@@ -161,21 +167,23 @@ def build(project, layers, config, layout_name, title, footer, design=None):
     frame.setFrameEnabled(True)
     frame.setFrameStrokeWidth(QgsLayoutMeasurement(.16))
     frame.setFrameStrokeColor(QColor("#8198a0"))
-    text(5, 2, 184, title or metric + "与类型构成", design.get("title_pt", 11.7), True, h=8)
+    text(5, 2, 184, title or metric + (" by category" if en else "与类型构成"), design.get("title_pt", 11.7), True, h=8)
     box(5, 11, 184, .26, INK)
     text(5, 13, 80, "(a)  " + cfg["map_label"], panel_pt, True)
-    text(90, 13, 100, f"(b)  {metric}前 {len(rows)} 位{cfg['entity']}的类型构成", panel_pt, True)
+    heading = (f"Top {len(rows)} {cfg['entity']} by {metric}" if en
+               else f"{metric}前 {len(rows)} 位{cfg['entity']}的类型构成")
+    text(90, 13, 100, "(b)  " + heading, panel_pt, True)
     text(8, 24, 6, "N", 8, True, align=1)
     text(8, 29, 6, "▲", 10, True, align=1)
     width = frame.extent().width() / 1000
     power = 10 ** math.floor(math.log10(width * .16))
-    scale = min((m * power for m in (1, 2, 3, 5, 10)), key=lambda x: abs(x - width * .16))
+    scale = min((m * power for m in (1, 2, 2.5, 5, 10)), key=lambda x: abs(x - width * .16))
     length = scale * 79 / width
     for j, color in enumerate([INK, "#b2c6ca"]):
-        box(9 + j*length/2, 132, length/2, 1.1, color, "比例尺")
+        box(9 + j*length/2, 132, length/2, 1.1, color, "Scale" if en else "比例尺")
     for j, label in enumerate(["0", f"{scale/2:g}", f"{scale:g} km"]):
         text(4 + j*length/2, 127, 10, label, 6.3, align=1)
-    text(62, 92, 22, f"{cfg['measure']}（{unit}）", 6.9, True)
+    text(62, 92, 22, f"{cfg['measure']} ({unit})" if en else f"{cfg['measure']}（{unit}）", 6.9, True)
     for i in range(6):
         y = 99 + i*5.5
         box(62, y, 4, 3.1, ramp[5-i], bins[5-i])
@@ -200,13 +208,14 @@ def build(project, layers, config, layout_name, title, footer, design=None):
             x += w
         text(x+1, y-.85, 14, f"{row[-1]:,.2f}", 6.45, True)
     box(90, 104, 99, .16, "#b6c9cd")
-    text(90, 107, 54, "(c)  " + cfg["region"] + cfg["measure"] + "构成", panel_pt, True)
-    text(141, 107, 48, f"合计  {totals[-1]:,.2f} {unit}", 7.6, True, align=2)
+    caption = cfg["region"] + (" by category" if en else cfg["measure"] + "构成")
+    text(90, 107, 51, "(c)  " + caption, panel_pt, True)
+    text(141, 107, 48, ("Total" if en else "合计") + f"  {totals[-1]:,.2f} {unit}", 7.6, True, align=2)
     x = 90
     for i, (a, color) in enumerate(zip(totals, colors)):
         w = a/totals[-1]*99
         if w:
-            box(x, 115, w, 8, color, data["labels"][i]+"占比")
+            box(x, 115, w, 8, color, data["labels"][i]+(" share" if en else "占比"))
         if w >= 13:
             lum = sum(weight * (channel / 255)**2.2 for weight, channel in
                       zip((.2126, .7152, .0722), QColor(color).getRgb()[:3]))
@@ -222,7 +231,9 @@ def build(project, layers, config, layout_name, title, footer, design=None):
         if w < 13:
             text(xx, 135.6, 30, f"{a/totals[-1]:.2%}", 6.8)
     box(5, 141, 184, .16, "#96adb6")
-    text(5, 142, 185, footer or f"统计覆盖 {data['count']} 个单元。图中编号对应排名。", 6.55, color=GREY)
+    note = (f"Numbers on the map indicate rank among {data['count']} units." if en
+            else f"统计覆盖 {data['count']} 个单元。图中编号对应排名。")
+    text(5, 142, 185, footer or note, 6.55, color=GREY)
     return layout, dict(page=dict(width_mm=194, height_mm=150), adjustments=[], ranked=data,
                         observed=dict(title_pt=design.get("title_pt", 11.7), panel_pt=panel_pt,
                                       stack_colors=colors, ramp=ramp),

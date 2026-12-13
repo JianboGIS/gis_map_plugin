@@ -392,6 +392,11 @@ class HeadlessWorkerBackend(QGISBackend):
             params = {}
         if not isinstance(params, dict):
             raise BackendError("params must be a dict", code="INVALID_PARAMS")
+        if action in ("create_map_layout", "run_qgis_algorithm"):
+            from .publication import dispatch
+            planned = dispatch(self, action, params)
+            if planned is not None:
+                return planned
 
         if self.pool_size <= 1:
             return self._execute_primary_locked(action, params)

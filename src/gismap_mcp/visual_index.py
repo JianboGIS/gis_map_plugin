@@ -25,7 +25,7 @@ def compare(query, files):
     model = model_file()
     if sha256(model.read_bytes()).hexdigest() != DIGEST:
         raise ValueError("Unexpected SqueezeNet model digest")
-    dbfile = location().with_name("map_embeddings.sqlite3")
+    dbfile = location()
     dbfile.parent.mkdir(parents=True, exist_ok=True)
     net = None
     hits = 0

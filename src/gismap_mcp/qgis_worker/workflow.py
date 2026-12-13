@@ -31,9 +31,7 @@ QT_SINGLETON_LOCK = turbo.QT_SINGLETON_LOCK
 
 _THREAD_SAFE_ACTIONS = frozenset(
     {
-        "inspect_layer",
         "reproject_layer",
-        "fix_geometries",
         "buffer_layer",
         "clip_layer",
         "kernel_density",
@@ -442,14 +440,6 @@ def run_workflow(
             resolved_params = resolve_refs(step["params"], results)
         if _can_stay_in_memory(step, steps):
             resolved_params["output_path"] = f"{mem_prefix}{sid}"
-        # Skip redundant slow post-write scans for non-persisted or light intermediates
-        if verify_level in {"final", "light"} and (
-            turbo.is_mem_uri(resolved_params.get("output_path")) or not dependents[sid] is False and verify_level == "light"
-        ):
-            resolved_params.setdefault("_verify", "light")
-        elif verify_level == "final" and dependents[sid] and action not in {"inspect_layer", "create_map_layout", "export_map"}:
-            resolved_params.setdefault("_verify", "light")
-
         t0 = time.perf_counter()
         if _needs_qt_lock(action, resolved_params):
             with QT_SINGLETON_LOCK:
@@ -475,20 +465,19 @@ def run_workflow(
                 main_step: dict[str, Any] | None = None
                 remaining_ready: list[dict[str, Any]] = []
                 for st in ready:
-                    if main_step is None and (
-                        st["action"] in _MAIN_THREAD_ACTIONS
-                        or _needs_qt_lock(st["action"], st["params"])
-                    ):
-                        main_step = st
-                    else:
+                    if st["action"] in _MAIN_THREAD_ACTIONS or _needs_qt_lock(st["action"], st["params"]):
+                        if main_step is None:
+                            main_step = st
+                        else:
+                            remaining_ready.append(st)
+                        continue
+                    if len(in_flight) >= max_workers:
                         remaining_ready.append(st)
-                ready = remaining_ready
-
-                while ready and len(in_flight) < max_workers:
-                    st = ready.pop(0)
+                        continue
                     fut = pool.submit(_run_step, st)
                     in_flight[fut] = st["id"]
 
+                ready = remaining_ready
                 if main_step is not None:
                     sid, step_res, dt = _run_step(main_step)
                     with lock:

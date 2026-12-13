@@ -25,11 +25,23 @@ def tokens(text):
 
 
 def database():
-    path = location().with_name("paper_cases.sqlite3")
+    path = location()
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path)
     db.execute("CREATE TABLE IF NOT EXISTS cases (sample TEXT PRIMARY KEY, topic TEXT, "
                "case_id TEXT, layout TEXT, vote INTEGER, updated TEXT)")
+    legacy = path.with_name("paper_cases.sqlite3")
+    if legacy.is_file() and not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='cases_imported'"
+    ).fetchone():
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS cases_imported (version INTEGER)")
+            if not db.execute("SELECT 1 FROM cases_imported").fetchone():
+                with closing(sqlite3.connect(legacy.resolve().as_uri() + "?mode=ro", uri=True)) as old:
+                    db.executemany("INSERT OR IGNORE INTO cases VALUES (?,?,?,?,?,?)",
+                                   old.execute("SELECT sample,topic,case_id,layout,vote,updated FROM cases"))
+                db.execute("INSERT INTO cases_imported VALUES (1)")
     return db
 
 
@@ -57,7 +69,7 @@ def feedback(folder, action):
 
 
 def recall(query):
-    if not location().with_name("paper_cases.sqlite3").exists():
+    if not location().exists() and not location().with_name("paper_cases.sqlite3").exists():
         return []
     words = set(tokens(query))
     votes = []
@@ -72,12 +84,29 @@ def recall(query):
     return sorted(votes, key=lambda x: -x["overlap"])
 
 
+TAGS = {
+    "maps": {"terrain": r"地形|高程|terrain|elevation", "classes": r"分类|分区|classif|zoning|land cover",
+             "continuous": r"连续|continuous|surface", "choropleth": r"分级设色|choropleth"},
+    "panels": {"detail": r"放大|局部|zoom|detail", "series": r"多期|多面板|对比|series|comparison",
+               "locator": r"区位|locator|inset"},
+    "charts": {"bars": r"柱状|占比|bar chart|share", "profile": r"剖面|边际|profile|marginal",
+               "histogram": r"直方|histogram", "scatter": r"散点|scatter", "donut": r"环形|donut"},
+    "legend": {"continuous": r"色标|colorbar", "shared": r"共用图例|共享图例|shared legend"},
+}
+
+
+def structure(text):
+    return {key: [tag for tag, pattern in patterns.items() if re.search(pattern, text, re.I)]
+            for key, patterns in TAGS.items()}
+
+
 def search(catalog, query, votes=(), example=None, audit=None):
     path = Path(catalog).expanduser().resolve(strict=True)
     if path.is_dir():
         path = path/"catalog.json"
     words = tokens(query)
     hits = []
+    wanted = structure(query)
     for entry in json.loads(path.read_text(encoding="utf8")):
         if entry.get("category") != "gis":
             continue
@@ -88,16 +117,24 @@ def search(catalog, query, votes=(), example=None, audit=None):
         matches = words.keys() & tokens(title).keys()
         context = tokens(" ".join([entry.get("caption",""), entry.get("paperTitle",""),
                                    *entry.get("highlights", [])]))
-        score = 4*len(matches) + len(words.keys() & context.keys())
-        if re.search("水稻|rice|paddy", query, re.I) and re.search("水稻|rice|paddy", title, re.I):
-            score += 10
-        if re.search("统计|边际|占比|profile", query, re.I) and re.search(
-                "边际|统计|柱状|占比|剖面", " ".join(entry.get("highlights", []))):
-            score += 3
+        tags = structure(" ".join([title, entry.get("caption", ""), *entry.get("highlights", [])]))
+        declared = entry.get("structure") or {}
+        for key in TAGS:
+            if isinstance(declared.get(key), list):
+                tags[key] = sorted(set(declared[key]) & TAGS[key].keys())
+        grid = declared.get("grid")
+        if grid is not None:
+            if (not isinstance(grid, list) or len(grid) != 2 or
+                    any(type(v) is not int or not 1 <= v <= 3 for v in grid) or grid[0]*grid[1] not in (1,2,3,4,6)):
+                raise ValueError("structure.grid requires [rows, columns] with 1/2/3/4/6 panels")
+            tags["grid"] = grid
+        shared = {key: sorted(set(tags[key]) & set(wanted[key])) for key in TAGS}
+        score = min(6, 2*len(matches)) + min(3, len(words.keys() & context.keys()))
+        score += sum(3 for key in shared if shared[key])
         bonus = sum(v["overlap"]*v["vote"] for v in votes if v["reference_id"] == entry["id"])
         if example or score or bonus > 0:
             hits.append((dict(id=entry["id"], title=title, score=round(score+min(8,max(-8,bonus*6)),2),
-                              terms=sorted(matches), venue=entry.get("venue")), str(file)))
+                              terms=sorted(matches), structure=tags, matched_tags=shared, venue=entry.get("venue")), str(file)))
     if example and hits:
         from .visual_index import compare
         try:
@@ -129,7 +166,9 @@ def select(brief):
     if design and hits:
         if audit:
             design["visual_search"] = audit
-        design.update(reference_id=hits[0][0]["id"], matches=[x[0] for x in hits])
+        design.update(structure=hits[0][0]["structure"], reference_id=hits[0][0]["id"], matches=[x[0] for x in hits])
+        if "donut" in design["structure"]["charts"]:
+            design["composition"] = True
     if design:
         design["decisions"] = [v["id"] for v in votes[:5]]
     return design, paths, votes

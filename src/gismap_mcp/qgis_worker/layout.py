@@ -16,592 +16,64 @@ Verified on QGIS 3.44.15 LTR / Windows:
 
 from __future__ import annotations
 
-import json
 import math
 import os
 import re
-import zipfile
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from gismap_mcp.qgis_worker import cartography_review, turbo
+from gismap_mcp.qgis_worker.layout_furniture import (
+    _add_grid,
+    _add_scale_bar,
+    _align_comparison_ticks,
+    _grid_annotation_sides,
+    nice_interval as nice_interval,
+    scale_segment_candidates,
+)
 from gismap_mcp.utils.presets import (
     LayoutPreset,
     PresetLibrary,
     load_presets,
 )
 
-MM_PER_INCH = 25.4
-DEFAULT_DPI = 300
-EXPORT_FORMATS = ("png", "tiff", "pdf", "svg")
-IMAGE_FORMATS = ("png", "tiff")
-MIN_IMAGE_UNIQUE_COLORS = 4
-MIN_INK_FRACTION = 0.0005
-
-COMPLIANCE_NOTICE = (
-    "This map extent intersects China. For publication or public release, use an "
-    "official standard basemap (e.g. the Ministry of Natural Resources standard "
-    "map service), keep the South China Sea islands inset, Taiwan, Tibet and "
-    "Aksai Chin complete, and follow national map review (\u5ba1\u56fe\u53f7) requirements. "
-    "Do not construct or redistribute unofficial boundary lines."
+from .layout_geometry import (
+    MM_PER_INCH as MM_PER_INCH,
+    DEFAULT_DPI as DEFAULT_DPI,
+    EXPORT_FORMATS as EXPORT_FORMATS,
+    IMAGE_FORMATS as IMAGE_FORMATS,
+    MIN_IMAGE_UNIQUE_COLORS as MIN_IMAGE_UNIQUE_COLORS,
+    MIN_INK_FRACTION as MIN_INK_FRACTION,
+    COMPLIANCE_NOTICE as COMPLIANCE_NOTICE,
+    LayoutError as LayoutError,
+    mm_to_pixels as mm_to_pixels,
+    pixels_to_mm as pixels_to_mm,
+    expected_pixel_size as expected_pixel_size,
+    page_rect as page_rect,
+    grid_dimensions as grid_dimensions,
+    _span as _span,
+    PANEL_LABEL_DEFAULTS as PANEL_LABEL_DEFAULTS,
+    resolve_panel_labels as resolve_panel_labels,
+    _resolve_panel_token as _resolve_panel_token,
+    _layer_spec_identity as _layer_spec_identity,
+    resolve_panel_layer_indices as resolve_panel_layer_indices,
+    panel_label_rect as panel_label_rect,
+    map_cell_rects as map_cell_rects,
+    legend_rect as legend_rect,
+    title_rect as title_rect,
+    footer_rect as footer_rect,
+    rect_within_page as rect_within_page,
+    CHINA_BBOX as CHINA_BBOX,
+    bbox_intersects_china as bbox_intersects_china,
+    compliance_notice as compliance_notice,
+    normalize_formats as normalize_formats,
+    format_suffix as format_suffix,
+    safe_filename as safe_filename,
+    layer_label as layer_label,
+    _layer_path as _layer_path,
 )
 
-
-class LayoutError(RuntimeError):
-    """Structured worker-side layout/export failure."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        code: str = "LAYOUT_ERROR",
-        details: Mapping[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.details = dict(details or {})
-
-
-# ---------------------------------------------------------------------------
-# Pure geometry helpers
-# ---------------------------------------------------------------------------
-def mm_to_pixels(mm: float, dpi: float) -> int:
-    return int(round(float(mm) / MM_PER_INCH * float(dpi)))
-
-
-def pixels_to_mm(pixels: int, dpi: float) -> float:
-    return float(pixels) * MM_PER_INCH / float(dpi)
-
-
-def expected_pixel_size(width_mm: float, height_mm: float, dpi: float) -> tuple[int, int]:
-    return mm_to_pixels(width_mm, dpi), mm_to_pixels(height_mm, dpi)
-
-
-def page_rect(preset: LayoutPreset) -> tuple[float, float, float, float]:
-    return 0.0, 0.0, preset.width_mm, preset.height_mm
-
-
-def grid_dimensions(preset: LayoutPreset) -> tuple[int, int]:
-    columns = max(
-        [int(cell.get("col", 0)) + int(cell.get("col_span", 1)) for cell in preset.map_cells]
-        or [preset.columns]
-    )
-    rows = max(
-        [int(cell.get("row", 0)) + int(cell.get("row_span", 1)) for cell in preset.map_cells]
-        or [preset.rows]
-    )
-    return max(1, columns), max(1, rows)
-
-
-def _span(cell: Mapping[str, Any], key: str) -> int:
-    return max(1, int(cell.get(key, 1)))
-
-
-PANEL_LABEL_DEFAULTS = {
-    "offset_mm": 1.8,
-    "padding_mm": 0.45,
-    "height_mm": 4.4,
-    "char_width_mm": 1.4,
-    "min_width_mm": 3.8,
-    "background_color": "#FFFFFF",
-    "background_alpha": 215,
-    "frame_color": "#8A8A8A",
-    "frame_alpha": 150,
-    "color": "#111111",
-}
-
-
-def resolve_panel_labels(
-    preset: LayoutPreset,
-    override: Sequence[str] | str | None = None,
-) -> tuple[str, ...]:
-    """Return the panel labels for a preset, honouring a runtime override.
-
-    The override may be a list (``["a", "b"]``) or a comma-separated string
-    (``"a,b"``).  Labels are truncated to the number of map cells; blank labels
-    are dropped.  Preset labels are used when no override is supplied.
-    """
-
-    values: Sequence[Any]
-    if override is None:
-        values = preset.panel_labels
-    elif isinstance(override, str):
-        values = [item for item in override.replace(";", ",").split(",")]
-    elif isinstance(override, (list, tuple)):
-        values = override
-    else:
-        raise LayoutError(
-            "panel_labels must be a list or comma-separated string",
-            code="INVALID_PANEL_LABELS",
-        )
-    labels = tuple(str(value).strip() for value in values if str(value).strip())
-    return labels[: preset.map_count]
-
-
-def _resolve_panel_token(
-    token: Any,
-    *,
-    panel_count: int,
-    panel_labels: Sequence[str],
-) -> int:
-    """Map a panel label or zero-based index to a panel index."""
-
-    if isinstance(token, bool):
-        raise LayoutError(
-            "panel assignment must be an index or label, not a boolean",
-            code="INVALID_PANEL_LAYER",
-        )
-    if isinstance(token, int):
-        index = token
-    else:
-        text = str(token).strip()
-        lowered = [str(label).strip().lower() for label in panel_labels]
-        if text.lower() in lowered:
-            index = lowered.index(text.lower())
-        elif text.isdigit():
-            index = int(text)
-        else:
-            raise LayoutError(
-                f"Unknown panel assignment '{token}'",
-                code="INVALID_PANEL_LAYER",
-                details={"panels": list(panel_labels) or list(range(panel_count))},
-            )
-    if not 0 <= index < panel_count:
-        raise LayoutError(
-            f"Panel index {index} is outside the {panel_count} available panels",
-            code="INVALID_PANEL_LAYER",
-            details={"panel_count": panel_count},
-        )
-    return index
-
-
-def _layer_spec_identity(spec: Any, index: int) -> set[str]:
-    path, options = _layer_path(spec)
-    stem = Path(path).stem
-    name = str(options.get("name") or options.get("layer_name") or stem)
-    return {str(index), stem.lower(), name.lower()}
-
-
-def resolve_panel_layer_indices(
-    layer_specs: Sequence[Any],
-    *,
-    panel_count: int,
-    panel_labels: Sequence[str] = (),
-    panel_layers: Sequence[Any] | None = None,
-) -> list[list[int]]:
-    """Resolve which loaded layers belong to each panel.
-
-    Two configuration styles are supported:
-
-    * per-layer ``panel`` / ``panel_index`` / ``map_index`` keys.  A list value
-      assigns the layer to several panels.  Layers without an assignment are
-      treated as shared and appear in every panel (for example a basemap).
-    * an explicit ``panel_layers`` list of per-panel layer indices, names or
-      path stems.  This is exact: unlisted layers are not drawn in any panel.
-
-    Returns an empty list when no panel assignment is configured, meaning the
-    caller should keep the historical behaviour of drawing every layer in every
-    map item.  The function is pure so it can be unit-tested without PyQGIS.
-    """
-
-    panel_count = max(1, int(panel_count))
-    layer_specs = list(layer_specs)
-
-    if panel_layers is not None:
-        if isinstance(panel_layers, (str, bytes)) or not isinstance(panel_layers, Sequence):
-            raise LayoutError(
-                "panel_layers must be a list of per-panel layer lists",
-                code="INVALID_PANEL_LAYER",
-            )
-        if len(panel_layers) > panel_count:
-            raise LayoutError(
-                "panel_layers has more entries than the layout has panels",
-                code="INVALID_PANEL_LAYER",
-                details={"panel_layers": len(panel_layers), "panel_count": panel_count},
-            )
-        identities = [
-            _layer_spec_identity(spec, index) for index, spec in enumerate(layer_specs)
-        ]
-        resolved: list[list[int]] = []
-        for entry in panel_layers:
-            if isinstance(entry, (str, int)) and not isinstance(entry, bool):
-                tokens: Sequence[Any] = [entry]
-            elif isinstance(entry, Sequence):
-                tokens = list(entry)
-            else:
-                raise LayoutError(
-                    "Each panel_layers entry must be a layer list",
-                    code="INVALID_PANEL_LAYER",
-                )
-            indices: list[int] = []
-            for token in tokens:
-                match = None
-                if isinstance(token, int) and not isinstance(token, bool):
-                    if 0 <= token < len(layer_specs):
-                        match = token
-                else:
-                    text = str(token).strip().lower()
-                    for index, values in enumerate(identities):
-                        if text in values:
-                            match = index
-                            break
-                if match is None:
-                    raise LayoutError(
-                        f"Unknown layer in panel_layers: {token!r}",
-                        code="INVALID_PANEL_LAYER",
-                    )
-                if match not in indices:
-                    indices.append(match)
-            resolved.append(indices)
-        return resolved
-
-    per_layer: list[list[int] | None] = [None] * len(layer_specs)
-    assigned = False
-    for index, spec in enumerate(layer_specs):
-        if not isinstance(spec, Mapping):
-            continue
-        raw = spec.get("panel")
-        if raw is None:
-            raw = spec.get("panel_index")
-        if raw is None:
-            raw = spec.get("map_index")
-        if raw is None:
-            continue
-        tokens = raw if isinstance(raw, (list, tuple, set)) else [raw]
-        panels = sorted(
-            {
-                _resolve_panel_token(
-                    token, panel_count=panel_count, panel_labels=panel_labels
-                )
-                for token in tokens
-            }
-        )
-        per_layer[index] = panels
-        assigned = True
-    if not assigned:
-        return []
-    result: list[list[int]] = [[] for _ in range(panel_count)]
-    for index, panels in enumerate(per_layer):
-        for panel in panels if panels is not None else range(panel_count):
-            result[panel].append(index)
-    return result
-
-
-def panel_label_rect(
-    rect: Mapping[str, Any],
-    text: str,
-    *,
-    font_pt: float = 8.0,
-    style: Mapping[str, Any] | None = None,
-) -> dict[str, float]:
-    """Compute a compact top-left badge rectangle inside a map cell.
-
-    Kept pure so tests can verify that labels stay inside the frame and leave
-    the top-right corner free for the north arrow.
-    """
-
-    config = dict(PANEL_LABEL_DEFAULTS)
-    config.update(dict(style or {}))
-    offset = max(0.0, float(config.get("offset_mm", 1.8)))
-    padding = max(0.0, float(config.get("padding_mm", 0.45)))
-    # ISSUE-044: a tight box that hugs the glyph.  The previous 5-6 mm box was
-    # much taller than the text and looked off-centre even when aligned.
-    width = max(
-        float(config.get("min_width_mm", 3.8)),
-        len(str(text)) * float(config.get("char_width_mm", 1.4)) * max(0.6, float(font_pt) / 9.0)
-        + padding * 2.0,
-    )
-    height = float(config.get("height_mm", 4.4)) * max(0.75, float(font_pt) / 9.0)
-    x = float(rect["x_mm"]) + offset
-    y = float(rect["y_mm"]) + offset
-    return {
-        "x_mm": round(x, 3),
-        "y_mm": round(y, 3),
-        "width_mm": round(min(width, float(rect["width_mm"]) * 0.3), 3),
-        "height_mm": round(min(height, float(rect["height_mm"]) * 0.18), 3),
-    }
-
-
-def map_cell_rects(preset: LayoutPreset) -> list[dict[str, Any]]:
-    """Return each map item rectangle in millimetres.
-
-    Layout: title (top), optional subtitle, map area, optional legend strip
-    (bottom) or legend column (right), footer.  All sizes come from the preset.
-    """
-
-    margin = preset.margins_mm
-    top = float(margin.get("top", 5.0))
-    right = float(margin.get("right", 5.0))
-    bottom = float(margin.get("bottom", 5.0))
-    left = float(margin.get("left", 5.0))
-
-    title = preset.title if isinstance(preset.title, Mapping) else {}
-    title_height = float(title.get("height_mm", 12.0)) if title.get("visible", True) else 0.0
-    subtitle = preset.subtitle if isinstance(preset.subtitle, Mapping) else {}
-    subtitle_height = float(subtitle.get("height_mm", 8.0)) if subtitle.get("visible") else 0.0
-    footer = preset.footer if isinstance(preset.footer, Mapping) else {}
-    footer_height = float(footer.get("height_mm", 6.0)) if footer.get("visible") else 0.0
-
-    legend = preset.legend if isinstance(preset.legend, Mapping) else {}
-    legend_visible = bool(legend.get("visible", True))
-    legend_position = str(legend.get("position") or "right").lower()
-    legend_width = float(legend.get("width_mm", 50.0) or 0.0)
-    legend_height = float(legend.get("min_height_mm", 18.0) or 0.0)
-
-    gap = float(preset.map_gap_mm or 0.0)
-    columns, rows = grid_dimensions(preset)
-
-    content_top = top + title_height + subtitle_height
-    content_bottom = preset.height_mm - bottom - footer_height
-    content_left = left
-    content_right = preset.width_mm - right
-    if legend_visible and legend_position == "right" and legend_width > 0:
-        content_right -= legend_width + gap
-    if legend_visible and legend_position == "bottom" and legend_height > 0:
-        # Never reserve more than half the available vertical space; a legend
-        # that needs more must wrap into columns (see legend "columns").
-        available = max(0.0, content_bottom - content_top)
-        reserve = min(legend_height, available * 0.5)
-        content_bottom -= reserve + gap
-
-    # Outside-frame grid annotations need room between the map frame and the
-    # page edge; without this inset they get clipped at the page boundary
-    # (ISSUE-022).  The allowance is configurable per preset.  Reserve it on
-    # all four sides even when a side has no annotations (comparison maps only
-    # label top/bottom) so every map frame keeps an identical footprint.
-    grid_config = preset.grid if isinstance(preset.grid, Mapping) else {}
-    if grid_config.get("visible", True) and grid_config.get("annotations", True):
-        allowance = float(grid_config.get("annotation_margin_mm", 4.0) or 0.0)
-        content_left += allowance
-        content_right -= allowance
-        content_top += allowance
-        content_bottom -= allowance
-
-    content_width = max(1.0, content_right - content_left)
-    content_height = max(1.0, content_bottom - content_top)
-    cell_width = (content_width - gap * (columns - 1)) / columns
-    cell_height = (content_height - gap * (rows - 1)) / rows
-
-    rects: list[dict[str, Any]] = []
-    for index, cell in enumerate(preset.map_cells):
-        row = int(cell.get("row", 0))
-        col = int(cell.get("col", 0))
-        row_span = _span(cell, "row_span")
-        col_span = _span(cell, "col_span")
-        x = content_left + col * (cell_width + gap)
-        y = content_top + row * (cell_height + gap)
-        width = cell_width * col_span + gap * (col_span - 1)
-        height = cell_height * row_span + gap * (row_span - 1)
-        rects.append(
-            {
-                "name": str(cell.get("name") or f"map_{index + 1}"),
-                "index": index,
-                "x_mm": round(x, 3),
-                "y_mm": round(y, 3),
-                "width_mm": round(width, 3),
-                "height_mm": round(height, 3),
-            }
-        )
-    return rects
-
-
-def legend_rect(preset: LayoutPreset) -> dict[str, float]:
-    legend = preset.legend if isinstance(preset.legend, Mapping) else {}
-    if not legend.get("visible", True):
-        return {"x_mm": 0.0, "y_mm": 0.0, "width_mm": 0.0, "height_mm": 0.0}
-    margin = preset.margins_mm
-    gap = float(preset.map_gap_mm or 0.0)
-    top = float(margin.get("top", 5.0))
-    right = float(margin.get("right", 5.0))
-    bottom = float(margin.get("bottom", 5.0))
-    left = float(margin.get("left", 5.0))
-    width = float(legend.get("width_mm", 50.0) or 0.0)
-    height = float(legend.get("min_height_mm", 18.0) or 0.0)
-    position = str(legend.get("position") or "right").lower()
-    footer = preset.footer if isinstance(preset.footer, Mapping) else {}
-    footer_height = float(footer.get("height_mm", 6.0)) if footer.get("visible") else 0.0
-    rects = map_cell_rects(preset)
-    if position in ("left", "right"):
-        # The title spans the full page, including the side legend column.
-        top = min((rect["y_mm"] for rect in rects), default=top)
-        if preset.grid.get("visible") and preset.grid.get("annotations"):
-            gap += float(preset.grid.get("annotation_margin_mm", 0))
-    if position == "right":
-        map_right = max((rect["x_mm"] + rect["width_mm"] for rect in rects), default=left)
-        x = min(preset.width_mm - right - width, map_right + gap)
-        y = top
-        height = preset.height_mm - top - bottom - footer_height
-        width = max(width, preset.width_mm - right - x)
-    elif position == "left":
-        map_left = min((rect["x_mm"] for rect in rects), default=left)
-        width = max(width, 1.0)
-        x = max(left, map_left - gap - width)
-        y = top
-        height = preset.height_mm - top - bottom - footer_height
-    else:  # bottom
-        map_bottom = max((rect["y_mm"] + rect["height_mm"] for rect in rects), default=top)
-        grid_config = preset.grid if isinstance(preset.grid, Mapping) else {}
-        grid_allowance = (
-            float(grid_config.get("annotation_margin_mm", 4.0) or 0.0)
-            if grid_config.get("visible", True) and grid_config.get("annotations", True)
-            else 0.0
-        )
-        x = left
-        # Clear bottom outside-frame graticule labels before placing the legend strip.
-        y = map_bottom + grid_allowance + (min(gap, 1.5) if grid_allowance > 0 else gap)
-        width = preset.width_mm - left - right
-        # ISSUE-025: clamp to the space between the maps and the page/footer so
-        # a tall legend cannot overflow the page.  QgsLayoutItemLegend grows to
-        # its content during export, so the box itself must already fit.
-        limit = preset.height_mm - bottom - footer_height - y
-        height = min(max(height, 4.0), max(4.0, limit))
-    return {
-        "x_mm": round(x, 3),
-        "y_mm": round(y, 3),
-        "width_mm": round(max(width, 1.0), 3),
-        "height_mm": round(max(height, 1.0), 3),
-    }
-
-
-def title_rect(preset: LayoutPreset) -> dict[str, float]:
-    margin = preset.margins_mm
-    title = preset.title if isinstance(preset.title, Mapping) else {}
-    height = float(title.get("height_mm", 12.0)) if title.get("visible", True) else 0.0
-    return {
-        "x_mm": float(margin.get("left", 5.0)),
-        "y_mm": float(margin.get("top", 5.0)),
-        "width_mm": preset.width_mm
-        - float(margin.get("left", 5.0))
-        - float(margin.get("right", 5.0)),
-        "height_mm": height,
-    }
-
-
-def footer_rect(preset: LayoutPreset) -> dict[str, float]:
-    margin = preset.margins_mm
-    # ISSUE-042: this line referenced the *local* footer before assignment, so
-    # enabling a preset footer raised UnboundLocalError.  Inspect preset.footer.
-    footer = preset.footer if isinstance(preset.footer, Mapping) else {}
-    height = float(footer.get("height_mm", 6.0)) if footer.get("visible") else 0.0
-    return {
-        "x_mm": float(margin.get("left", 5.0)),
-        "y_mm": preset.height_mm - float(margin.get("bottom", 5.0)) - height,
-        "width_mm": preset.width_mm
-        - float(margin.get("left", 5.0))
-        - float(margin.get("right", 5.0)),
-        "height_mm": height,
-    }
-
-
-def rect_within_page(rect: Mapping[str, Any], preset: LayoutPreset, tolerance_mm: float = 0.6) -> bool:
-    x = float(rect.get("x_mm", 0.0))
-    y = float(rect.get("y_mm", 0.0))
-    width = float(rect.get("width_mm", 0.0))
-    height = float(rect.get("height_mm", 0.0))
-    if width <= 0 or height <= 0:
-        return False
-    return (
-        x >= -tolerance_mm
-        and y >= -tolerance_mm
-        and x + width <= preset.width_mm + tolerance_mm
-        and y + height <= preset.height_mm + tolerance_mm
-    )
-
-# ---------------------------------------------------------------------------
-# Compliance / diagnostics helpers (pure)
-# ---------------------------------------------------------------------------
-CHINA_BBOX = (73.0, 3.5, 135.5, 53.8)
-
-
-def bbox_intersects_china(bbox: Sequence[float] | None) -> bool:
-    if not bbox or len(bbox) < 4:
-        return False
-    try:
-        min_x, min_y, max_x, max_y = (float(v) for v in bbox[:4])
-    except (TypeError, ValueError):
-        return False
-    if not all(math.isfinite(v) for v in (min_x, min_y, max_x, max_y)):
-        return False
-    if min_x > max_x:
-        min_x, max_x = max_x, min_x
-    if min_y > max_y:
-        min_y, max_y = max_y, min_y
-    west, south, east, north = CHINA_BBOX
-    return not (max_x < west or min_x > east or max_y < south or min_y > north)
-
-
-def compliance_notice(bbox: Sequence[float] | None) -> dict[str, Any] | None:
-    if not bbox_intersects_china(bbox):
-        return None
-    return {
-        "severity": "info",
-        "code": "CHINA_MAP_COMPLIANCE",
-        "message": COMPLIANCE_NOTICE,
-        "bbox": [float(v) for v in bbox[:4]] if bbox else None,
-        "requirements": [
-            "Use an official standard basemap / boundary dataset",
-            "Keep the South China Sea islands inset and full national territory",
-            "Record the map review number (\u5ba1\u56fe\u53f7) before publication",
-            "Do not hand-draw or invent boundary lines",
-        ],
-    }
-
-
-def normalize_formats(formats: Sequence[str] | str | None) -> list[str]:
-    if formats is None:
-        formats = ["png", "pdf"]
-    if isinstance(formats, str):
-        raw = re.split(r"[,;\s]+", formats.strip())
-    else:
-        raw = [str(item) for item in formats]
-    result: list[str] = []
-    for item in raw:
-        value = item.strip().lower().lstrip(".")
-        if not value:
-            continue
-        if value == "tif":
-            value = "tiff"
-        if value not in EXPORT_FORMATS:
-            raise LayoutError(
-                f"Unsupported export format: {item}",
-                code="UNSUPPORTED_EXPORT_FORMAT",
-                details={"supported": list(EXPORT_FORMATS)},
-            )
-        if value not in result:
-            result.append(value)
-    if not result:
-        raise LayoutError("At least one export format is required", code="INVALID_PARAMETER")
-    return result
-
-
-def format_suffix(fmt: str) -> str:
-    return ".tif" if fmt == "tiff" else f".{fmt}"
-
-
-def safe_filename(text: str) -> str:
-    cleaned = re.sub(r"[\\/:*?\"<>|\s]+", "_", str(text)).strip("._")
-    return cleaned or "map"
-
-
-def layer_label(name: str) -> str:
-    """Clean technical layer names for legends (``roads_2023`` -> ``Roads 2023``)."""
-
-    text = str(name or "").strip()
-    if not text:
-        return ""
-    text = re.sub(r"\.(shp|gpkg|geojson|tif|tiff|json)$", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"[_\-]+", " ", text)
-    text = re.sub(r"\s+", " ", text).strip()
-    # Only ordinaryise purely-ASCII names; CJK names must keep their case and
-    # acronyms such as POI must not become "Poi".
-    if all(ord(ch) < 128 for ch in text) and (text.islower() or text.isupper()):
-        text = text.title()
-    return text
-
-# ---------------------------------------------------------------------------
-# PyQGIS helpers
-# ---------------------------------------------------------------------------
 def _units():
     from qgis.core import QgsUnitTypes
 
@@ -730,13 +202,6 @@ def apply_style_spec(layer, spec: Mapping[str, Any], library: PresetLibrary) -> 
     return styling.apply_vector_style(layer, spec, library)
 
 
-def _layer_path(layer_spec: Any) -> tuple[str, dict[str, Any]]:
-    if isinstance(layer_spec, Mapping):
-        path = layer_spec.get("path") or layer_spec.get("input_path")
-        if not path:
-            raise LayoutError("Layer entry is missing 'path'", code="INVALID_LAYER_SPEC")
-        return str(path), dict(layer_spec)
-    return str(layer_spec), {}
 
 
 def load_project_layers(
@@ -904,9 +369,9 @@ def cjk_font(size_pt: float, *, bold: bool = False, family: str | None = None):
 
 
 def _legend_font_family() -> str:
-    from gismap_mcp.qgis_worker.styling import ensure_cjk_fonts
+    from gismap_mcp.qgis_worker.styling import ensure_cjk_fonts, layout_family
 
-    return ensure_cjk_fonts().get("family") or ""
+    return layout_family.get() or ensure_cjk_fonts().get("family") or ""
 
 
 def _polish_raster_legend_nodes(
@@ -958,10 +423,12 @@ def _polish_raster_legend_nodes(
         if type(lnode).__name__ != "QgsColorRampLegendNode":
             continue
         try:
-            from qgis.PyQt.QtCore import QSizeF
+            from qgis.PyQt.QtCore import QSizeF, Qt
 
             if hasattr(lnode, "setUserPatchSize"):
-                lnode.setUserPatchSize(QSizeF(float(colorbar_width_mm), float(colorbar_height_mm)))
+                horizontal = hasattr(lnode, "settings") and lnode.settings().orientation() == Qt.Horizontal
+                dimensions = (float(colorbar_width_mm), float(colorbar_height_mm))
+                lnode.setUserPatchSize(QSizeF(*(dimensions[::-1] if horizontal else dimensions)))
             if hasattr(lnode, "settings") and hasattr(lnode, "setSettings"):
                 settings = lnode.settings()
                 if settings is not None:
@@ -1207,21 +674,6 @@ def fit_extent_to_aspect(
     ]
 
 
-def nice_interval(span: float, target_divisions: int = 5) -> float:
-    """Choose a 1/2/2.5/5 x 10^k grid interval for a map span."""
-
-    span = abs(float(span))
-    divisions = max(1, int(target_divisions))
-    if span <= 0:
-        return 1.0
-    raw = span / divisions
-    magnitude = 10 ** math.floor(math.log10(raw))
-    for multiplier in (1.0, 2.0, 2.5, 5.0, 10.0):
-        candidate = multiplier * magnitude
-        if candidate >= raw:
-            return float(candidate)
-    return float(10 * magnitude)
-
 
 def _map_extent_for(rect: Mapping[str, float], preset: LayoutPreset, layer_extent, bbox):
     """Compute a padded extent matching the map frame's aspect ratio."""
@@ -1245,246 +697,6 @@ def _map_extent_for(rect: Mapping[str, float], preset: LayoutPreset, layer_exten
     else:
         base = [0.0, 0.0, 1.0, 1.0]
     return fit_extent_to_aspect(base, rect["width_mm"], rect["height_mm"], padding=padding)
-
-def _add_grid(
-    map_item,
-    preset: LayoutPreset,
-    extent: Sequence[float],
-    *,
-    annotation_sides: Sequence[str] | None = None,
-) -> dict[str, Any]:
-    from qgis.core import QgsCoordinateReferenceSystem, QgsLayoutItemMapGrid, QgsTextFormat
-
-    grid_config = preset.grid if isinstance(preset.grid, Mapping) else {}
-    try:
-        grid = map_item.grid()
-        if grid is None:
-            return {"enabled": False, "reason": "no grid stack"}
-        grid.setEnabled(bool(grid_config.get("visible", True)))
-        if not grid_config.get("visible", True):
-            return {"enabled": False}
-        grid.setCrs(QgsCoordinateReferenceSystem("EPSG:4326"))
-        grid_extent = extent
-        try:
-            map_crs = map_item.crs()
-            if map_crs.isValid() and map_crs.authid() != "EPSG:4326":
-                from qgis.core import QgsCoordinateTransform, QgsProject, QgsRectangle
-
-                transform = QgsCoordinateTransform(
-                    map_crs,
-                    QgsCoordinateReferenceSystem("EPSG:4326"),
-                    QgsProject.instance(),
-                )
-                transformed = transform.transformBoundingBox(
-                    QgsRectangle(
-                        float(extent[0]),
-                        float(extent[1]),
-                        float(extent[2]),
-                        float(extent[3]),
-                    )
-                )
-                if not transformed.isNull():
-                    grid_extent = [
-                        float(transformed.xMinimum()),
-                        float(transformed.yMinimum()),
-                        float(transformed.xMaximum()),
-                        float(transformed.yMaximum()),
-                    ]
-        except Exception:
-            grid_extent = extent
-        span_x = abs(float(grid_extent[2]) - float(grid_extent[0]))
-        span_y = abs(float(grid_extent[3]) - float(grid_extent[1]))
-        interval = grid_config.get("interval_deg")
-        if interval in (None, "auto"):
-            interval = max(nice_interval(span_x, 6), nice_interval(span_y, 5))
-        interval = float(interval)
-        grid.setIntervalX(interval)
-        grid.setIntervalY(interval)
-        try:
-            grid.setCrossLength(float(grid_config.get("cross_length_mm", 1.6)))
-        except Exception:
-            pass
-        style_name = str(grid_config.get("style") or "cross").lower()
-        grid.setStyle(
-            QgsLayoutItemMapGrid.Cross
-            if style_name == "cross"
-            else QgsLayoutItemMapGrid.Solid
-        )
-        frame_name = str(grid_config.get("frame") or "zebra").lower()
-        frame = {
-            "zebra": QgsLayoutItemMapGrid.Zebra,
-            "line": QgsLayoutItemMapGrid.LineBorder,
-            "none": QgsLayoutItemMapGrid.NoFrame,
-        }.get(frame_name, QgsLayoutItemMapGrid.Zebra)
-        if frame_name == "interior_ticks":
-            from qgis.core import QgsLayoutMeasurement
-
-            grid.setStyle(QgsLayoutItemMapGrid.FrameAnnotationsOnly)
-            frame = QgsLayoutItemMapGrid.InteriorTicks
-            map_item.setFrameEnabled(True)
-            map_item.setFrameStrokeWidth(QgsLayoutMeasurement(float(grid_config["frame_pen_mm"])))
-        grid.setFrameStyle(frame)
-        try:
-            grid.setFrameWidth(float(grid_config.get("frame_width_mm", 0.5)))
-            grid.setFramePenSize(float(grid_config.get("frame_pen_mm", 0.15)))
-        except Exception:
-            pass
-        grid.setAnnotationEnabled(bool(grid_config.get("annotations", True)))
-        fmt_name = str(grid_config.get("annotation_format") or "degree_minute").lower()
-        formats = {
-            "degree_minute": QgsLayoutItemMapGrid.DegreeMinuteNoSuffix,
-            "degree_minute_second": QgsLayoutItemMapGrid.DegreeMinuteSecondNoSuffix,
-            "decimal": QgsLayoutItemMapGrid.Decimal,
-        }
-        grid.setAnnotationFormat(formats.get(fmt_name, QgsLayoutItemMapGrid.DegreeMinuteNoSuffix))
-        custom_expression = str(grid_config.get("annotation_expression") or "").strip()
-        if custom_expression:
-            if abs(interval - round(interval)) > 1e-6:
-                decimals = 1 if abs(interval * 10 - round(interval * 10)) < 1e-6 else 2
-                custom_expression = custom_expression.replace(
-                    "format_number(@grid_number, 0)",
-                    f"format_number(@grid_number, {decimals})",
-                ).replace(
-                    "format_number(abs(@grid_number), 0)",
-                    f"format_number(abs(@grid_number), {decimals})",
-                )
-            try:
-                grid.setAnnotationFormat(QgsLayoutItemMapGrid.CustomFormat)
-                grid.setAnnotationExpression(custom_expression)
-            except Exception:
-                pass
-        # Whole-degree graticules read better as 115\u00b0 than 115\u00b00.000\u2032.
-        try:
-            grid.setAnnotationPrecision(0 if span_x >= 1 or span_y >= 1 else 2)
-        except Exception:
-            pass
-        # ISSUE-028: annotations only render when a text format is set.  Without
-        # setAnnotationTextFormat() the grid frame and crosses appear but every
-        # coordinate label silently disappears.
-        annotation_format = QgsTextFormat.fromQFont(cjk_font(preset.font("grid_pt", 6.0)))
-        annotation_format.setSize(preset.font("grid_pt", 6.0))
-        try:
-            grid.setAnnotationTextFormat(annotation_format)
-        except Exception:
-            grid.setAnnotationFont(cjk_font(preset.font("grid_pt", 6.0)))
-        # ISSUE-026: adjacent comparison maps would print duplicate longitude
-        # labels in the 4 mm gutter ("50\u00b060").  Presets therefore choose which
-        # sides carry annotations; hidden sides are switched off explicitly.
-        sides = {
-            QgsLayoutItemMapGrid.Top: "top",
-            QgsLayoutItemMapGrid.Bottom: "bottom",
-            QgsLayoutItemMapGrid.Left: "left",
-            QgsLayoutItemMapGrid.Right: "right",
-        }
-        enabled = [str(value).lower() for value in (annotation_sides or [])]
-        for side, name in sides.items():
-            if enabled and name not in enabled:
-                grid.setAnnotationDisplay(QgsLayoutItemMapGrid.HideAll, side)
-                continue
-            grid.setAnnotationPosition(QgsLayoutItemMapGrid.OutsideMapFrame, side)
-            # ISSUE-029: AllProperties is a data-defined property flag, not a
-            # DisplayMode.  It silently maps to LatitudeOnly, which hides every
-            # longitude label on the top/bottom edges.  ShowAll is required.
-            grid.setAnnotationDisplay(QgsLayoutItemMapGrid.ShowAll, side)
-            grid.setAnnotationDirection(
-                QgsLayoutItemMapGrid.Vertical
-                if name in ("left", "right")
-                else QgsLayoutItemMapGrid.Horizontal,
-                side,
-            )
-        grid.setAnnotationPrecision(
-            1 if abs(interval - round(interval)) > 1e-6 else 0
-        )
-        return {
-            "enabled": True,
-            "interval_deg": interval,
-            "style": style_name,
-            "frame": frame_name,
-            "annotation_format": fmt_name,
-        }
-    except Exception as exc:  # diagnose rather than fail the whole layout
-        return {"enabled": False, "error": f"{type(exc).__name__}: {exc}"}
-
-
-def _align_comparison_ticks(items, reports, *, vertical=False):
-    """Project at the central meridian/parallel only for facing edges."""
-    if len(items) < 2:
-        return
-    a = reports[0]
-    if any(r["grid"].get("frame") != "interior_ticks" or a["extent"] != r["extent"]
-           or items[0].crs() != item.crs()
-           or any(a["rect_mm"][key] != r["rect_mm"][key]
-                  for key in ("x_mm" if vertical else "y_mm", "height_mm", "width_mm"))
-           or a["grid"].get("interval_deg") != r["grid"]["interval_deg"]
-           for item, r in zip(items, reports)):
-        return
-    from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsProject,
-                           QgsLayoutItemMapGrid as Grid, QgsCsException)
-
-    crs = items[0].crs()
-    if crs.isGeographic() or not crs.isValid():
-        return
-    geo = QgsCoordinateReferenceSystem("EPSG:4326")
-    extent = items[0].extent()
-    step = a["grid"]["interval_deg"]
-    if step <= 0:
-        return
-    try:
-        to_geo = QgsCoordinateTransform(crs, geo, QgsProject.instance())
-        to_map = QgsCoordinateTransform(geo, crs, QgsProject.instance())
-        center = to_geo.transform(extent.center())
-        reference = center.y() if vertical else center.x()
-        bounds = to_geo.transformBoundingBox(extent)
-        def limits(box):
-            return (box.xMinimum(), box.xMaximum()) if vertical else (box.yMinimum(), box.yMaximum())
-        low, high = limits(bounds)
-        start, end = math.ceil(low / step), math.floor(high / step)
-        low, high = limits(extent)
-        if end - start > 100:
-            return
-        ticks = []
-        for n in range(start, end + 1):
-            pos = (to_map.transform(n * step, reference).x() if vertical
-                   else to_map.transform(reference, n * step).y())
-            if low < pos < high:
-                ticks.append((n * step, pos))
-    except QgsCsException:
-        return
-    if not ticks:
-        return
-    # A separate native grid per parallel preserves non-uniform projected spacing
-    # and keeps ticks attached to the map when a layout is moved in QGIS.
-    for index, (item, report) in enumerate(zip(items, reports)):
-        original = item.grid()
-        sides = Grid.FrameSideFlags()
-        after, before = (Grid.FrameBottom, Grid.FrameTop) if vertical else (Grid.FrameRight, Grid.FrameLeft)
-        for side, inner in ((after, index < len(items) - 1), (before, index > 0)):
-            if inner:
-                original.setFrameSideFlag(side, False)
-                sides |= side
-        for degree, pos in ticks:
-            grid = Grid(f"Shared {degree:g}° @ {reference:.5f}°", item)
-            grid.setCrs(crs)
-            grid.setEnabled(True)
-            grid.setStyle(Grid.FrameAnnotationsOnly)
-            grid.setFrameStyle(Grid.InteriorTicks)
-            grid.setFrameSideFlags(sides)
-            grid.setFrameWidth(original.frameWidth())
-            grid.setFramePenSize(original.framePenSize())
-            grid.setAnnotationEnabled(False)
-            period = 2 * (high - low)
-            grid.setIntervalX(period if vertical else 0)
-            grid.setIntervalY(0 if vertical else period)
-            if vertical:
-                grid.setOffsetX(pos % period)
-            else:
-                grid.setOffsetY(pos % period)
-            item.grids().addGrid(grid)
-        degrees = [deg for deg, _ in ticks]
-        if vertical:
-            report["grid"].update(reference_latitude=reference, shared_longitudes=degrees)
-        else:
-            report["grid"].update(reference_longitude=reference, shared_latitudes=degrees)
 
 
 def _add_north_arrow(layout, map_item, preset: LayoutPreset, rect: Mapping[str, float]) -> dict[str, Any]:
@@ -1518,199 +730,6 @@ def _add_north_arrow(layout, map_item, preset: LayoutPreset, rect: Mapping[str, 
     layout.addLayoutItem(picture)
     return {"visible": True, "svg": svg, "x_mm": x, "y_mm": y, "size_mm": size, "_item": picture}
 
-
-def Qt_AlignHCenter() -> int:
-    from qgis.PyQt.QtCore import Qt
-
-    return int(Qt.AlignHCenter)
-
-
-def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, float]) -> dict[str, Any]:
-    from qgis.core import QgsLayoutItemScaleBar, QgsUnitTypes
-
-    config = preset.scale_bar if isinstance(preset.scale_bar, Mapping) else {}
-    if not config.get("visible", True):
-        return {"visible": False}
-    bar = QgsLayoutItemScaleBar(layout)
-    bar.setLinkedMap(map_item)
-    try:
-        units = bar.guessUnits()
-    except Exception:
-        units = QgsUnitTypes.DistanceKilometers
-    bar.setUnits(units)
-    segments = max(1, min(int(config.get("segments", 2)), 5))
-    bar.setNumberOfSegments(segments)
-    bar.applyDefaultSize(units)
-    bar.setStyle(str(config.get("style") or "Single Box"))
-    bar.setFont(cjk_font(preset.font("scale_bar_pt", 7.0)))
-    # ISSUE-044: compact, publication-grade scale bar.  The default bar is
-    # ~3 mm tall with 3 mm label gap and 1 mm box padding; at 300 DPI its white
-    # backing covered a quarter of a small comparison panel.  A shorter bar,
-    # tight label gap and tight box padding keep the backing minimal.
-    scale_height = float(config.get("height_mm", 2.0))
-    label_gap = float(config.get("label_bar_space_mm", 1.0))
-    box_space = float(config.get("box_content_space_mm", 0.4))
-    for setter, value in (
-        ("setHeight", scale_height),
-        ("setLabelBarSpace", label_gap),
-        ("setBoxContentSpace", box_space),
-    ):
-        method = getattr(bar, setter, None)
-        if method is None:
-            continue
-        try:
-            method(float(value))
-        except Exception:
-            pass
-    # A translucent white backing keeps the bar and its labels legible over
-    # graticule crosses and dark rasters (ISSUE-023/038).  Alpha 210 is enough
-    # for contrast without hiding map data.
-    bar.setBackgroundEnabled(bool(config.get("background", True)))
-    background = _qcolor(str(config.get("background_color") or "#ffffff"))
-    try:
-        background.setAlpha(int(config.get("background_alpha", 210)))
-    except Exception:
-        pass
-    bar.setBackgroundColor(background)
-    # ISSUE-023: the default "Single Box" style paints its bar with opaque black
-    # fill boxes; set explicit white/dark colours for publication output.
-    fill_color = _qcolor(str(config.get("fill_color") or "#ffffff"))
-    line_color = _qcolor(str(config.get("line_color") or "#222222"))
-    for setter, value in (
-        ("setFillColor", fill_color),
-        ("setFillColor2", _qcolor(config["alternate_fill_color"]) if config.get("alternate_fill_color") else fill_color),
-        ("setLineColor", line_color),
-        ("setLineWidth", 0.2),
-        ("setTextColor", line_color),
-    ):
-        method = getattr(bar, setter, None)
-        if method is None:
-            continue
-        try:
-            method(value)
-        except Exception:
-            pass
-    try:
-        bar.setAlignment(Qt_AlignHCenter())
-    except Exception:
-        pass
-    # ISSUE-027: attemptResize() is ignored by QgsLayoutItemScaleBar because its
-    # width is derived from segment count x segment size.  Resizing anyway
-    # produced overlapping "0 250 500 km" labels.  Choose a nice round segment
-    # size from the map scale instead and let the item auto-size.
-    scale = 0.0
-    try:
-        scale = float(map_item.scale())
-    except Exception:
-        scale = 0.0
-    target_width_mm = max(24.0, min(40.0, rect["width_mm"] * 0.34))
-    units_are_km = units == QgsUnitTypes.DistanceKilometers
-    # ISSUE-030: applyDefaultSize() resets unitsPerSegment and the segment
-    # count, so it must run *before* any explicit sizing, otherwise the labels
-    # collapse to "0 100200 km".
-    bar.applyDefaultSize(units)
-    if scale > 0:
-        metres = target_width_mm * scale / 1000.0
-        if units_are_km:
-            value = nice_interval(metres / 1000.0, max(1, segments))
-        else:
-            value = nice_interval(metres, max(1, segments))
-        try:
-            if config.get("max_fraction"):
-                limit = rect["width_mm"] * float(config["max_fraction"]) * scale / 1000
-                if units_are_km:
-                    limit /= 1000
-                while value * segments > limit > 0:
-                    value /= 2
-            bar.setUnitsPerSegment(float(value))
-        except Exception:
-            pass
-    try:
-        bar.setNumberOfSegments(segments)
-        bar.setNumberOfSegmentsLeft(0)
-    except Exception:
-        pass
-    try:
-        bar.setMinimumBarWidth(8.0)
-        bar.setMaximumBarWidth(60.0)
-    except Exception:
-        pass
-    # Re-apply the compact geometry after applyDefaultSize(), which otherwise
-    # restores the tall default bar/label spacing.
-    for setter, value in (
-        ("setHeight", scale_height),
-        ("setLabelBarSpace", label_gap),
-        ("setBoxContentSpace", box_space),
-    ):
-        method = getattr(bar, setter, None)
-        if method is not None:
-            try:
-                method(float(value))
-            except Exception:
-                pass
-    # ISSUE-044: QgsLayoutItemScaleBar keeps a fixed default box (e.g.
-    # 35 x 13.8 mm) and paints its translucent background over the whole box,
-    # even though the bar + labels only need ~25 x 6 mm.  Shrink the item to
-    # its true minimum box so the white backing hugs the scale bar.
-    try:
-        minimum = bar.minimumSize()
-        if minimum is not None and minimum.width() > 0 and minimum.height() > 0:
-            bar.attemptResize(
-                _size(float(minimum.width()), float(minimum.height()))
-            )
-    except Exception:
-        pass
-    actual = bar.sizeWithUnits()
-    width = float(actual.width()) if actual is not None else target_width_mm
-    height = float(actual.height()) if actual is not None else float(config.get("height_mm", 6.0))
-    if width <= 0 or width > rect["width_mm"] * 0.9:
-        width = min(rect["width_mm"] * 0.5, 30.0)
-    # If the chosen segments leave less than ~11 mm per label pair, fall back to
-    # a single segment so "0 / total km" stays legible.
-    if width / max(1, segments) < 11.0 and segments > 1:
-        try:
-            bar.setNumberOfSegments(1)
-            bar.setNumberOfSegmentsLeft(0)
-            segments = 1
-            actual = bar.sizeWithUnits()
-            if actual is not None and actual.width() > 0:
-                width = float(actual.width())
-                height = float(actual.height())
-        except Exception:
-            pass
-    try:
-        minimum = bar.minimumSize()
-        if minimum is not None and minimum.width() > 0 and minimum.height() > 0:
-            bar.attemptResize(
-                _size(float(minimum.width()), float(minimum.height()))
-            )
-            actual = bar.sizeWithUnits()
-            if actual is not None:
-                width = float(actual.width())
-                height = float(actual.height())
-    except Exception:
-        pass
-    anchor = str(config.get("anchor") or "bottom-left").lower()
-    margin = float(config.get("margin_mm", 2.0))
-    # Keep the bar clear of the bottom graticule row / crossed ticks.
-    bottom_clearance = float(config.get("bottom_clearance_mm", 3.0))
-    if anchor == "bottom-right":
-        x = rect["x_mm"] + rect["width_mm"] - width - margin
-    else:
-        x = rect["x_mm"] + margin
-    y = rect["y_mm"] + rect["height_mm"] - height - margin - bottom_clearance
-    bar.attemptMove(_point(x, y))
-    layout.addLayoutItem(bar)
-    return {
-        "visible": True,
-        "units": str(bar.unitLabel() or ""),
-        "_item": bar,
-        "segments": segments,
-        "x_mm": x,
-        "y_mm": y,
-        "width_mm": round(width, 2),
-        "height_mm": round(height, 2),
-    }
 
 def _add_legend(layout, map_item, preset: LayoutPreset, rect: Mapping[str, float],
                 *, visible_layers: Sequence[Any], legend_layers: Sequence[Any] | None = None,
@@ -1929,25 +948,6 @@ def _fit_legend_height(layout, legend, rect: Mapping[str, float], preset: Layout
     }
 
 
-def _grid_annotation_sides(
-    preset: LayoutPreset, index: int, map_count: int
-) -> list[str]:
-    grid_config = preset.grid if isinstance(preset.grid, Mapping) else {}
-    configured = grid_config.get("annotation_sides")
-    if preset.map.get("shared_extent"):
-        row, col = divmod(index, preset.columns)
-        return [name for name, outer in (("top", row == 0), ("bottom", row == preset.rows-1),
-                                         ("left", col == 0), ("right", col == preset.columns-1)) if outer]
-    if preset.map.get("automatic") and map_count == 2:
-        return ["top", "bottom"] + (["left"] if index == 0 else ["right"] if index == map_count - 1 else [])
-    if isinstance(configured, list) and configured:
-        return [str(value) for value in configured]
-    if map_count > 1:
-        # Keep comparison grids readable: no duplicated left/right labels in
-        # the narrow gutter between maps.
-        return ["top", "bottom"]
-    return ["top", "bottom", "left", "right"]
-
 
 def _layout_item_bounds(layout, preset: LayoutPreset) -> list[dict[str, Any]]:
     """Return on-page bounds for every layout item (PIT-008 diagnostics)."""
@@ -2144,117 +1144,10 @@ def _adaptive_sizes(rect, fraction=.088):
     return round(min(17, max(7, short*fraction)), 2), round(min(6, max(3, short*.032)), 2)
 
 
-def resolve_panel_extents(preset, rects, bbox, panel_extents):
-    colors = preset.map.get("detail_colors")
-    if panel_extents is None:
-        panel_extents = [None] * len(rects)
-    if not isinstance(panel_extents, (list, tuple)) or len(panel_extents) != len(rects):
-        raise LayoutError("Supply one panel_extents entry per map", code="INVALID_PARAMETER")
-    if colors and (len(colors) != len(rects) - 1 or any(box is None for box in panel_extents[1:])):
-        raise LayoutError("Each linked detail needs an explicit extent in map CRS", code="INVALID_PARAMETER")
-    extents = []
-    for index, (rect, box) in enumerate(zip(rects, panel_extents)):
-        if box is None:
-            extent = _map_extent_for(rect, preset, None, bbox)
-        else:
-            if (not isinstance(box, (list, tuple)) or len(box) != 4
-                    or not all(isinstance(value, (int, float)) and math.isfinite(value) for value in box)
-                    or box[0] >= box[2] or box[1] >= box[3]):
-                raise LayoutError(f"Invalid panel_extents[{index}]", code="INVALID_PARAMETER")
-            extent = fit_extent_to_aspect(box, rect["width_mm"], rect["height_mm"], padding=0)
-        if colors and index:
-            main = extents[0]
-            if not (main[0] <= extent[0] and main[1] <= extent[1]
-                    and main[2] >= extent[2] and main[3] >= extent[3]):
-                raise LayoutError(f"Detail {index} extends outside overview after aspect fitting",
-                                  code="INVALID_PARAMETER")
-        extents.append(extent)
-    return extents
-
-
-def _leader_segment(source, target, obstacles, previous):
-    """Choose a short straight leader clear of map furniture and earlier lines."""
-    left, top, right, bottom = source
-    end = target["x_mm"]
-    if end <= right:
-        return None
-
-    def height(line, x):
-        (x0, y0), (x1, y1) = line
-        return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
-
-    def blocked(line):
-        for x0, y0, x1, y1 in obstacles:
-            lo, hi = max(right, x0 - 1), min(end, x1 + 1)
-            if lo <= hi:
-                low, high = sorted((height(line, lo), height(line, hi)))
-                if low <= y1 + 1 and high >= y0 - 1:
-                    return True
-        for other in previous:
-            lo, hi = max(right, other[0][0]), min(end, other[1][0])
-            if lo < hi and ((height(line, lo) - height(other, lo)) *
-                            (height(line, hi) - height(other, hi))) <= 0:
-                return True
-        return False
-
-    candidates = []
-    for start in (.5, .25, .75, .1, .9):
-        for finish in (.5, .35, .65, .2, .8, .1, .9):
-            line = [(right, top + (bottom - top) * start),
-                    (end, target["y_mm"] + target["height_mm"] * finish)]
-            if not blocked(line):
-                penalty = abs(start - .5) * 5 + abs(finish - .5) * 10
-                candidates.append((math.dist(*line) + penalty, line))
-    return min(candidates)[1] if candidates else None
-
-
-def _add_detail_leaders(layout, reports, colors, obstacles):
-    from qgis.core import QgsLayoutItemPolyline, QgsLineSymbol
-    from qgis.PyQt.QtCore import QPointF
-    from qgis.PyQt.QtGui import QPolygonF
-
-    main = reports[0]
-    r = main["rect_mm"]
-    west, south, east, north = main["extent"]
-    sx, sy = r["width_mm"] / (east - west), r["height_mm"] / (north - south)
-    boxes = []
-    for panel in reports[1:]:
-        x0, y0, x1, y1 = panel["extent"]
-        boxes.append((r["x_mm"] + (x0 - west) * sx, r["y_mm"] + (north - y1) * sy,
-                      r["x_mm"] + (x1 - west) * sx, r["y_mm"] + (north - y0) * sy))
-    for key in ("north_arrow", "scale_bar", "legend"):
-        obj = main.get(key, {})
-        if obj.get("visible") and "x_mm" in obj:
-            x, y = obj["x_mm"], obj["y_mm"]
-            obstacles.append((x, y, x + obj.get("width_mm", obj.get("size_mm", 0)),
-                              y + obj.get("height_mm", obj.get("size_mm", 0))))
-    previous = []
-    for i, (panel, color) in enumerate(zip(reports[1:], colors)):
-        line = _leader_segment(boxes[i], panel["rect_mm"], obstacles + boxes[:i] + boxes[i+1:], previous)
-        if not line:
-            panel["leader"] = {"visible": False, "reason": "no_clear_path"}
-            continue
-        previous.append(line)
-        item = QgsLayoutItemPolyline(QPolygonF([QPointF(*p) for p in line]), layout)
-        symbol = QgsLineSymbol.createSimple({"line_color": "#ffffff", "line_width": "0.62", "capstyle": "flat"})
-        stroke = QgsLineSymbol.createSimple({"line_color": color, "line_width": "0.24", "capstyle": "flat"})
-        symbol.appendSymbolLayer(stroke.symbolLayer(0).clone())
-        item.setSymbol(symbol)
-        item.setId("Leader " + panel["name"])
-        layout.addLayoutItem(item)
-        panel["leader"] = {"visible": True, "points_mm": line, "color": color}
-
-
-def _link_detail(overview_map, detail, color, name):
-    from qgis.core import QgsFillSymbol, QgsLayoutItemMapOverview
-
-    link = QgsLayoutItemMapOverview(name, overview_map)
-    link.setLinkedMap(detail)
-    link.setFrameSymbol(QgsFillSymbol.createSimple({
-        "style": "no", "outline_color": color, "outline_width": "0.55",
-        "outline_style": "solid", "joinstyle": "miter",
-    }))
-    overview_map.overviews().addOverview(link)
+from .multiscale import (
+    _add_detail_leaders, _link_detail, _leader_segment as _leader_segment,
+    resolve_panel_extents as resolve_panel_extents, detail_grid, add_locator,
+)
 
 
 def build_layout(
@@ -2285,7 +1178,6 @@ def build_layout(
     """
 
     from qgis.core import (
-        QgsCoordinateReferenceSystem,
         QgsLayoutItemMap,
         QgsPrintLayout,
         QgsRectangle,
@@ -2459,9 +1351,9 @@ def build_layout(
             if adaptive and decoration is scale and item.unitsPerSegment() > 0:
                 # Test shorter round segments before moving the bar into the map centre.
                 original = item.unitsPerSegment()
-                # On a narrow column halving the bar can merge its numeric labels.
-                for divisor in ((1,) if rect["width_mm"] < 80 else (1, 2, 4)):
-                    item.setUnitsPerSegment(original/divisor)
+                # On a narrow column shrinking the bar can merge its numeric labels.
+                for candidate in scale_segment_candidates(original, narrow=rect["width_mm"] < 80):
+                    item.setUnitsPerSegment(candidate)
                     minimum = item.minimumSize()
                     item.attemptResize(_size(minimum.width(), minimum.height()))
                     s = item.sizeWithUnits()
@@ -2471,11 +1363,13 @@ def build_layout(
                     position = _empty_position(probe, s.width(), s.height(), preferred)
                     if position and math.dist(position, preferred) <= 6:
                         size = s
-                        scale.update(width_mm=s.width(), height_mm=s.height(), segment_divisor=divisor)
+                        scale.update(width_mm=s.width(), height_mm=s.height(),
+                                     segment_divisor=original / candidate)
                         break
                 if "segment_divisor" not in scale:
                     item.setUnitsPerSegment(original)
                     item.attemptResize(size)
+                scale["units_per_segment"] = float(item.unitsPerSegment())
             if not _place_in_map(mask, rect, decoration, item, size.width(), size.height(), preferred):
                 decoration["placement"] = "preset"
                 left, top = preferred
@@ -2483,7 +1377,13 @@ def build_layout(
                      max(0, int(left * 3) - 3):math.ceil((left + size.width()) * 3) + 3] = True
         masks.append(mask)
         panel_report = {"visible": False}
-        if (smart or below) and index < len(panel_texts):
+        if "board" in charts and not panel_texts:
+            panel_report = {"visible": True, **_add_panel_label(
+                layout, preset, rect, "(a)", font_pt=9,
+                style={"frame_alpha": 0, "background_alpha": 230},
+            )}
+            panel_reports.append(panel_report)
+        elif (smart or below) and index < len(panel_texts):
             gap = float(preset.grid.get("annotation_margin_mm", 4)) if grid_report["enabled"] else 1.1
             if series and index // preset.columns < preset.rows - 1:
                 gap = (float(preset.map_gap_mm) / 2)
@@ -2652,7 +1552,10 @@ def build_layout(
 
     if "board" in charts:
         from .board import draw
-        preset = draw(layout, preset, map_rects[0], summary, map_statistics["board"])
+        try:
+            preset = draw(layout, preset, map_rects[0], summary, map_statistics["board"])
+        except ValueError as exc:
+            raise LayoutError(str(exc), code="INVALID_PARAMETER") from exc
 
     title_text = title if title is not None else (preset.title or {}).get("text")
     title_report = {"visible": False}
@@ -2703,6 +1606,10 @@ def build_layout(
         )
         footer_report = {"visible": True, "text": str(footer), "rect_mm": rect}
 
+    if "locator" in preset.map:
+        map_reports[0]["locator"] = add_locator(
+            layout, layers, map_items[0], map_rects[0], masks[0], preset.map["locator"]
+        )
     adjustments.extend(cartography_review.prepare_layout(layout))
     bounds = _layout_item_bounds(layout, preset)
     report = {
@@ -2879,89 +1786,6 @@ def _resolve_layout(layout_name: str | None):
     return layouts[0]
 
 
-def inspect_png(path: Path, *, expected_width: int | None = None,
-                expected_height: int | None = None,
-                tolerance_px: int = 3) -> dict[str, Any]:
-    """Decode an exported raster and verify it is non-blank (PIT-008)."""
-
-    fast = turbo.fast_inspect_png(
-        path,
-        expected_width=expected_width,
-        expected_height=expected_height,
-        tolerance_px=tolerance_px,
-        min_unique_colors=MIN_IMAGE_UNIQUE_COLORS,
-        min_ink_fraction=MIN_INK_FRACTION,
-    )
-    if fast is not None:
-        return fast
-
-    from qgis.PyQt.QtGui import QImage
-
-    image = QImage(str(path))
-    diagnostics: dict[str, Any] = {
-        "path": str(path),
-        "exists": path.exists(),
-        "size_bytes": path.stat().st_size if path.exists() else 0,
-    }
-    if image.isNull():
-        diagnostics.update(
-            {
-                "readable": False,
-                "blank": True,
-                "problems": ["image could not be decoded"],
-                "ok": False,
-            }
-        )
-        return diagnostics
-    width, height = image.width(), image.height()
-    sampling = max(1, min(width, height) // 180)
-    colors: dict[str, int] = {}
-    samples = 0
-    dark = 0
-    non_white = 0
-    for y in range(0, height, sampling):
-        for x in range(0, width, sampling):
-            color = image.pixelColor(x, y)
-            key = f"#{color.red():02x}{color.green():02x}{color.blue():02x}"
-            colors[key] = colors.get(key, 0) + 1
-            samples += 1
-            if color.red() < 245 or color.green() < 245 or color.blue() < 245:
-                non_white += 1
-            if color.red() < 128 and color.green() < 128 and color.blue() < 128:
-                dark += 1
-    dominant = max(colors.values()) if colors else 0
-    unique = len(colors)
-    ink_fraction = (samples - dominant) / samples if samples else 0.0
-    problems: list[str] = []
-    if unique < MIN_IMAGE_UNIQUE_COLORS:
-        problems.append(f"image has only {unique} unique sampled colors")
-    if ink_fraction < MIN_INK_FRACTION:
-        problems.append(f"image appears blank (ink fraction {ink_fraction:.5f})")
-    if dark == 0:
-        problems.append("image contains no dark pixels (labels/grid missing?)")
-    if expected_width is not None and abs(width - expected_width) > tolerance_px:
-        problems.append(f"width {width}px != expected {expected_width}px")
-    if expected_height is not None and abs(height - expected_height) > tolerance_px:
-        problems.append(f"height {height}px != expected {expected_height}px")
-    blank = bool(problems) and unique < MIN_IMAGE_UNIQUE_COLORS or ink_fraction < MIN_INK_FRACTION
-    diagnostics.update(
-        {
-            "readable": True,
-            "width_px": width,
-            "height_px": height,
-            "expected_width_px": expected_width,
-            "expected_height_px": expected_height,
-            "unique_sampled_colors": unique,
-            "dominant_color": max(colors, key=colors.get) if colors else None,
-            "dominant_fraction": round(dominant / samples, 5) if samples else 0.0,
-            "non_white_fraction": round(non_white / samples, 5) if samples else 0.0,
-            "dark_fraction": round(dark / samples, 5) if samples else 0.0,
-            "blank": blank,
-            "problems": problems,
-            "ok": not problems,
-        }
-    )
-    return diagnostics
 
 def _auto_preset_name(params):
     labels = params.get("panel_labels") or []
@@ -2982,6 +1806,9 @@ def _auto_preset_name(params):
     names = {1: "cn_journal_double_portrait", 2: "cn_journal_compare_2x1_portrait",
              3: "atlas_detail_2", 4: "atlas_compare_2x2"}
     extents = params.get("panel_extents")
+    if (isinstance(extents, (list, tuple)) and 2 <= len(extents) <= 7 and
+            count == len(extents) and count != 3 and extents[0] is None and all(extents[1:])):
+        return "journal_detail_pair"
     if count not in names or (count == 3 and not (
             isinstance(extents, (list, tuple)) and len(extents) == 3 and all(extents[1:]))):
         raise LayoutError("auto supports one, two or four maps, or an overview with two explicit detail extents",
@@ -3012,6 +1839,9 @@ def _fit_auto_page(preset, params, bbox):
     rect = map_cell_rects(preset)[0]
     ratio = math.sqrt(min(ratios) * max(ratios))
     target = max(70, min(194, rect["width_mm"] / ratio))
+    stats = params.get("map_statistics")
+    if isinstance(stats, Mapping) and stats.get("board") and preset.width_mm < 110:
+        target = min(target, preset.width_mm * 1.05)
     height = round(preset.height_mm - rect["height_mm"] + target, 2)
     return replace(preset, page={**preset.page, "height_mm": height,
                                  "orientation": "portrait" if height > preset.width_mm else "landscape"})
@@ -3029,7 +1859,8 @@ def _auto_style(spec, default_palette="crameri_batlow", relief_gamma=None):
     if renderer not in defaults or style.get("palette") not in (None, "auto"):
         return spec
     selected = {**style, "palette": defaults[renderer]}
-    if relief_gamma is not None and renderer in ("singleband_pseudocolor", "pseudocolor") and not style.get("discrete"):
+    if (relief_gamma is not None and renderer in ("singleband_pseudocolor", "pseudocolor")
+            and not style.get("discrete") and str(style.get("stretch")).lower() != "log"):
         selected.setdefault("gamma", relief_gamma)
     return {**spec, "style": selected}
 
@@ -3144,7 +1975,7 @@ def _bbox_from_layers(layers: Sequence[Any], *, target_crs=None) -> list[float] 
 def _to_wgs84_bbox(layers: Sequence[Any]) -> list[float] | None:
     """Return the combined extent in EPSG:4326 for the China compliance check."""
 
-    from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsProject, QgsRectangle
+    from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsProject
 
     extent = _combined_extent(layers)
     if extent is None or extent.isNull():
@@ -3186,6 +2017,17 @@ def create_map_layout(params: Mapping[str, Any]) -> dict[str, Any]:
     and a matching ``.qpt`` is always written next to it.
     """
 
+    if "recipe" in params:
+        from gismap_mcp.recipes import prepare_layout
+        try:
+            params = prepare_layout(params)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise LayoutError(str(exc), code="INVALID_PARAMETER") from exc
+    if params.get("lang") is not None:
+        if params["lang"] not in ("zh", "en"):
+            raise LayoutError("lang must be zh or en", code="INVALID_PARAMETER")
+        if params.get("map_statistics"):
+            params = dict(params, map_statistics={"lang": params["lang"], **params["map_statistics"]})
     if "auto_recipe" in params:
         from .auto_map import resolve
         from .quality_loop import plan
@@ -3204,6 +2046,15 @@ def create_map_layout(params: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _create_layout(params, variant=None):
+    from .styling import layout_family
+    token = layout_family.set("Arial" if params.get("lang") == "en" else None)
+    try:
+        return _render_layout(params, variant)
+    finally:
+        layout_family.reset(token)
+
+
+def _render_layout(params, variant=None):
     from qgis.core import QgsProject
 
     library = load_presets()
@@ -3233,6 +2084,15 @@ def _create_layout(params, variant=None):
             )
 
     preset, template_path = _resolve_preset(params, library)
+    if preset and preset.name == "journal_detail_pair" and params.get("panel_extents"):
+        preset = detail_grid(preset, len(params["panel_extents"]) - 1)
+    if params.get("locator") is not None:
+        if not preset or preset.map_count != 1 or (params.get("map_statistics") or {}).get("ranked"):
+            raise LayoutError("Locator requires a single map preset", code="INVALID_PARAMETER")
+        preset = replace(preset, map={**preset.map, "locator": params["locator"], "adaptive_furniture": True})
+    if preset and params.get("_paper_style"):
+        from .series_style import harmonize
+        preset = harmonize(preset)
     design = params.get("_design") or {}
     if design and preset:
         grid = dict(preset.grid)
@@ -3251,6 +2111,16 @@ def _create_layout(params, variant=None):
         preset = replace(preset, grid={**preset.grid, "frame_pen_mm": pen},
                          map={**preset.map, "reference_pen_mm": pen})
         if preset.map.get("shared_extent"):
+            if reference.get("grid"):
+                rows, columns = reference["grid"]
+                if rows*columns != preset.map_count:
+                    raise LayoutError("Reference grid and preset disagree", code="INVALID_PARAMETER")
+                cells = tuple(dict(cell, row=i//columns, col=i%columns, row_span=1, col_span=1)
+                              for i,cell in enumerate(preset.map_cells))
+                height = min(245, max(92, 46 + rows*(preset.width_mm-16)/columns*.76))
+                preset = replace(preset, rows=rows, columns=columns, map_cells=cells,
+                                 page=dict(preset.page, height_mm=height,
+                                           orientation="portrait" if height>preset.width_mm else "landscape"))
             preset = replace(preset, map_gap_mm=reference.get("gap_mm", preset.map_gap_mm),
                              legend={**preset.legend, "width_mm": reference.get("legend_mm", 25)})
     if preset and (params.get("_adaptive_furniture") or design.get("arrow_fraction")):
@@ -3262,11 +2132,10 @@ def _create_layout(params, variant=None):
     if preset and design.get("legend"):
         preset = replace(preset, legend={**preset.legend, "fit_space": True, "external_only": False,
                                          "inset_side": design["legend"]})
+    if preset and design.get("legend_columns"):
+        preset = replace(preset, legend={**preset.legend, "columns": design["legend_columns"]})
     if preset and design.get("scale_fraction"):
         preset = replace(preset, scale_bar={**preset.scale_bar, "max_fraction": design["scale_fraction"]})
-    if preset and params.get("_paper_style"):
-        from .series_style import harmonize
-        preset = harmonize(preset)
     if variant and preset:
         from .quality_loop import adjust
         preset = adjust(preset, variant)
@@ -3361,7 +2230,10 @@ def _create_layout(params, variant=None):
     if isinstance(stats_config, Mapping) and "ranked" in stats_config:
         from .ranked import build
         try:
-            layout, layout_report = build(project, loaded, stats_config["ranked"], layout_name,
+            ranked_config = stats_config["ranked"]
+            if isinstance(ranked_config, dict) and "lang" in stats_config:
+                ranked_config = {"lang": stats_config["lang"], **ranked_config}
+            layout, layout_report = build(project, loaded, ranked_config, layout_name,
                                           title, footer, design)
         except ValueError as exc:
             raise LayoutError(str(exc), code="INVALID_PARAMETER") from exc
@@ -3497,264 +2369,14 @@ def _bind_layout_layers(
         else:
             item.setTextFormat(_text_format(cjk_font(size * 0.65), "#444444"))
 
-def _export_one(
-    layout, fmt: str, path: Path, dpi: int, *, pdf_vector_text: bool = True
-) -> dict[str, Any]:
-    from qgis.core import QgsLayoutExporter
-
-    exporter = QgsLayoutExporter(layout)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        try:
-            path.unlink()
-        except OSError as exc:
-            raise LayoutError(
-                f"Could not replace existing export: {path}",
-                code="EXPORT_WRITE_ERROR",
-                details={"path": str(path), "error": str(exc)},
-            ) from exc
-    if fmt == "png":
-        settings = QgsLayoutExporter.ImageExportSettings()
-        settings.dpi = int(dpi)
-        result = exporter.exportToImage(str(path), settings)
-    elif fmt == "tiff":
-        settings = QgsLayoutExporter.ImageExportSettings()
-        settings.dpi = int(dpi)
-        result = exporter.exportToImage(str(path), settings)
-    elif fmt == "pdf":
-        settings = QgsLayoutExporter.PdfExportSettings()
-        settings.dpi = int(dpi)
-        settings.rasterizeWholeImage = False
-        # ISSUE-033: QGIS 3.44 defaults PDF text to
-        # QgsRenderContext.TextFormatAlwaysOutlines, which converts every label
-        # to vector paths.  That hides fonts from PDF inspection/extraction and
-        # breaks copy/paste and journal text search.  AlwaysText embeds the CJK
-        # font subset (verified: /BaseFont /MicrosoftYaHei + /FontFile2) while
-        # 3.44 still vectorises map geometry.
-        try:
-            from qgis.core import QgsRenderContext
-
-            settings.textRenderFormat = (
-                QgsRenderContext.TextFormatAlwaysText
-                if pdf_vector_text
-                else QgsRenderContext.TextFormatAlwaysOutlines
-            )
-            settings.forceVectorOutput = bool(pdf_vector_text)
-        except Exception:
-            pass
-        result = exporter.exportToPdf(str(path), settings)
-    elif fmt == "svg":
-        settings = QgsLayoutExporter.SvgExportSettings()
-        settings.dpi = int(dpi)
-        result = exporter.exportToSvg(str(path), settings)
-    else:  # normalized earlier
-        raise LayoutError(f"Unsupported format: {fmt}", code="UNSUPPORTED_EXPORT_FORMAT")
-    if result != QgsLayoutExporter.Success:
-        raise LayoutError(
-            f"QGIS layout export failed for {fmt} (status {result})",
-            code="EXPORT_FAILED",
-            details={"path": str(path), "format": fmt, "status": int(result)},
-        )
-    if not path.exists() or path.stat().st_size == 0:
-        raise LayoutError(
-            f"QGIS reported success but produced no {fmt} file: {path}",
-            code="EXPORT_EMPTY_FILE",
-            details={"path": str(path), "format": fmt},
-        )
-    return {
-        "format": fmt,
-        "path": str(path.resolve()),
-        "size_bytes": path.stat().st_size,
-        "dpi": int(dpi),
-        "review": cartography_review.review(layout, exporter),
-    }
-
-
-def _project_page_size(layout) -> tuple[float, float]:
-    page = layout.pageCollection().page(0)
-    size = page.pageSize()
-    return float(size.width()), float(size.height())
-
-
-def _read_layout_metadata(project_path: Path) -> dict[str, Any] | None:
-    """Read a ``.qgz`` ZIP to confirm layouts/layers were really persisted."""
-
-    if not project_path.is_file() or project_path.suffix.lower() != ".qgz":
-        return None
-    try:
-        with zipfile.ZipFile(project_path) as archive:
-            names = archive.namelist()
-            qgs = [name for name in names if name.lower().endswith(".qgs")]
-            if not qgs:
-                return {"members": names, "has_project_xml": False}
-            raw = archive.read(qgs[0]).decode("utf-8", errors="replace")
-    except (OSError, zipfile.BadZipFile):
-        return None
-    datasources = re.findall(r"<datasource>(.*?)</datasource>", raw)
-    return {
-        "members": names,
-        "has_project_xml": True,
-        "has_layout": "<Layout" in raw,
-        "datasources": [item for item in datasources if item],
-        "uses_relative_paths": all(
-            not re.match(r"^[A-Za-z]:[\\/]", item) and not item.startswith("/")
-            for item in datasources
-            if item
-        ),
-    }
-
-
-def export_map(params: Mapping[str, Any], *, _retry_blank: bool = True) -> dict[str, Any]:
-    """Worker action ``export_map``: export a named layout with diagnostics."""
-
-    from qgis.core import QgsLayoutExporter, QgsProject
-
-    project_path = params.get("project_path")
-    if not project_path:
-        raise LayoutError("export_map requires project_path", code="MISSING_PARAMETER")
-    project_file = Path(str(project_path)).expanduser().resolve()
-    if not project_file.is_file():
-        raise LayoutError(
-            f"Project not found: {project_file}",
-            code="PROJECT_NOT_FOUND",
-            details={"path": str(project_file)},
-        )
-    formats = normalize_formats(params.get("formats") or params.get("format"))
-    dpi = int(params.get("dpi") or 0) or DEFAULT_DPI
-    if dpi < 30 or dpi > 2400:
-        raise LayoutError(
-            f"DPI {dpi} is outside the supported range 30-2400",
-            code="INVALID_DPI",
-            details={"dpi": dpi},
-        )
-    output_dir = params.get("output_dir")
-    layout_name = params.get("layout_name")
-
-    project = QgsProject.instance()
-    if params.get("template_path") or not (
-        turbo.is_loaded_project_fresh(project_file) and project.layoutManager().printLayouts()
-    ):
-        turbo.set_loaded_project_sig(None)
-        project.clear()
-        project.setFileName(str(project_file))
-        if not project.read(str(project_file)):
-            raise LayoutError(
-                f"Could not open QGIS project: {project_file}",
-                code="PROJECT_READ_ERROR",
-                details={"path": str(project_file)},
-            )
-        turbo.set_loaded_project_sig(project_file)
-    if not project.layoutManager().printLayouts():
-        # A .qgz can carry a layout saved through a template only; try to add
-        # the sibling .qpt when callers pass one explicitly.
-        template = params.get("template_path")
-        if template:
-            path = Path(str(template))
-            layout, _ = load_qpt_layout(project, str(path), layout_name=str(layout_name or path.stem))
-            project.layoutManager().addLayout(layout)
-        else:
-            raise LayoutError(
-                "The project contains no print layouts and no template_path was given",
-                code="LAYOUT_NOT_FOUND",
-                details={"path": str(project_file)},
-            )
-
-    layout = _resolve_layout(layout_name)
-    page_width_mm, page_height_mm = _project_page_size(layout)
-    expected_width, expected_height = expected_pixel_size(page_width_mm, page_height_mm, dpi)
-
-    target_dir = Path(str(output_dir)).expanduser() if output_dir else project_file.parent / "exports"
-    target_dir.mkdir(parents=True, exist_ok=True)
-    stem = safe_filename(params.get("filename") or layout.name())
-    exports: list[dict[str, Any]] = []
-    diagnostics: list[dict[str, Any]] = []
-    for fmt in formats:
-        target = target_dir / f"{stem}{format_suffix(fmt)}"
-        if _canonical(target) == _canonical(project_file):
-            raise LayoutError(
-                "Export path must not overwrite the project",
-                code="OUTPUT_OVERLAPS_INPUT",
-                details={"path": str(target)},
-            )
-        entry = _export_one(
-            layout,
-            fmt,
-            target,
-            dpi,
-            pdf_vector_text=bool(params.get("pdf_vector_text", True)),
-        )
-        exports.append(entry)
-        if fmt in IMAGE_FORMATS:
-            image_diagnostics = inspect_png(
-                target,
-                expected_width=expected_width,
-                expected_height=expected_height,
-            )
-            image_diagnostics["format"] = fmt
-            if "non_white_fraction" in image_diagnostics:
-                white = round(1 - image_diagnostics["non_white_fraction"], 5)
-                entry["review"]["white_fraction"] = white
-                if white > .9:
-                    entry["review"]["warnings"].append({"code": "high_whitespace", "fraction": white})
-            if _retry_blank and image_diagnostics.get("blank"):
-                turbo.set_loaded_project_sig(None)
-                retry = export_map(params, _retry_blank=False)
-                retry["blank_retry"] = image_diagnostics
-                return retry
-            diagnostics.append(image_diagnostics)
-        else:
-            diagnostics.append(
-                {
-                    "format": fmt,
-                    "path": str(target.resolve()),
-                    "size_bytes": target.stat().st_size,
-                    "ok": target.stat().st_size > 0,
-                }
-            )
-
-    items = _layout_item_bounds(
-        layout,
-        _PresetProxy(page_width_mm, page_height_mm),
-    )
-    layout_problems = [
-        f"{item['type']} '{item['id']}' extends outside the page"
-        for item in items
-        if not item.get("within_page", True)
-    ]
-    raster_ok = all(entry.get("ok") for entry in diagnostics)
-    report = {
-        "project_path": str(project_file),
-        "layout_name": layout.name(),
-        "dpi": dpi,
-        "page_mm": {"width": page_width_mm, "height": page_height_mm},
-        "expected_pixels": {"width": expected_width, "height": expected_height},
-        "exports": exports,
-        "diagnostics": diagnostics,
-        "layout_items": items,
-        "layout_problems": layout_problems,
-        "layout_ok": not layout_problems,
-        "raster_checks_ok": raster_ok,
-        "review_required": bool(layout_problems) or not raster_ok or any(
-            entry["review"]["warnings"] for entry in exports
-        ),
-        "ok": bool(exports) and raster_ok and not layout_problems,
-        "project_metadata": _read_layout_metadata(project_file),
-        "pdf_vector_text": bool(params.get("pdf_vector_text", True)),
-    }
-    if params.get("include_png_base64"):
-        # Reserved for future preview support; deliberately not implemented to
-        # keep worker frames small.
-        report["png_base64_supported"] = False
-    return report
-
-
-class _PresetProxy:
-    """Minimal stand-in so shared geometry helpers can measure a loaded layout."""
-
-    def __init__(self, width_mm: float, height_mm: float) -> None:
-        self.width_mm = width_mm
-        self.height_mm = height_mm
-
+from .layout_export import (
+    _export_one as _export_one,
+    _project_page_size as _project_page_size,
+    _read_layout_metadata as _read_layout_metadata,
+    export_map as export_map,
+    _PresetProxy as _PresetProxy,
+    inspect_png as inspect_png,
+)
 
 def list_cartography_presets(params: Mapping[str, Any]) -> dict[str, Any]:
     """Worker action ``list_cartography_presets``."""

@@ -17,12 +17,12 @@ CATALOG = {
     "zoning": "class raster; classes as [[code,label,optional color],...]",
     "terrain": "DEM; optional range [min,max], palette",
     "series": "2/3/4/6 rasters; range [min,max], metric, panel_labels, optional palette",
-    "detail": "class raster; classes, panel_extents [null,boxA,boxB], panel_labels",
+    "detail": "class raster; classes, panel_extents [null,box1,...,box6], panel_labels",
     "statistics": "class raster; classes, values, optional charts, line (second input DEM)",
 }
 COLORS = ["#00756a", "#e59227", "#9963aa", "#4086c5", "#c14c56", "#887438", "#71b5aa", "#52517e"]
 RAMP = ["#edf5f3", "#a9dcd5", "#65b7b5", "#27828c", "#124663"]
-LAYOUT_KEYS = {"preset", "title", "subtitle", "footer", "legend_title", "panel_labels",
+LAYOUT_KEYS = {"lang", "locator", "preset", "title", "subtitle", "footer", "legend_title", "panel_labels",
                "panel_layers", "panel_extents", "map_statistics", "scale_adaptive"}
 LAYER_KEYS = {"name", "style", "visible", "legend", "generalize", "opacity", "blend_mode",
               "panel", "panel_index", "map_index"}
@@ -219,9 +219,9 @@ def _builtin(name, opts, layers, labels, extents):
     if name == "series":
         result["panel_layers"] = [list(range(k)) + [k+i] + under for i in range(n)]
     elif name == "detail":
-        if not extents or len(extents) != 3 or extents[0] is not None or not all(extents[1:]):
-            raise ValueError("detail needs panel_extents [null,boxA,boxB]")
-        result["panel_layers"] = [list(range(k+1)) + under for _ in range(3)]
+        if not extents or not 2 <= len(extents) <= 7 or extents[0] is not None or not all(extents[1:]):
+            raise ValueError("detail needs an overview and 1 to 6 extents")
+        result["panel_layers"] = [list(range(k+1)) + under for _ in extents]
     elif name == "statistics":
         values = opts.pop("values", None)
         codes = {c["value"] for c in style["classes"]}
@@ -312,6 +312,20 @@ def expand(params, recipe):
         loop.setdefault("purpose", name)
     overrides = {k: v for k, v in params.items() if k not in ("layers", "quality_loop")}
     return {**job, **overrides, "quality_loop": loop}
+
+
+def prepare_layout(params):
+    """Normalize recipe calls identically for server, workflow and desktop."""
+    job = dict(params)
+    recipe = job.pop("recipe")
+    job["layers"] = [
+        {"path": layer} if isinstance(layer, str) else dict(layer)
+        for layer in job["layers"]
+    ]
+    job = expand(job, recipe)
+    if "auto_recipe" not in job:
+        job.setdefault("preset", "auto")
+    return job
 
 
 def main():

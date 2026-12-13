@@ -521,6 +521,7 @@ def _require_qgis():
         pytest.skip(str(exc))
 
 
+@pytest.mark.integration
 def test_real_qgis_workflow_search_parity_and_mem_execution(tmp_path):
     inst = _require_qgis()
     from gismap_mcp.qgis_worker import turbo as _t  # noqa: F401
@@ -723,6 +724,7 @@ def _write_polygons(path: Path) -> Path:
     return path
 
 
+@pytest.mark.integration
 def test_real_qgis_hillshade_fast_path_returns_valid_byte_raster(tmp_path):
     inst = _require_qgis()
     dem = _write_ascii_dem(tmp_path / "dem.asc")
@@ -746,9 +748,9 @@ def test_real_qgis_hillshade_fast_path_returns_valid_byte_raster(tmp_path):
                 },
             },
         )
-        assert gdal_result["algorithm_used"] == "gismap:numpy_hillshade"
+        assert gdal_result["algorithm_used"] == "gismap:gdal_hillshade"
         gdal_output = gdal_result["outputs"]["OUTPUT"]
-        assert gdal_output["algorithm_used"] == "gismap:numpy_hillshade"
+        assert gdal_output["algorithm_used"] == "gismap:gdal_hillshade"
         assert gdal_output["multidirectional"] is False
         assert gdal_output["width"] > 0 and gdal_output["height"] > 0
         assert gdal_out.is_file() and gdal_out.stat().st_size > 200
@@ -835,6 +837,7 @@ def test_real_qgis_hillshade_fast_path_returns_valid_byte_raster(tmp_path):
         backend.close()
 
 
+@pytest.mark.integration
 def test_real_qgis_style_layer_opacity_blend_and_rich_labels(tmp_path):
     inst = _require_qgis()
     dem = _write_ascii_dem(tmp_path / "dem.asc")

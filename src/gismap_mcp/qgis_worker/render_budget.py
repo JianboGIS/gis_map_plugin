@@ -18,6 +18,27 @@ def _digest(path):
     return h.digest()
 
 
+def input_digest(path):
+    st = path.stat()
+    if st.st_size < 16 * 1024**2:
+        return _digest(path)
+    h = sha256(f"{st.st_size}:{st.st_mtime_ns}".encode())
+    with path.open("rb") as stream:
+        for offset in (0, st.st_size // 2, st.st_size - 65536):
+            stream.seek(offset)
+            h.update(stream.read(65536))
+    return h.digest()
+
+
+def sidecars(path):
+    suffixes = {".dbf", ".prj", ".qpj", ".shx", ".qix", ".sbn", ".sbx", ".cpg",
+                    ".qml", ".aux", ".xml", ".ovr", ".msk", ".tfw", ".tifw", ".wld",
+                    ".tab", ".rrd", ".vat", ".clr", ".qmd"}
+    return {f for f in path.parent.iterdir()
+            if f.name.casefold().startswith(path.stem.casefold() + ".")
+            and f.suffix.lower() in suffixes and f.is_file()}
+
+
 def _inputs(params):
     from .layout import _layer_path
 
@@ -33,17 +54,11 @@ def _inputs(params):
             if any(Path(str(path) + suffix).exists() for suffix in ("-wal", "-journal")):
                 return None
         # Include world files, masks, overviews, QML and shapefile components.
-        sidecars = {".dbf", ".prj", ".qpj", ".shx", ".qix", ".sbn", ".sbx", ".cpg",
-                    ".qml", ".aux", ".xml", ".ovr", ".msk", ".tfw", ".tifw", ".wld",
-                    ".tab", ".rrd", ".vat", ".clr", ".qmd"}
-        for f in path.parent.iterdir():
-            if (f.name.casefold().startswith(path.stem.casefold() + ".")
-                    and f.suffix.lower() in sidecars and f.is_file()):
-                files.add(f)
+        files.update(sidecars(path))
     for folder in (PACKAGE_TEMPLATES_DIR, default_user_presets_dir()):
         if folder:
             files.update(f.resolve() for f in folder.glob("*.json"))
-    return {f: _digest(f) for f in files}
+    return {f: input_digest(f) for f in files}
 
 
 def _outputs(result):
@@ -87,7 +102,9 @@ def execute(params, render):
     if reuse:
         state = "bypass"
         # Component order determines stack order and colors in ranked layouts.
-        key = (Path.cwd(), json.dumps(params, ensure_ascii=False))
+        ranked = (params.get("map_statistics") or {}).get("ranked") or {}
+        key = (Path.cwd(), json.dumps(params, ensure_ascii=False, sort_keys=True),
+               tuple(ranked.get("components", {})))
         try:
             inputs = _inputs(params)
             if inputs:

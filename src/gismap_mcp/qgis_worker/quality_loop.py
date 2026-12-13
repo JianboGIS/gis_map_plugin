@@ -15,9 +15,14 @@ def _invalid(message):
     raise LayoutError(message, code="INVALID_PARAMETER")
 
 
+def _continuous(layer):
+    return (isinstance(layer, dict) and isinstance(layer.get("style"), dict)
+            and layer["style"].get("renderer") in ("pseudocolor", "singleband_pseudocolor"))
+
+
 def plan(params):
     opts = params["quality_loop"]
-    if not isinstance(opts, dict) or set(opts) - {"purpose", "dpi", "column", "visual_feedback", "reference_layout", "mode", "reuse", "compact", "paper_style", "print_width_mm"}:
+    if not isinstance(opts, dict) or set(opts) - {"purpose", "dpi", "column", "visual_feedback", "reference_layout", "mode", "reuse", "compact", "paper_style", "print_width_mm", "design"}:
         _invalid("Unknown quality_loop option")
     if opts.get("mode", "publication") not in ("fast", "standard", "publication", "curated"):
         _invalid("mode must be fast, standard, curated or publication")
@@ -27,6 +32,14 @@ def plan(params):
     if type(width) not in (int,float) or not 85 <= width <= 220:
         _invalid("print_width_mm must be between 85 and 220")
     geometry = opts.get("reference_layout", {})
+    if isinstance(geometry, dict) and "grid" in geometry:
+        geometry = dict(geometry)
+        grid = geometry.pop("grid")
+        if (not isinstance(grid, list) or len(grid) != 2 or
+                any(type(v) is not int or not 1 <= v <= 3 for v in grid)
+                or grid[0]*grid[1] != len(params.get("panel_layers") or [])
+                or opts.get("purpose") != "series"):
+            _invalid("reference grid must match the series panel count")
     limits = {"gap_mm": (2, 4), "frame_mm": (.14, .26), "legend_mm": (24, 30)}
     if not isinstance(geometry, dict) or any(k not in limits or type(v) not in (int, float)
             or not limits[k][0] <= v <= limits[k][1] for k,v in geometry.items()):
@@ -56,7 +69,7 @@ def plan(params):
     if purpose == "auto":
         if params.get("map_statistics") is not None:
             purpose = "statistics"
-        elif params.get("panel_extents") and len(params["panel_extents"]) == 3 and any(params["panel_extents"][1:]):
+        elif params.get("panel_extents") and 2 <= len(params["panel_extents"]) <= 7 and any(params["panel_extents"][1:]):
             purpose = "detail"
         elif (max(counts) > 1
               or any(isinstance(x, dict) and any(k in x for k in ("panel", "panel_index", "map_index"))
@@ -95,6 +108,24 @@ def plan(params):
         _auto_preset_name(params)
     if feedback and purpose not in ("regional", "terrain", "statistics"):
         _invalid("visual_feedback requires a regional, terrain or statistics map")
+    if "design" in opts:
+        from gismap_mcp.preferences import validate
+        scope = {"regional": "zoning", "comparison": "series"}.get(purpose, purpose)
+        try:
+            if not isinstance(opts["design"], dict):
+                _invalid("design must be an object")
+            design = dict(opts["design"])
+            columns = design.pop("legend_columns", 1)
+            if type(columns) is not int or not 1 <= columns <= 4:
+                _invalid("legend_columns must be an integer between 1 and 4")
+            palette = design.pop("palette", None)
+            if palette is not None:
+                validate("surface", {"palette": palette})
+                if not any(_continuous(layer) for layer in layers):
+                    _invalid("Palette revisions require explicit pseudocolor layers")
+            validate(scope, design)
+        except ValueError as exc:
+            _invalid(str(exc))
     return {"purpose": purpose, "column": column, "preset": preset, "dpi": dpi, "visual_feedback": feedback}
 
 
@@ -104,14 +135,10 @@ def adjust(preset, variant):
     title = dict(preset.title)
     arrow = dict(preset.north_arrow)
     if variant.get("curated"):
-        alternate = variant["name"] == "alternative"
-        legend["target"] = (.16, .62) if alternate else (.23, .85)
-        if not preset.map.get("adaptive_furniture"):
-            legend["horizontal_align"] = "center" if alternate else "right"
-        if alternate and not variant.get("locked_arrow"):
-            arrow["anchor"] = "top-right" if arrow.get("anchor") == "top-left" else "top-left"
-        if preset.map.get("shared_extent") and not variant.get("locked_gap"):
-            preset = replace(preset, map_gap_mm=2 if alternate else 4)
+        if "north_arrow" in variant:
+            arrow["anchor"] = variant["north_arrow"]
+        if "legend" in variant:
+            legend.update(fit_space=True, external_only=False, inset_side=variant["legend"])
     elif variant["name"] == "visual":
         arrow.update(anchor=variant["preferences"]["north_arrow"], margin_mm=3)
         legend.update(fit_space=True, external_only=False, inset_side=variant["preferences"]["legend"])
@@ -184,6 +211,8 @@ def rank(rows):
 
 def _repair(rows, title):
     triggers = sorted({code for row in rows for code in row["warnings"]})
+    if not triggers:
+        return None
     proposal = {"name": "repair", "triggers": triggers}
     if (isinstance(title, str) and len(title) >= 12 and "\n" not in title
             and ("text_overflow" in triggers or rows[0]["penalties"].get("font_reduction", 0) > 4)):
@@ -193,7 +222,21 @@ def _repair(rows, title):
             pos = min(breaks, key=lambda i: abs(i - mid) - (3 if title[i] in "与及和" else 0))
             if len(title) / 4 < pos < len(title) * .75:
                 proposal["wrap"] = title[:pos].rstrip() + "\n" + title[pos:].lstrip()
-    return proposal
+    if proposal.get("wrap") or {"layout_overlap", "legend_overflow"}.intersection(triggers):
+        return proposal
+    return None
+
+
+def _curated_alternative(baseline, design):
+    """Only move visible, unlocked furniture to a different corner."""
+    positions = baseline.get("visual", {}).get("positions", {})
+    moves = {}
+    for key, edge in (("north_arrow", "top"), ("legend", "bottom")):
+        if key in design or key not in positions:
+            continue
+        side = "left" if positions[key].endswith("right") else "right"
+        moves[key] = f"{edge}-{side}"
+    return dict(name="alternative", curated=True, **moves) if moves else None
 
 
 def review_page(report, target, title):
@@ -312,6 +355,11 @@ def _render(params, create, decision):
     preview_dpi = min(decision["dpi"], 150) if curated else 180
     if params["quality_loop"].get("paper_style"):
         base["_paper_style"] = True
+    if params["quality_loop"].get("design"):
+        base["_design"] = {**base.get("_design", {}), **params["quality_loop"]["design"]}
+        if base["_design"].get("palette") is not None:
+            base["layers"] = [dict(layer, style=dict(layer["style"], palette=base["_design"]["palette"]))
+                              if _continuous(layer) else layer for layer in base["layers"]]
     ranked = isinstance(base.get("map_statistics"), dict) and "ranked" in base["map_statistics"]
     if curated and decision["purpose"] in ("regional", "statistics", "terrain") and not ranked:
         base["_adaptive_furniture"] = True
@@ -334,15 +382,16 @@ def _render(params, create, decision):
         if direct:
             break
         variant = _repair(rows, base.get("title")) if name == "repair" else {"name": name}
-        if curated and name != "baseline":
-            variant.update(curated=True, locked_arrow="north_arrow" in base.get("_design", {}),
-                           locked_gap=bool(base.get("_reference_layout")))
+        if curated and name == "alternative":
+            variant = _curated_alternative(rows[0], base.get("_design", {}))
+        if not variant:
+            continue
         if name == "visual":
             if not preferences:
                 break
             variant["preferences"] = preferences
-            if rows[2]["variant"].get("wrap"):
-                variant["wrap"] = rows[2]["variant"]["wrap"]
+            if rows[-1]["variant"].get("wrap"):
+                variant["wrap"] = rows[-1]["variant"]["wrap"]
         options = dict(base, layers=trial_layers, project_path=str(preview_dir / f"{name}.qgz"),
                        export=dict(formats=["png"], dpi=preview_dpi, output_dir=str(preview_dir), filename=name))
         if "wrap" in variant:
@@ -401,6 +450,8 @@ def _render(params, create, decision):
             for key in ("north_arrow", "scale_bar"):
                 if frame[key].get("placement") in ("preset", "unverified"):
                     checked["warnings"][key + "_clearance_unverified"] = 1
+    if any(frame.get("locator", {}).get("visible") is False for frame in final["layout"]["maps"]):
+        checked["warnings"]["locator_clearance_unverified"] = 1
     checked["unmet_preferences"] = mismatches(checked.get("visual", {}), requested)
     checked["lost_labels"] = max(0, winner["labels"] - checked["labels"])
     if ranked:

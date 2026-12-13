@@ -84,7 +84,9 @@ def _database(write=False):
 
 
 def _events(db, scope):
-    if db is None:
+    if db is None or not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='feedback'"
+    ).fetchone():
         return []
     return [dict(id=i, action=a, values=validate(scope, json.loads(s)), sample=h, recorded=t)
             for i,a,s,h,t in db.execute(
@@ -235,6 +237,25 @@ def feedback(action, scope, audit, keys):
     if not keys or set(keys) - design["values"].keys():
         raise ValueError(f"Choose observed settings from {sorted(design['values'])}")
     return change(scope, action, {k: design["values"][k] for k in keys}, design["fingerprint"])
+
+
+def apply_action(params):
+    """Mutations require an explicit action and scope; review votes require an audit."""
+    action, scope = params.get("action"), params.get("scope")
+    if set(params) - {"scope", "action", "values", "audit", "keys"}:
+        raise ValueError("Unknown preference option")
+    if action == "show":
+        return show(scope)
+    fields(scope)
+    if action in ("approve", "reject"):
+        if not isinstance(params.get("keys"), list) or not params.get("audit"):
+            raise ValueError("Review feedback requires audit and keys")
+        return feedback(action, scope, params["audit"], params["keys"])
+    if action == "unset":
+        if not isinstance(params.get("keys"), list):
+            raise ValueError("Use keys to unset preferences")
+        return change(scope, action, params["keys"])
+    return change(scope, action, params.get("values"))
 
 
 def main():

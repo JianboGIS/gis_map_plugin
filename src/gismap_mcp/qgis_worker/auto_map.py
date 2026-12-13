@@ -280,7 +280,9 @@ def choose(params, info, kind, request, opts, reasons):
         if not params.get("panel_extents"):
             params["panel_extents"] = main["windows"]
             reasons.append("按有效像元数量选择两个相隔的局部窗口")
-        params.setdefault("panel_labels", ["(a) 全域", "(b) 局部 1", "(c) 局部 2"])
+        overview, detail = ("Overview", "Detail") if params.get("lang") == "en" else ("全域", "局部")
+        params.setdefault("panel_labels", [f"(a) {overview}"] + [
+            f"({chr(97+i)}) {detail} {i}" for i in range(1, len(params["panel_extents"]))])
     if kind == "statistics":
         if not main["metres"]:
             need("Use a projected CRS in metres for area statistics")

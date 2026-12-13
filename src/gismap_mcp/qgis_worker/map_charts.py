@@ -5,10 +5,30 @@ from __future__ import annotations
 import math
 
 
-def summarize(band, transform, extent, classes, selected):
+def _area_metadata(crs):
+    """Check the projection method, including custom CRSs without EPSG IDs."""
+    projection = crs.projectionAcronym().lower()
+    if crs.authid().upper() in {"EPSG:3857", "EPSG:3395", "ESRI:102100"} or projection in {
+        "merc", "webmerc",
+    }:
+        raise ValueError(
+            "Mercator distorts map_statistics areas. Reproject the raster and map "
+            "to an equal-area CRS in metres using nearest-neighbour resampling."
+        )
+    metadata = {"area_method": "projected_cell_area", "area_crs": crs.authid() or projection}
+    if projection not in {"aea", "laea", "cea", "eqearth", "moll", "sinu"}:
+        metadata["area_warning"] = (
+            "Areas and percentages use projected pixel sizes and may be distorted. "
+            "For area comparisons use an equal-area CRS."
+        )
+    return metadata
+
+
+def summarize(band, transform, extent, classes, selected, *, crs):
     """Bin pixel centres into map-aligned strips, keeping native cell areas."""
     import numpy as np
 
+    area_metadata = _area_metadata(crs)
     west, dx, skew_x, north, skew_y, dy = transform
     if skew_x or skew_y or dx <= 0 or dy >= 0:
         raise ValueError("Statistics require a north-up raster")
@@ -51,6 +71,7 @@ def summarize(band, transform, extent, classes, selected):
     chosen = sum(counts[value] for value in set(selected))
     accent = classes[selected[0]].get("color") if len(selected) == 1 else None
     return {
+        **area_metadata,
         "accent": accent or "#28678b", "valid_cells": total, "area_km2": total * area, "selected_km2": chosen * area,
         "selected_percent": 100 * chosen / total,
         "classes": [dict(classes[key], value=key, cells=count, percent=100 * count / total)
@@ -80,9 +101,12 @@ def raster_summary(layer, config, extent, crs, source_path=None):
     if dataset is None:
         raise ValueError("Cannot open the source raster for map statistics")
     summary = summarize(dataset.GetRasterBand(renderer.band()), dataset.GetGeoTransform(),
-                        extent, classes, selected)
+                        extent, classes, selected, crs=crs)
     summary["label"] = str(config.get("label") or " + ".join(str(v) for v in selected))
     summary["values"] = selected
+    summary["lang"] = config.get("lang", "zh")
+    if summary["lang"] not in ("zh", "en"):
+        raise ValueError("Choose zh or en for map_statistics.lang")
     return summary
 
 
@@ -159,6 +183,7 @@ def mark_profile(layout, profile, rect, extent, mask):
 
 
 def analysis_row(layout, summary, width, y, height, large=False):
+    english = summary["lang"] == "en"
     charts = summary["charts"]
     both = "bars" in charts and "profile" in charts
     split = width*.43 if both else width-6
@@ -167,7 +192,7 @@ def analysis_row(layout, summary, width, y, height, large=False):
     font = 7.8 if large else 6.8
     _line(layout, "Analysis divider", [(6,y),(width-6,y)], "#a8bac4", .18)
     if "bars" in charts:
-        _text(layout, "各分区面积占比（%）", 5, y+2, split-5, 8, bold=True)
+        _text(layout, "Area share (%)" if english else "各分区面积占比（%）", 5, y+2, split-5, 8, bold=True)
         classes = summary["classes"]
         step = (height-10)/len(classes)
         maximum = max(c["percent"] for c in classes)
@@ -186,7 +211,7 @@ def analysis_row(layout, summary, width, y, height, large=False):
         lo = math.floor(min(valid)/100)*100
         hi = max(lo+100, math.ceil(max(valid)/100)*100)
         x, end = (split+14 if both else 16), width-10
-        _text(layout, "A–B 地形剖面（海拔 / m）", x, y+2, end-x, 8, bold=True)
+        _text(layout, "A–B elevation (m)" if english else "A–B 地形剖面（海拔 / m）", x, y+2, end-x, 8, bold=True)
         bottom = y+height-9
         for f in (0, .5, 1):
             py = bottom-(height-20)*f
@@ -201,7 +226,7 @@ def analysis_row(layout, summary, width, y, height, large=False):
                     _line(layout, f"Terrain {i}", run, "#953e25", .34)
                 run = []
         _text(layout, "A  0", x-5, bottom+1, 10, font)
-        _text(layout, "距离 / km", (x+end)/2-13, bottom+1, 26, font)
+        _text(layout, "Distance (km)" if english else "距离 / km", (x+end)/2-13, bottom+1, 26, font)
         _text(layout, f"{profile['distance_km']:.1f}  B", end-10, bottom+1, 17, font)
         if large:
             for f in (.25, .75):

@@ -812,29 +812,14 @@ def evaluate_raster_ast(
     return np.asarray(result, dtype=np.float32)
 
 
-def _grids_match(
-    base: MemRaster,
-    other: MemRaster,
-    *,
-    extent: Sequence[float] | None,
-    cell_size: float | None,
-    crs_authid: str | None,
-) -> bool:
-    if crs_authid and other.authid and crs_authid.upper() != other.authid.upper():
+def _same_raster_crs(left: str, right: str) -> bool:
+    if not left or not right:
         return False
-    if crs_authid and not other.authid:
-        return False
-    if cell_size is not None:
-        if abs(abs(other.geotransform[1]) - cell_size) > 1e-6 or abs(abs(other.geotransform[5]) - cell_size) > 1e-6:
-            return False
-    if extent is not None:
-        obb = other.bbox
-        if any(abs(float(obb[i]) - float(extent[i])) > 1e-4 for i in range(4)):
-            return False
-    return (
-        base.shape == other.shape
-        and all(abs(base.geotransform[i] - other.geotransform[i]) <= 1e-6 for i in range(6))
-    )
+    if left == right:
+        return True
+    from osgeo import osr
+
+    return bool(osr.SpatialReference(wkt=left).IsSame(osr.SpatialReference(wkt=right)))
 
 
 def _warp_mem_raster_to_target(
@@ -849,15 +834,18 @@ def _warp_mem_raster_to_target(
 
     with GDAL_IO_LOCK:
         gdal.UseExceptions()
-        drv = gdal.GetDriverByName("GTiff")
-        s_ds = drv.Create(src_vsi, src.shape[1], src.shape[0], 1, gtype)
+        if (not src.wkt or not dst_wkt or geotransform[2] or geotransform[4]
+                or geotransform[1] <= 0 or geotransform[5] >= 0):
+            raise ValueError("Warp requires known CRSs and a north-up target grid")
+        # NaN distinguishes uncovered cells from valid zeros even for byte input.
+        nd = float(src.nodata) if src.nodata is not None else float("nan")
+        drv = gdal.GetDriverByName("MEM")
+        s_ds = drv.Create("", src.shape[1], src.shape[0], 1, gdal.GDT_Float64)
         try:
             s_ds.SetGeoTransform(src.geotransform)
-            if src.wkt:
-                s_ds.SetProjection(src.wkt)
+            s_ds.SetProjection(src.wkt)
             b = s_ds.GetRasterBand(1)
-            if nd is not None:
-                b.SetNoDataValue(float(nd))
+            b.SetNoDataValue(nd)
             b.WriteArray(src.array)
             s_ds.FlushCache()
             xmin = geotransform[0]
@@ -865,11 +853,12 @@ def _warp_mem_raster_to_target(
             xmax = xmin + geotransform[1] * width
             ymin = ymax + geotransform[5] * height
             d_ds = gdal.Warp(
-                dst_vsi,
+                "",
                 s_ds,
                 options=gdal.WarpOptions(
-                    format="GTiff",
-                    dstSRS=dst_wkt or None,
+                    format="MEM",
+                    dstNodata=nd,
+                    dstSRS=dst_wkt,
                     outputBounds=[xmin, ymin, xmax, ymax],
                     width=width,
                     height=height,
@@ -884,20 +873,15 @@ def _warp_mem_raster_to_target(
                 return MemRaster(
                     array=np.ascontiguousarray(arr),
                     geotransform=geotransform,
-                    wkt=dst_wkt or src.wkt,
-                    authid=_crs_authid_from_wkt(dst_wkt) or src.authid,
+                    wkt=dst_wkt,
+                    authid=_crs_authid_from_wkt(dst_wkt),
                     nodata=nd,
-                    dtype_name=src.dtype_name,
+                    dtype_name="Float64",
                 )
             finally:
                 d_ds = None
         finally:
             s_ds = None
-            for p in (src_vsi, dst_vsi):
-                try:
-                    gdal.Unlink(p)
-                except Exception:
-                    pass
 
 
 def fast_raster_calculator(
@@ -929,6 +913,9 @@ def fast_raster_calculator(
             target_gt = (float(ext[0]), cs, 0.0, float(ext[3]), 0.0, -cs)
             if crs_authid:
                 target_wkt, target_auth = _wkt_from_crs(crs_authid)
+                if (extent is None or cell_size is None) and not _same_raster_crs(ref.wkt, target_wkt):
+                    # Native QGIS can infer the output grid in the target units.
+                    return None
             else:
                 target_wkt, target_auth = ref.wkt, ref.authid
         else:
@@ -944,8 +931,9 @@ def fast_raster_calculator(
         for alias, mr in loaded:
             if not (
                 mr.shape == (height, width)
-                and all(abs(mr.geotransform[i] - target_gt[i]) <= 1e-6 for i in range(6))
-                and (not target_auth or not mr.authid or target_auth.upper() == mr.authid.upper())
+                # Fixed map-unit tolerances can hide entire pixels on fine grids.
+                and tuple(mr.geotransform) == tuple(target_gt)
+                and _same_raster_crs(mr.wkt, target_wkt)
             ):
                 mr = _warp_mem_raster_to_target(mr, width, height, target_gt, target_wkt)
             arr_f = mr.array.astype(np.float32, copy=False)
@@ -1569,8 +1557,11 @@ def fast_clip_raster(
         ras = load_mem_raster(input_path)
         vec = load_mem_vector(mask_path)
         gdf = vec.gdf
-        if gdf.crs is not None and ras.authid and vec.authid and gdf.crs.to_string() != ras.authid:
-            gdf = gdf.to_crs(ras.wkt or ras.authid)
+        target_crs = ras.wkt or ras.authid
+        if gdf.crs is None or not target_crs:
+            return None
+        if not gdf.crs.equals(target_crs, ignore_axis_order=True):
+            gdf = gdf.to_crs(target_crs)
         import pyogrio
 
         height, width = ras.shape
@@ -1582,19 +1573,35 @@ def fast_clip_raster(
                 if ras.wkt:
                     ds.SetProjection(ras.wkt)
                 ds.GetRasterBand(1).Fill(0)
-                gdal.Rasterize(ds, tmp_vsi, burnValues=[1])
+                if not gdal.Rasterize(ds, tmp_vsi, burnValues=[1]):
+                    return None
                 inside = ds.GetRasterBand(1).ReadAsArray() > 0
             finally:
                 ds = None
-        arr = ras.array.copy()
-        arr[~inside] = np.asarray(nodata, dtype=arr.dtype)
+        # Preserve class IDs and the requested sentinel, including for Byte
+        # and UInt16 sources where casting -9999 would wrap or raise.
+        dtype = ras.array.dtype
+        if np.issubdtype(dtype, np.integer):
+            limits = np.iinfo(dtype)
+            if not (float(nodata).is_integer() and limits.min <= nodata <= limits.max):
+                if float(nodata).is_integer() and -(2**31) <= nodata < 2**31 and dtype.itemsize <= 2:
+                    dtype = np.int32
+                else:
+                    dtype = np.float64
+        if ras.nodata is not None:
+            inside &= ras.array != ras.nodata
+        if np.issubdtype(ras.array.dtype, np.floating):
+            inside &= np.isfinite(ras.array)
+        arr = ras.array.astype(dtype, copy=True)
+        arr[~inside] = nodata
+        _, dtype_name, _ = _gdal_dtype_and_nodata(arr, nodata)
         out_mem = MemRaster(
             array=arr,
             geotransform=ras.geotransform,
             wkt=ras.wkt,
             authid=ras.authid,
             nodata=float(nodata),
-            dtype_name=ras.dtype_name,
+            dtype_name=dtype_name,
         )
         info = write_raster_mem_or_disk(out_mem, output_path)
     except Exception:
@@ -1622,6 +1629,43 @@ def fast_clip_raster(
     }
 
 
+def _raw_kernel(u, index):
+    import numpy as np
+
+    inside = u <= 1
+    if index == 1:  # triangular
+        return np.where(inside, 1 - u, 0)
+    if index == 2:  # uniform
+        return inside.astype(float)
+    # Quartic, triweight and Epanechnikov kernels.
+    return np.maximum(0, 1 - u * u) ** {0: 2, 3: 3, 4: 1}[index]
+
+
+def _window_kde(cols, rows, weights, width, height, radius_px, kernel_index):
+    """Evaluate each unsnapped observation only over its support on the requested grid."""
+    import numpy as np
+
+    density = np.zeros((height, width), dtype=np.float64)
+    uncovered = np.ones((height, width), dtype=bool)
+    for col, row, weight in zip(cols, rows, weights):
+        left = max(0, math.ceil(col - radius_px))
+        right = min(width, math.floor(col + radius_px) + 1)
+        top = max(0, math.ceil(row - radius_px))
+        bottom = min(height, math.floor(row + radius_px) + 1)
+        if left >= right or top >= bottom:
+            continue
+        dx = np.arange(left, right) - col
+        # Bound temporary memory even for a kernel spanning the whole grid.
+        stride = max(1, 1_000_000 // len(dx))
+        for start in range(top, bottom, stride):
+            stop = min(bottom, start + stride)
+            dy = np.arange(start, stop)[:, None] - row
+            u = np.hypot(dx, dy) / radius_px
+            density[start:stop, left:right] += weight * _raw_kernel(u, kernel_index)
+            uncovered[start:stop, left:right] &= u > 1
+    return density.astype(np.float32), uncovered
+
+
 def fast_kernel_density(
     input_path: str | Path,
     output_path: str | Path,
@@ -1634,7 +1678,7 @@ def fast_kernel_density(
     extent: Sequence[float] | None = None,
     fill_nodata: bool = False,
 ) -> dict[str, Any] | None:
-    """Fast FFT kernel density (supports optional aligned *extent* & *fill_nodata*)."""
+    """Use FFT for cell-centered points and exact windows for subpixel positions."""
 
     if not turbo_enabled() or not (has_vector_turbo() and has_scipy()):
         return None
@@ -1668,51 +1712,59 @@ def fast_kernel_density(
             ymax = b[3] + radius
 
         cs = float(pixel_size)
-        width = max(1, int(math.ceil((xmax - xmin) / cs)))
-        height = max(1, int(math.ceil((ymax - ymin) / cs)))
+        # QGIS includes a trailing row and column on its implicit output grid.
+        if extent is None and not ((ymax - ymin) / cs).is_integer():
+            # Native sampling is anchored at the lower edge, while the
+            # geotransform starts at the top. A partial row shifts samples.
+            return None
+        extra = int(extent is None)
+        width = max(1, int(math.ceil((xmax - xmin) / cs)) + extra)
+        height = max(1, int(math.ceil((ymax - ymin) / cs)) + extra)
+        # Keep points just outside the output extent until after convolution.
+        rad_px = max(1, int(math.ceil(radius / cs)))
+        pad = rad_px if extent is not None else 0
+        grid_h, grid_w = height + 2 * pad, width + 2 * pad
+        fh = next_fast_len(grid_h + 2 * rad_px)
+        fw = next_fast_len(grid_w + 2 * rad_px)
         if width * height > 25_000_000:
             return None
 
         xs = pts.x.to_numpy(dtype=np.float64)
         ys = pts.y.to_numpy(dtype=np.float64)
-        cols = np.floor((xs - xmin) / cs).astype(np.int64)
-        rows = np.floor((ymax - ys) / cs).astype(np.int64)
-        valid = (cols >= 0) & (cols < width) & (rows >= 0) & (rows < height)
+        cols = (xs - xmin) / cs - 0.5
+        rows = (ymax - ys) / cs - 0.5
 
         weights = np.ones(len(xs), dtype=np.float32)
         if weight_field:
             weights = np.nan_to_num(gdf[weight_field].to_numpy(dtype=np.float32), nan=0.0)
 
-        grid = np.zeros((height, width), dtype=np.float32)
-        if valid.any():
+        if (fh * fw > 25_000_000 or not np.all(cols == np.rint(cols))
+                or not np.all(rows == np.rint(rows))):
+            algorithm = "gismap:window_kde"
+            density, uncovered = _window_kde(cols, rows, weights, width, height, radius / cs, kernel_index)
+        else:
+            algorithm = "gismap:fft_kde"
+            cols = cols.astype(np.int64) + pad
+            rows = rows.astype(np.int64) + pad
+            valid = (cols >= 0) & (cols < grid_w) & (rows >= 0) & (rows < grid_h)
+            grid = np.zeros((grid_h, grid_w), dtype=np.float64)
             np.add.at(grid, (rows[valid], cols[valid]), weights[valid])
+            ky, kx = np.ogrid[-rad_px : rad_px + 1, -rad_px : rad_px + 1]
+            u = np.hypot(kx * cs, ky * cs) / float(radius)
+            offset = rad_px + pad
 
-        rad_px = max(1, int(math.ceil(radius / cs)))
-        ky, kx = np.mgrid[-rad_px : rad_px + 1, -rad_px : rad_px + 1]
-        u = np.hypot(kx * cs, ky * cs) / float(radius)
-        inside = u < 1.0
-        if kernel_index == 0:  # quartic
-            stamp = np.where(inside, (1.0 - u * u) ** 2, 0.0)
-        elif kernel_index == 1:  # triangular
-            stamp = np.where(inside, 1.0 - u, 0.0)
-        elif kernel_index == 2:  # uniform
-            stamp = np.where(inside, 1.0, 0.0)
-        elif kernel_index == 3:  # triweight
-            stamp = np.where(inside, (1.0 - u * u) ** 3, 0.0)
-        else:  # epanechnikov (4)
-            stamp = np.where(inside, 1.0 - u * u, 0.0)
-        stamp_f32 = stamp.astype(np.float32, copy=False)
+            def convolve(kernel):
+                spectrum = rfft2(grid, s=(fh, fw))
+                spectrum *= rfft2(kernel, s=(fh, fw))
+                conv = irfft2(spectrum, s=(fh, fw))
+                return conv[offset : offset + height, offset : offset + width]
 
-        fh = next_fast_len(height + stamp_f32.shape[0] - 1)
-        fw = next_fast_len(width + stamp_f32.shape[1] - 1)
-        conv = irfft2(
-            rfft2(grid, s=(fh, fw)) * rfft2(stamp_f32, s=(fh, fw)),
-            s=(fh, fw),
-        )
-        density = conv[rad_px : rad_px + height, rad_px : rad_px + width].astype(np.float32, copy=False)
-        density[density < 1e-6] = 0.0
-        if not fill_nodata:
-            density = np.where(density > 0.0, density, np.float32(0.0))
+            density = convolve(_raw_kernel(u, kernel_index)).astype(np.float32)
+            # Coverage is independent of zero, tiny or cancelling weights.
+            grid.fill(0)
+            grid[rows[valid], cols[valid]] = 1
+            uncovered = convolve(u <= 1) < 0.5
+        density[uncovered] = 0.0 if fill_nodata else DEFAULT_RASTER_NODATA
 
         gt = (xmin, cs, 0.0, ymax, 0.0, -cs)
         wkt = gdf.crs.to_wkt()
@@ -1734,13 +1786,34 @@ def fast_kernel_density(
         "radius": float(radius),
         "pixel_size": float(pixel_size),
         "algorithm": {
-            "id": "gismap:fft_kde",
+            "id": algorithm,
             "elapsed_seconds": elapsed,
             "messages": [],
             "warnings": [],
             "errors": [],
         },
     }
+
+
+def _can_rasterize_zones(polys: Any, raster_wkt: str) -> bool:
+    """A single zone band can only represent disjoint polygon interiors."""
+    import shapely
+    from pyproj import CRS
+
+    if polys.crs is None or not raster_wkt or not CRS.from_wkt(raster_wkt).equals(
+        polys.crs, ignore_axis_order=True
+    ):
+        return False
+    geometries = polys.geometry.to_numpy()
+    if not len(geometries) or not shapely.is_valid(geometries).all():
+        return False
+    index = shapely.STRtree(geometries)
+    for i, geom in enumerate(geometries):
+        hits = index.query(geom, predicate="intersects")
+        # Unlike overlaps(), this includes containment and identical polygons.
+        if shapely.relate_pattern(geom, geometries[hits[hits < i]], "T********").any():
+            return False
+    return True
 
 
 def fast_zonal_statistics(
@@ -1770,13 +1843,10 @@ def fast_zonal_statistics(
         poly_mem = load_mem_vector(polygon_path)
         ras_mem = load_mem_raster(raster_path)
         polys = poly_mem.gdf.copy()
-        if polys.crs is None:
+        if not _can_rasterize_zones(polys, ras_mem.wkt):
             return None
         alignment_changed = False
         work_ras = ras_mem
-        if ras_mem.authid and poly_mem.authid and ras_mem.authid.upper() != poly_mem.authid.upper():
-            # Align raster to polygon CRS if mismatched -> keep standard fallback or warp
-            return None
 
         work_polys = polys.copy()
         work_polys["_gismap_zid"] = np.arange(1, len(work_polys) + 1, dtype=np.int32)
@@ -1802,9 +1872,9 @@ def fast_zonal_statistics(
         z_ids = zones[valid]
         vals = arr[valid]
         n_polys = len(polys)
-        # If any polygon captured zero pixels (tiny sliver), fall back to native:zonalstatisticsfb
+        # Native QGIS uses fractional intersections for zones with <= 1 centre.
         counts = np.bincount(z_ids, minlength=n_polys + 1)[1:]
-        if (counts == 0).any():
+        if (counts <= 1).any():
             return None
 
         order = np.argsort(z_ids, kind="mergesort")
@@ -2113,22 +2183,22 @@ def _hillshade_illumination(
         safe_y = 1.0
     exaggeration = float(z_factor) / safe_scale
 
-    # Nodata holes have no gradient: fill them with the mean of the valid cells
-    # so the Horn window never propagates NaN/inf; the mask is re-applied later.
-    if bool(valid.any()):
-        fill_value = float(np.mean(elevation[valid]))
-        filled = np.where(valid, elevation, fill_value).astype(np.float32, copy=False)
-    else:
-        filled = np.zeros(elevation.shape, dtype=np.float32)
+    # Extend each valid centre into missing neighbours in its own Horn
+    # window. Distant elevations must never affect a cutline gradient.
+    filled = np.where(valid, elevation, 0.0).astype(np.float32, copy=False)
     padded = np.pad(filled, 1, mode="edge")
-    a = padded[:-2, :-2]
-    b = padded[:-2, 1:-1]
-    c = padded[:-2, 2:]
-    d = padded[1:-1, :-2]
-    f = padded[1:-1, 2:]
-    g = padded[2:, :-2]
-    h = padded[2:, 1:-1]
-    i = padded[2:, 2:]
+    mask = None if valid.all() else np.pad(valid, 1, mode="edge")
+    rows, cols = elevation.shape
+
+    def neighbour(row: int, col: int) -> Any:
+        window = (slice(row, row + rows), slice(col, col + cols))
+        if mask is None:
+            return padded[window]
+        return np.where(mask[window], padded[window], filled)
+
+    a, b, c = (neighbour(0, col) for col in range(3))
+    d, f = neighbour(1, 0), neighbour(1, 2)
+    g, h, i = (neighbour(2, col) for col in range(3))
     # Horn: weighted 3x3 finite differences (rows run north -> south).
     dz_east = (
         (((c + 2.0 * f + i) - (a + 2.0 * d + g)) / 8.0)
@@ -2141,7 +2211,6 @@ def _hillshade_illumination(
         * exaggeration
     )
     normal_norm = np.sqrt(1.0 + dz_east * dz_east + dz_north * dz_north)
-    slope = np.arctan(np.hypot(dz_east, dz_north))
     alt_rad = math.radians(min(max(float(altitude), 0.0), 90.0))
     cos_alt = math.cos(alt_rad)
     sin_alt = math.sin(alt_rad)
@@ -2157,27 +2226,15 @@ def _hillshade_illumination(
     if not multidirectional:
         return np.clip(_illumination(azimuth), 0.0, 1.0)
 
-    # Zehner et al. (2009) style multi-azimuth blend: each light direction is
-    # weighted by how much it actually illuminates the local relief, which
-    # removes the harsh NW-lit / SE-flat contrast of a single-azimuth shade.
+    # Mark (1992): four sin² aspect weights 45 degrees apart sum to two.
     # The downhill compass aspect is atan2(-dz_east, -dz_north).
     aspect = np.arctan2(-dz_east, -dz_north)
-    sin_slope = np.sin(slope)
-    cos_slope = np.cos(slope)
     total = np.zeros(elevation.shape, dtype=np.float32)
-    total_weight = np.zeros(elevation.shape, dtype=np.float32)
-    shades: list[Any] = []
     for direction in (225.0, 270.0, 315.0, 360.0):
-        shade = _illumination(direction)
-        shades.append(shade)
-        az_rad = math.radians(direction % 360.0)
-        weight = sin_alt * cos_slope + cos_alt * sin_slope * np.cos(az_rad - aspect)
-        weight = np.clip(weight, 0.0, None).astype(np.float32, copy=False)
-        total += weight * shade.astype(np.float32, copy=False)
-        total_weight += weight
-    fallback = np.mean(np.stack(shades), axis=0)
-    blended = np.where(total_weight > 1e-8, total / np.maximum(total_weight, 1e-8), fallback)
-    return np.clip(blended, 0.0, 1.0)
+        shade = np.maximum(_illumination(direction), 0.0)
+        weight = np.sin(aspect - math.radians(direction)) ** 2
+        total += weight * shade
+    return np.clip(total * 0.5, 0.0, 1.0)
 
 
 def _write_uint8_hillshade(mem: MemRaster, output: str | Path) -> dict[str, Any]:
@@ -2258,9 +2315,10 @@ def fast_hillshade(
     z_factor: float = 1.0,
     scale: float = 1.0,
     multidirectional: bool = False,
+    gdal_options: dict[str, Any] | None = None,
     output_path: str | None = None,
 ) -> dict[str, Any] | None:
-    """Vectorized NumPy Horn/multidirectional hillshade (``gdal:hillshade``).
+    """In-process GDAL hillshade, or the NumPy Horn/Mark implementation.
 
     Returns ``None`` when turbo NumPy/GDAL support is unavailable so the caller
     can fall back to the native Processing algorithm.  Valid cells are written
@@ -2283,6 +2341,8 @@ def fast_hillshade(
         if abs(float(scale)) <= 1e-12:
             return None
         src = load_mem_raster(dem_path)
+        if _crs_meta_dict(src.authid, src.wkt)["is_geographic"]:
+            return None
         elevation = np.asarray(src.array, dtype=np.float64)
         valid = np.isfinite(elevation)
         if src.nodata is not None:
@@ -2290,20 +2350,48 @@ def fast_hillshade(
         if not bool(valid.any()):
             return None
 
-        shade = _hillshade_illumination(
-            elevation,
-            valid,
-            azimuth=float(azimuth),
-            altitude=float(altitude),
-            z_factor=float(z_factor),
-            scale=float(scale),
-            multidirectional=bool(multidirectional),
-            x_resolution=abs(float(src.geotransform[1])),
-            y_resolution=abs(float(src.geotransform[5])),
-        )
-        out_array = np.zeros(elevation.shape, dtype=np.uint8)
-        scaled = np.rint(254.0 * np.clip(shade[valid], 0.0, 1.0)).astype(np.int32) + 1
-        out_array[valid] = np.clip(scaled, 1, 255).astype(np.uint8)
+        if gdal_options is not None:
+            # GDAL's multidirectional formula and boundary treatment differ
+            # from Mark's blend. Use the same engine as gdaldem in memory.
+            from osgeo import gdal
+
+            algorithm = "gismap:gdal_hillshade"
+            with GDAL_IO_LOCK:
+                if is_mem_uri(dem_path):
+                    height, width = src.shape
+                    dataset = gdal.GetDriverByName("MEM").Create("", width, height, 1, gdal.GDT_Float64)
+                    dataset.SetGeoTransform(src.geotransform)
+                    if src.wkt:
+                        dataset.SetProjection(src.wkt)
+                    dataset.GetRasterBand(1).WriteArray(elevation)
+                    if src.nodata is not None:
+                        dataset.GetRasterBand(1).SetNoDataValue(src.nodata)
+                else:
+                    dataset = gdal.Open(str(dem_path), gdal.GA_ReadOnly)
+                shaded = gdal.DEMProcessing(
+                    "", dataset, "hillshade", format="MEM",
+                    azimuth=None if multidirectional else float(azimuth),
+                    altitude=float(altitude), zFactor=float(z_factor), scale=float(scale),
+                    multiDirectional=multidirectional, **gdal_options,
+                )
+                out_array = shaded.GetRasterBand(1).ReadAsArray()
+                shaded = dataset = None
+        else:
+            algorithm = "gismap:numpy_hillshade"
+            shade = _hillshade_illumination(
+                elevation,
+                valid,
+                azimuth=float(azimuth),
+                altitude=float(altitude),
+                z_factor=float(z_factor),
+                scale=float(scale),
+                multidirectional=bool(multidirectional),
+                x_resolution=abs(float(src.geotransform[1])),
+                y_resolution=abs(float(src.geotransform[5])),
+            )
+            out_array = np.zeros(elevation.shape, dtype=np.uint8)
+            scaled = np.rint(254.0 * np.clip(shade[valid], 0.0, 1.0)).astype(np.int32) + 1
+            out_array[valid] = np.clip(scaled, 1, 255).astype(np.uint8)
 
         out_mem = MemRaster(
             array=out_array,
@@ -2323,7 +2411,7 @@ def fast_hillshade(
     metadata = {
         **info,
         "output_path": info["output_path"],
-        "algorithm_used": "gismap:numpy_hillshade",
+        "algorithm_used": algorithm,
         "azimuth": float(azimuth),
         "altitude": float(altitude),
         "z_factor": float(z_factor),
@@ -2340,7 +2428,7 @@ def fast_hillshade(
         "outputs": {"OUTPUT": metadata},
         "output_paths": [str(info["output_path"])],
         "algorithm": {
-            "id": "gismap:numpy_hillshade",
+            "id": algorithm,
             "elapsed_seconds": elapsed,
             "messages": [],
             "warnings": [],
@@ -2451,159 +2539,9 @@ def fast_inspect_png(
 # ---------------------------------------------------------------------------
 
 
-def default_cache_dir() -> Path:
-    raw = os.environ.get("GISMAP_CACHE_DIR", "").strip()
-    if raw:
-        return Path(raw).expanduser()
-    return Path.home() / ".gismap" / "cache"
-
-
-def _file_fingerprint(path: Path) -> str:
-    try:
-        st = path.stat()
-        return f"{os.path.normcase(str(path.resolve()))}:{st.st_mtime_ns}:{st.st_size}"
-    except OSError:
-        return str(path)
-
-
-_CACHE_DEST_KEYS = frozenset(
-    {"output_path", "project_path", "qpt_path", "style_path", "output_dir", "OUTPUT"}
+from .workflow_cache import (  # noqa: E402
+    default_cache_dir as default_cache_dir,
+    workflow_fingerprint as workflow_fingerprint,
+    try_load_cached_workflow as try_load_cached_workflow,
+    save_cached_workflow as save_cached_workflow,
 )
-_CACHE_DEST_FILE_KEYS = _CACHE_DEST_KEYS - {"output_dir"}
-
-
-def _normalized_cache_path(path_str: str) -> str:
-    try:
-        return os.path.normcase(str(Path(path_str).expanduser().resolve()))
-    except OSError:
-        return os.path.normcase(path_str)
-
-
-def _collect_generated_paths(payload: Any) -> set[str]:
-    generated: set[str] = set()
-
-    def _scan(obj: Any, key: str = "") -> None:
-        if isinstance(obj, str) and obj and not is_mem_uri(obj) and not obj.startswith("$"):
-            if key in _CACHE_DEST_FILE_KEYS or key.upper().endswith("_OUTPUT"):
-                generated.add(_normalized_cache_path(obj))
-            return
-        if isinstance(obj, dict):
-            if key == "export":
-                out_dir = obj.get("output_dir")
-                prefix = (
-                    obj.get("filename_prefix")
-                    or obj.get("filename")
-                    or obj.get("prefix")
-                    or obj.get("name")
-                )
-                formats = obj.get("formats") or ["png"]
-                if isinstance(out_dir, str) and out_dir and isinstance(prefix, str) and prefix:
-                    stem = Path(prefix).stem or prefix
-                    for fmt in formats:
-                        if isinstance(fmt, str) and fmt:
-                            generated.add(
-                                _normalized_cache_path(str(Path(out_dir) / f"{stem}.{fmt.lower()}"))
-                            )
-            for k, v in obj.items():
-                _scan(v, str(k))
-        elif isinstance(obj, list):
-            for item in obj:
-                _scan(item, key)
-
-    if isinstance(payload, dict) and "steps" in payload:
-        _scan(payload.get("steps"))
-    else:
-        _scan(payload)
-    return generated
-
-
-def workflow_fingerprint(payload: Any) -> str:
-    """Hash a normalized workflow definition and input file stats into a cache key."""
-    generated_paths = _collect_generated_paths(payload)
-
-    def _collect(obj: Any, key: str = "") -> Any:
-        if isinstance(obj, str) and obj and not is_mem_uri(obj) and not obj.startswith("$"):
-            norm = _normalized_cache_path(obj)
-            if (
-                key in _CACHE_DEST_KEYS
-                or key.upper().endswith("_OUTPUT")
-                or norm in generated_paths
-            ):
-                return norm
-            try:
-                p = Path(obj)
-                if p.exists() and p.is_file():
-                    return _file_fingerprint(p)
-            except OSError:
-                pass
-            return obj
-        if isinstance(obj, dict):
-            return {str(k): _collect(v, str(k)) for k, v in sorted(obj.items())}
-        if isinstance(obj, list):
-            return [_collect(v, key) for v in obj]
-        return obj
-
-    canonical = json.dumps(_collect(payload), sort_keys=True, ensure_ascii=False)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
-
-
-def try_load_cached_workflow(key: str, *, cache_dir: Path | None = None) -> dict[str, Any] | None:
-    root = cache_dir or default_cache_dir()
-    meta_file = root / f"{key}.json"
-    if not meta_file.is_file():
-        return None
-    try:
-        data = json.loads(meta_file.read_text(encoding="utf-8"))
-        # Verify every declared persisted output still exists and matches size
-        for entry in data.get("_cached_outputs", []):
-            target = Path(entry["path"])
-            cached_copy = root / entry["blob"]
-            if not cached_copy.is_file():
-                return None
-            if (
-                not target.is_file()
-                or target.stat().st_size != entry["size"]
-                or target.stat().st_mtime_ns != entry.get("target_mtime_ns")
-            ):
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(cached_copy, target)
-                entry["target_mtime_ns"] = target.stat().st_mtime_ns
-        result = dict(data["result"])
-        result["cache_hit"] = True
-        return result
-    except Exception:
-        return None
-
-
-def save_cached_workflow(
-    key: str,
-    result: dict[str, Any],
-    output_paths: Sequence[Path],
-    *,
-    cache_dir: Path | None = None,
-) -> None:
-    root = cache_dir or default_cache_dir()
-    try:
-        root.mkdir(parents=True, exist_ok=True)
-        entries = []
-        blobs_dir = root / key
-        blobs_dir.mkdir(parents=True, exist_ok=True)
-        for idx, src in enumerate(output_paths):
-            if not src.is_file():
-                continue
-            blob_rel = f"{key}/{idx}_{src.name}"
-            dst = root / blob_rel
-            shutil.copy2(src, dst)
-            st = src.stat()
-            entries.append(
-                {
-                    "path": str(src),
-                    "blob": blob_rel,
-                    "size": st.st_size,
-                    "target_mtime_ns": st.st_mtime_ns,
-                }
-            )
-        payload = {"_cached_outputs": entries, "result": result}
-        (root / f"{key}.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    except Exception:
-        pass

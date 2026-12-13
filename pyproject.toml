@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gismap-mcp"
-version = "0.1.0"
+version = "0.7.0"
 description = "Headless QGIS tools exposed through the Model Context Protocol"
 readme = "docs/PRD.md"
 requires-python = ">=3.10"
@@ -13,12 +13,16 @@ authors = [{ name = "GISMap contributors" }]
 dependencies = [
     "mcp>=1.0,<2",
     "pillow>=10.0",
+    "pypdf>=5,<8",
+    "numpy>=1.23",
 ]
 
 [project.optional-dependencies]
 visual = ["opencv-python-headless>=4.8,<5"]
 dev = [
     "pytest>=8.0",
+    "pytest-cov>=5",
+    "ruff>=0.6",
 ]
 
 [project.scripts]

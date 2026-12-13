@@ -5,9 +5,9 @@ algorithms, font fallback selection) free of PyQGIS imports so the MCP
 virtualenv can unit test them.  PyQGIS is imported lazily inside the functions
 that actually touch a QGIS layer.
 
-Supported vector renderers: ``single``, ``categorized``, ``graduated`` (jenks,
-equal_interval, quantile, pretty, custom) and ``heatmap``.  Raster layers use
-``singleband_pseudocolor`` with palette/min-max or quantile stretch.
+Vector renderers include graduated, bivariate and significance fills.
+Raster renderers include continuous or discrete pseudocolor, paletted
+classes and multiband RGB. See docs/phase7-styling.md for examples.
 
 Chinese labeling is runtime-resolved (PIT-007): a fallback chain of installed
 CJK families is detected, and with PIT-001 the worker must run a GUI-enabled
@@ -124,8 +124,8 @@ DEFAULT_CJK_FAMILIES = {
 }
 
 
-VECTOR_RENDERER_TYPES = ("single", "categorized", "graduated", "heatmap")
-RASTER_RENDERER_TYPES = ("singleband_pseudocolor", "paletted")
+VECTOR_RENDERER_TYPES = ("single", "categorized", "graduated", "heatmap", "significance", "bivariate")
+RASTER_RENDERER_TYPES = ("singleband_pseudocolor", "paletted", "multiband_rgb")
 GRADUATED_MODES = ("jenks", "equal_interval", "quantile", "pretty", "custom")
 DEFAULT_PALETTE = "viridis"
 DEFAULT_CLASSES = 5
@@ -356,9 +356,44 @@ def rgb_to_hex(rgb: Sequence[float]) -> str:
     return "#{:02X}{:02X}{:02X}".format(*values)
 
 
-def interpolate_palette(colors: Sequence[str], count: int) -> list[str]:
-    """Sample *count* evenly spaced colors from a palette (linear RGB)."""
+def _rgb_to_lab(rgb: Sequence[float]) -> tuple[float, float, float]:
+    """sRGB to CIELAB using a D65 reference white."""
+    def linear(v):
+        v /= 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
 
+    def f(t):
+        return t ** (1 / 3) if t > (6 / 29) ** 3 else t / (3 * (6 / 29) ** 2) + 4 / 29
+
+    r, g, b = map(linear, rgb)
+    x = f((0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047)
+    y = f(0.2126729 * r + 0.7151522 * g + 0.072175 * b)
+    z = f((0.0193339 * r + 0.119192 * g + 0.9503041 * b) / 1.08883)
+    return 116 * y - 16, 500 * (x - y), 200 * (y - z)
+
+
+def _lab_to_rgb(lab: Sequence[float]) -> tuple[float, float, float]:
+    def inverse(t):
+        return t ** 3 if t > 6 / 29 else 3 * (6 / 29) ** 2 * (t - 4 / 29)
+
+    def encode(v):
+        return 255 * (12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055)
+
+    lightness, a, b = lab
+    fy = (lightness + 16) / 116
+    x, y, z = 0.95047 * inverse(fy + a / 500), inverse(fy), 1.08883 * inverse(fy - b / 200)
+    return (
+        encode(3.2404542 * x - 1.5371385 * y - 0.4985314 * z),
+        encode(-0.969266 * x + 1.8760108 * y + 0.041556 * z),
+        encode(0.0556434 * x - 0.2040259 * y + 1.0572252 * z),
+    )
+
+
+def interpolate_palette(colors: Sequence[str], count: int, *, space: str = "rgb") -> list[str]:
+    """Sample a ramp in sRGB or CIELAB, clipping the result to the sRGB gamut."""
+
+    if space not in {"rgb", "cielab"}:
+        raise StylingError("color_space must be rgb or cielab", code="INVALID_PARAMETER")
     if count <= 0:
         raise StylingError("count must be positive", code="INVALID_PARAMETER")
     palette = [hex_to_rgb(c) for c in colors]
@@ -368,6 +403,8 @@ def interpolate_palette(colors: Sequence[str], count: int) -> list[str]:
         return [rgb_to_hex(palette[len(palette) // 2])]
     if len(palette) == 1:
         return [rgb_to_hex(palette[0])] * count
+    if space == "cielab":
+        palette = [_rgb_to_lab(rgb) for rgb in palette]
     result: list[str] = []
     for index in range(count):
         position = index * (len(palette) - 1) / (count - 1)
@@ -378,7 +415,7 @@ def interpolate_palette(colors: Sequence[str], count: int) -> list[str]:
             palette[lower][channel] * (1 - fraction) + palette[upper][channel] * fraction
             for channel in range(3)
         ]
-        result.append(rgb_to_hex(mixed))
+        result.append(rgb_to_hex(_lab_to_rgb(mixed) if space == "cielab" else mixed))
     return result
 
 
@@ -499,6 +536,13 @@ def jenks_breaks(values: Sequence[float], classes: int) -> list[float]:
     sample = _downsample(data, 1200)
     n = len(sample)
     classes = min(classes, max(2, n // 2))
+    if n >= 64:
+        try:
+            import numpy as np
+        except ImportError:
+            pass
+        else:
+            return _jenks_numpy(sample, classes, np)
     # cost[j][k] = minimum within-class variance for first j items in k classes
     cost = [[math.inf] * (classes + 1) for _ in range(n + 1)]
     split = [[0] * (classes + 1) for _ in range(n + 1)]
@@ -532,11 +576,35 @@ def jenks_breaks(values: Sequence[float], classes: int) -> list[float]:
     return _dedupe_breaks(sorted(set(boundaries)), sample[-1])
 
 
+def _jenks_numpy(sample, classes, np):
+    """Evaluate all candidate partitions per end index in one array operation."""
+    n = len(sample)
+    # Shift the values to limit cancellation in sums of squares.
+    values = np.asarray(sample, dtype=np.float64) - sample[n // 2]
+    prefix = np.r_[0.0, values.cumsum()]
+    squares = np.r_[0.0, (values * values).cumsum()]
+    costs = np.full((n + 1, classes + 1), np.inf)
+    costs[0, 0] = 0.0
+    split = np.zeros((n + 1, classes), dtype=np.int32)
+    lengths = np.arange(n, 0, -1)
+    for end in range(1, n + 1):
+        totals = prefix[end] - prefix[:end]
+        variance = squares[end] - squares[:end] - totals * totals / lengths[-end:]
+        choices = costs[:end, :-1] + np.maximum(0.0, variance)[:, None]
+        split[end] = choices.argmin(axis=0)
+        costs[end, 1:] = choices.min(axis=0)
+    boundaries = [sample[0], sample[-1]]
+    end = n
+    for k in range(classes - 1, 0, -1):
+        end = int(split[end, k])
+        boundaries.append(sample[end - 1])
+    return _dedupe_breaks(sorted(set(boundaries)), sample[-1])
+
+
 def _downsample(sorted_values: Sequence[float], limit: int) -> list[float]:
     if len(sorted_values) <= limit:
         return list(sorted_values)
-    step = len(sorted_values) / float(limit)
-    return [sorted_values[min(len(sorted_values) - 1, int(index * step))] for index in range(limit)]
+    return [sorted_values[index * (len(sorted_values) - 1) // (limit - 1)] for index in range(limit)]
 
 
 def _segment_cost(prefix: Sequence[float], prefix_sq: Sequence[float], start: int, end: int) -> float:
@@ -875,6 +943,15 @@ def ensure_cjk_fonts() -> dict[str, Any]:
             families = _font_database_families(database)
         if resolve_font_family(families) == "" and discovered.get("families"):
             families = list(dict.fromkeys([*families, *discovered["families"]]))
+    # Offscreen Qt can serialize Arial in a QPT while silently painting CJK
+    # glyphs in the PDF. Register both weights before reading layouts.
+    if sys.platform == "win32" and "Arial" not in families:
+        directory = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+        for filename in ("arial.ttf", "arialbd.ttf"):
+            path = directory / filename
+            if path.is_file():
+                register(str(path))
+        families = list(dict.fromkeys([*families, *_font_database_families(database)]))
     family = resolve_font_family(families)
     return {
         "family": family,
@@ -885,10 +962,15 @@ def ensure_cjk_fonts() -> dict[str, Any]:
     }
 
 
+from contextvars import ContextVar
+
+layout_family = ContextVar("layout_family", default=None)
+
+
 def cjk_font(size_pt: float, *, bold: bool = False, family: str | None = None):
     from qgis.PyQt.QtGui import QFont
 
-    resolved = family or ensure_cjk_fonts().get("family") or default_cjk_family()
+    resolved = family or layout_family.get() or ensure_cjk_fonts().get("family") or default_cjk_family()
     font = QFont(resolved)
     font.setPointSizeF(max(1.0, float(size_pt)))
     font.setBold(bool(bold))
@@ -1199,7 +1281,8 @@ def _apply_graduated(
     classes = max(2, min(int(style.get("classes") or DEFAULT_CLASSES), 32))
     breaks = compute_breaks(values, mode, classes, breaks=style.get("breaks"))
     palette = resolve_palette(style.get("palette") or DEFAULT_PALETTE, library)
-    colors = interpolate_palette(palette.colors, max(1, len(breaks) - 1))
+    colors = interpolate_palette(palette.colors, max(1, len(breaks) - 1),
+                                 space=str(style.get("color_space", "cielab")).lower())
     labels = break_labels(breaks)
     stroke_width = style.get("stroke_width", style.get("width"))
     ranges = []
@@ -1320,6 +1403,9 @@ def _apply_raster_pseudocolor(
             code="RASTER_STATISTICS_ERROR",
             details={"band": band},
         )
+    if minimum > maximum or (stretch == "log" and not 0 < minimum < maximum):
+        raise StylingError("Require min_value < max_value and a positive minimum for log stretch",
+                           code="INVALID_PARAMETER")
     if minimum == maximum:
         # A constant raster produces a degenerate shader (GDAL error 5); widen
         # the range slightly so QGIS still renders a valid uniform image.
@@ -1329,15 +1415,17 @@ def _apply_raster_pseudocolor(
     classes = max(2, min(int(style.get("classes") or 10), 32))
     discrete = bool(style.get("discrete", False))
     gamma = style.get("gamma")
+    if stretch == "log" and (discrete or gamma is not None):
+        raise StylingError("Log stretch requires a continuous ramp without gamma",
+                           code="INVALID_PARAMETER")
     if gamma is not None and (discrete or isinstance(gamma, bool) or not isinstance(gamma, (int, float))
                               or not math.isfinite(gamma) or not 0.1 <= gamma <= 10):
         raise StylingError("gamma requires a continuous ramp and a number from 0.1 to 10",
                            code="INVALID_PARAMETER")
-    colors = (
-        categorical_colors(palette.colors, classes)
-        if discrete
-        else interpolate_palette(palette.colors, classes + (1 if gamma is not None else 0))
-    )
+    space = str(style.get("color_space", "cielab")).lower()
+    # QGIS discrete items are upper bounds. Continuous items include both
+    # endpoints, so N intervals need N+1 distinct samples.
+    colors = interpolate_palette(palette.colors, classes if discrete else classes + 1, space=space)
     shader = QgsColorRampShader(float(minimum), float(maximum))
     shader.setColorRampType(
         QgsColorRampShader.Discrete if discrete else QgsColorRampShader.Interpolated
@@ -1345,26 +1433,49 @@ def _apply_raster_pseudocolor(
     step = (maximum - minimum) / classes
     custom_labels = style.get("labels")
     items = []
-    for index, color in enumerate(colors[:classes]):
-        val = minimum + step * index
+    for index, color in enumerate(colors):
+        val = minimum + step * (index + int(discrete))
+        if stretch == "log" and 0 < index < classes:
+            val = math.exp(math.log(minimum) + (math.log(maximum) - math.log(minimum)) * index / classes)
         if gamma is not None:
             # Invert the display transfer function to locate stops in source units.
             val = minimum + (maximum - minimum) * (index / classes) ** (1 / gamma)
-        text = format_number(val)
+        if index == len(colors) - 1:
+            val = maximum
+        text = f"{val:.6g}" if stretch == "log" else format_number(val)
         if isinstance(custom_labels, Mapping):
             text = str(custom_labels.get(str(index), custom_labels.get(index, text)))
         elif isinstance(custom_labels, Sequence) and not isinstance(custom_labels, (str, bytes)) and index < len(custom_labels):
             text = str(custom_labels[index])
         items.append(QgsColorRampShader.ColorRampItem(val, _qcolor(color), text))
-    end_text = format_number(maximum)
-    if isinstance(custom_labels, Mapping):
-        end_text = str(custom_labels.get(str(len(colors)), custom_labels.get(len(colors), end_text)))
-    elif isinstance(custom_labels, Sequence) and not isinstance(custom_labels, (str, bytes)) and len(colors) < len(custom_labels):
-        end_text = str(custom_labels[len(colors)])
-    items.append(
-        QgsColorRampShader.ColorRampItem(maximum, _qcolor(colors[-1]), end_text)
-    )
     shader.setColorRampItemList(items)
+    extend = style.get("extend", "neither")
+    if extend not in ("neither", "min", "max", "both"):
+        raise StylingError("extend must be neither, min, max or both", code="INVALID_PARAMETER")
+    orientation = style.get("colorbar")
+    if orientation is None and (extend != "neither" or stretch == "log"):
+        orientation = "vertical"
+    if orientation is not None:
+        if discrete or orientation not in ("horizontal", "vertical"):
+            raise StylingError("colorbar requires horizontal or vertical and a continuous ramp",
+                               code="INVALID_PARAMETER")
+        from qgis.PyQt.QtCore import Qt
+        from qgis.core import QgsColorRampLegendNodeSettings
+
+        settings = QgsColorRampLegendNodeSettings()
+        settings.setUseContinuousLegend(True)
+        settings.setOrientation(Qt.Horizontal if orientation == "horizontal" else Qt.Vertical)
+        settings.setDirection(QgsColorRampLegendNodeSettings.MinimumToMaximum)
+        low_arrow, high_arrow = ("← ", " →") if orientation == "horizontal" else ("↓ ", " ↑")
+        low = (low_arrow if extend in ("min", "both") else "") + items[0].label
+        high = items[-1].label + (high_arrow if extend in ("max", "both") else "")
+        settings.setMinimumLabel(low)
+        settings.setMaximumLabel(high)
+        settings.setSuffix(str(style.get("unit_suffix", "")))
+        shader.setLegendSettings(settings)
+        # The log legend axis represents equal ratios. Its source ramp is
+        # uniformly sampled even though the raster shader uses geometric stops.
+        shader.setSourceColorRamp(_gradient_ramp(colors) if stretch == "log" else shader.createColorRamp())
     raster_shader = QgsRasterShader()
     raster_shader.setRasterShaderFunction(shader)
     renderer = QgsSingleBandPseudoColorRenderer(layer.dataProvider(), band, raster_shader)
@@ -1378,6 +1489,9 @@ def _apply_raster_pseudocolor(
         "maximum": maximum,
         "stretch": stretch,
         "gamma": gamma,
+        "color_space": space,
+        "colorbar": orientation,
+        "extend": extend,
         "palette": palette.name,
         "classes": classes,
         "discrete": discrete,
@@ -1466,6 +1580,123 @@ def apply_layer_compositing(layer, style: Mapping[str, Any]) -> dict[str, Any]:
     return report
 
 
+def _apply_multiband_rgb(layer, style: Mapping[str, Any]) -> dict[str, Any]:
+    """Map three ordered bands to RGB, including non-byte satellite imagery."""
+    from qgis.core import QgsContrastEnhancement, QgsMultiBandColorRenderer
+
+    bands = style.get("bands", [1, 2, 3])
+    if (not isinstance(bands, (tuple, list)) or len(bands) != 3
+            or any(type(i) is not int or not 1 <= i <= layer.bandCount() for i in bands)):
+        raise StylingError("bands must contain three valid 1-based indices", code="INVALID_BAND")
+    stretch = style.get("stretch", "minmax")
+    if stretch not in ("none", "minmax", "percentile"):
+        raise StylingError("stretch must be none, minmax or percentile", code="INVALID_PARAMETER")
+    provider = layer.dataProvider()
+    renderer = QgsMultiBandColorRenderer(provider, *bands)
+    ranges = []
+    for channel, band in zip(("Red", "Green", "Blue"), bands):
+        if stretch == "none":
+            continue
+        if stretch == "percentile":
+            low, high = provider.cumulativeCut(band, 0.02, 0.98)
+        else:
+            stats = provider.bandStatistics(band)
+            low, high = stats.minimumValue, stats.maximumValue
+        if not (math.isfinite(low) and math.isfinite(high) and low <= high):
+            raise StylingError("RGB band has invalid statistics", code="RASTER_STATISTICS_ERROR")
+        ranges.append([low, high])
+        if low == high:
+            continue
+        enhancement = QgsContrastEnhancement(provider.dataType(band))
+        enhancement.setMinimumValue(low)
+        enhancement.setMaximumValue(high)
+        enhancement.setContrastEnhancementAlgorithm(QgsContrastEnhancement.StretchToMinimumMaximum)
+        getattr(renderer, f"set{channel}ContrastEnhancement")(enhancement)
+    layer.setRenderer(renderer)
+    return {"renderer": "multiband_rgb", "bands": list(bands), "stretch": stretch, "ranges": ranges}
+
+
+def _apply_bivariate(layer, style: Mapping[str, Any]) -> dict[str, Any]:
+    """A 3×3 polygon key with independent boundaries on the two variables."""
+    from qgis.core import QgsExpression, QgsFillSymbol, QgsRuleBasedRenderer
+
+    fields = style.get("fields")
+    if (int(layer.geometryType()) != 2 or not isinstance(fields, (list, tuple))
+            or len(fields) != 2 or fields[0] == fields[1]
+            or any(not isinstance(name, str) or layer.fields().indexFromName(name) < 0
+                   or not layer.fields().field(name).isNumeric() for name in fields)):
+        raise StylingError("bivariate requires two numeric polygon fields", code="INVALID_PARAMETER")
+    matrix = style.get("colors", [
+        ["#E8E8E8", "#ACD6CF", "#5AC8B7"],
+        ["#D4B3D4", "#A0A4C1", "#5698B9"],
+        ["#BC80BD", "#856DB0", "#3B4994"],
+    ])
+    if (not isinstance(matrix, (list, tuple)) or len(matrix) != 3
+            or any(not isinstance(row, (list, tuple)) or len(row) != 3 for row in matrix)):
+        raise StylingError("colors must be a 3×3 matrix", code="INVALID_PARAMETER")
+    axes = []
+    cuts = {}
+    for key, name in zip(("x_cuts", "y_cuts"), fields):
+        pair = style.get(key)
+        if pair is None:
+            pair = quantile_breaks(_field_values(layer, name), 3)[1:-1]
+        if (not isinstance(pair, (list, tuple)) or len(pair) != 2
+                or not all(type(v) in (int, float) and math.isfinite(v) for v in pair)
+                or not pair[0] < pair[1]):
+            raise StylingError(f"Provide two increasing numeric {key} for {name}",
+                               code="INVALID_BREAKS")
+        cuts[key] = list(pair)
+        a, b = pair
+        col = QgsExpression.quotedColumnRef(name)
+        axes.append([
+            (f"{col} <= {a}", f"{name} ≤ {a:g}"),
+            (f"{col} > {a} AND {col} <= {b}", f"{a:g} < {name} ≤ {b:g}"),
+            (f"{col} > {b}", f"{name} > {b:g}"),
+        ])
+    root = QgsRuleBasedRenderer.Rule(None)
+    for row, (y_predicate, y_label) in enumerate(axes[1]):
+        for col, (x_predicate, x_label) in enumerate(axes[0]):
+            color = _qcolor(str(matrix[row][col]))
+            symbol = QgsFillSymbol.createSimple({"color": color.name(), "outline_style": "no"})
+            rule = QgsRuleBasedRenderer.Rule(symbol)
+            rule.setFilterExpression(f"({x_predicate}) AND ({y_predicate})")
+            rule.setLabel(f"{x_label}, {y_label}")
+            root.appendChild(rule)
+    layer.setRenderer(QgsRuleBasedRenderer(root))
+    return {"renderer": "bivariate", "fields": list(fields), "colors": matrix, **cuts}
+
+
+def _apply_significance(layer, style: Mapping[str, Any]) -> dict[str, Any]:
+    """Overlay an editable pattern on polygons passing a supplied p-value test."""
+    from qgis.core import QgsExpression, QgsFillSymbol, QgsRuleBasedRenderer
+
+    field = str(style.get("field") or "")
+    if (int(layer.geometryType()) != 2 or layer.fields().indexFromName(field) < 0
+            or not layer.fields().field(field).isNumeric()):
+        raise StylingError("significance requires a polygon layer and p-value field",
+                           code="INVALID_PARAMETER")
+    threshold = style.get("threshold", 0.05)
+    if type(threshold) not in (float, int) or not 0 < threshold <= 1:
+        raise StylingError("threshold must be in (0, 1]", code="INVALID_PARAMETER")
+    patterns = {"hatch": "b_diagonal", "cross": "diagonal_x", "dots": "dense7"}
+    pattern = str(style.get("pattern", "hatch"))
+    if pattern not in patterns:
+        raise StylingError("pattern must be hatch, cross or dots", code="INVALID_PARAMETER")
+    color = _qcolor(str(style.get("color", "#333333")))
+    symbol = QgsFillSymbol.createSimple({
+        "color": color.name(), "style": patterns[pattern], "outline_style": "no",
+    })
+    column = QgsExpression.quotedColumnRef(field)
+    expression = f"{column} >= 0 AND {column} < {threshold}"
+    root = QgsRuleBasedRenderer.Rule(None)
+    rule = QgsRuleBasedRenderer.Rule(symbol)
+    rule.setFilterExpression(expression)
+    rule.setLabel(str(style.get("label") or f"p < {threshold}"))
+    root.appendChild(rule)
+    layer.setRenderer(QgsRuleBasedRenderer(root))
+    return {"renderer": "significance", "field": field, "threshold": threshold, "pattern": pattern}
+
+
 def apply_raster_style(
     layer, style: Mapping[str, Any], library: PresetLibrary
 ) -> dict[str, Any]:
@@ -1474,6 +1705,8 @@ def apply_raster_style(
         result = _apply_raster_pseudocolor(layer, style, library)
     elif renderer_type in {"paletted", "palette", "classified", "discrete_classes"}:
         result = _apply_raster_paletted(layer, style, library)
+    elif renderer_type in {"multiband_rgb", "rgb"}:
+        result = _apply_multiband_rgb(layer, style)
     else:
         raise StylingError(
             f"Unsupported raster renderer: {renderer_type}",
@@ -1497,6 +1730,10 @@ def apply_vector_style(
         result = _apply_graduated(layer, style, library)
     elif renderer_type in {"heatmap", "heat_map"}:
         result = _apply_heatmap(layer, style, library)
+    elif renderer_type == "significance":
+        result = _apply_significance(layer, style)
+    elif renderer_type == "bivariate":
+        result = _apply_bivariate(layer, style)
     else:
         raise StylingError(
             f"Unsupported vector renderer: {renderer_type}",
