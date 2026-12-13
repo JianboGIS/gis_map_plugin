@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -286,7 +287,16 @@ def inspect_case(folder, width):
         "layers": names == visible == [spec["name"]],
         "classes": match,
     }
+    missing_sites = []
+    if style.get("labels", {}).get("field") == "site":
+        text = pages[0].extract_text()
+        expected_sites = {f"S{i:02}" for i in range(1, 25)}
+        missing_sites = sorted(expected_sites - set(re.findall(r"S[0-9]{2}", text)))
+        checks["site_labels"] = not missing_sites
+        if job["lang"] == "en":
+            checks["english_legend"] = "Legend" in text
     return {
+        "missing_sites": missing_sites,
         "checks": checks,
         "pdf_mm": mm,
         "pixels": pixels,

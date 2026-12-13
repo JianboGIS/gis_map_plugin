@@ -1364,6 +1364,15 @@ def build_layout(
     if below:
         for rect in map_rects:
             rect["height_mm"] -= caption_space
+    # Leave room for the scale and arrow outside the outermost labelled
+    # points on narrow pages. Explicit panel extents bypass this padding.
+    if (preset.map.get("automatic") and len(map_rects) == 1
+            and map_rects[0]["width_mm"] < 80 and not panel_extents
+            and any(getattr(layer, "labelsEnabled", lambda: False)()
+                    and getattr(layer, "geometryType", lambda: None)() == 0
+                    for layer in visible_layers)):
+        padding = max(0.20, float(preset.map.get("extent_padding", 0.03)))
+        preset = replace(preset, map={**preset.map, "extent_padding": padding})
     extents = resolve_panel_extents(preset, map_rects, bbox or _bbox_from_layers(layers), panel_extents)
     masks = []
     leader_obstacles = [] if preset.map.get("detail_leaders") and detail_colors else None
@@ -2373,6 +2382,9 @@ def _render_layout(params, variant=None):
             if k in design and design[k] is not None
         }
         effective_width = float(params.get("_print_width") or preset.width_mm)
+        # Keep the journal series caption size when no print width was chosen.
+        if params.get("_paper_style") and not params.get("_print_width"):
+            explicit_fonts.setdefault("panel_pt", preset.panel_label_pt)
         typo = responsive_typography(
             effective_width,
             lang=str(params.get("lang") or "zh"),
