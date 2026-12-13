@@ -1313,6 +1313,109 @@ def test_geographic_groups_and_waterway_styles(tools, tmp_path):
     assert not error["ok"] and "line_side" in str(error)
 
 
+def test_ranked_recipe_links_real_print_labels(tools, tmp_path):
+    source = tmp_path / "units.geojson"
+    features = []
+    for i in range(4):
+        y = 2900000 + i * 3000
+        ring = [[600000, y], [602000, y], [602000, y+2900], [600000, y+2900], [600000, y]]
+        features.append(dict(type="Feature", properties=dict(name=f"V{i}", a=i, b=2, c=3),
+                             geometry=dict(type="Polygon", coordinates=[ring])))
+    source.write_text(json.dumps(dict(type="FeatureCollection", features=features,
+                                      crs=dict(type="name", properties=dict(name="EPSG:32649")))))
+    original = source.read_bytes()
+    planned = tools["create_map_layout"].fn(
+        layers=[str(source)], project_path=str(tmp_path / "dry" / "map.qgz"),
+        recipe=dict(name="auto", request="排名", plan_only=True, components=dict(a="A", b="B", c="C"),
+                    unit="ha"))
+    assert planned["ok"] and planned["match"]["workflow"] == "ranked", planned
+    assert not (tmp_path / "dry").exists()
+    ambiguous = tools["create_map_layout"].fn(
+        layers=[str(source)], project_path=str(tmp_path / "ambiguous.qgz"), recipe="auto")
+    assert ambiguous["error"]["code"] == "MAP_INPUT_REQUIRED", ambiguous
+    assert not (tmp_path / "ambiguous.qgz").exists()
+    summed = tmp_path / "sums.geojson"
+    content = json.loads(original)
+    for f in content["features"]:
+        a, b, c = [f["properties"][k] for k in ("a", "b", "c")]
+        f["properties"] = dict(name=f["properties"]["name"], a_ha=a, b_ha=b, c_ha=c, total_ha=a+b+c)
+    summed.write_text(json.dumps(content))
+    def plan_sums():
+        return tools["create_map_layout"].fn(
+            layers=[str(summed)], project_path=str(tmp_path / "sum.qgz"),
+            recipe=dict(name="auto", plan_only=True))
+    good = plan_sums()
+    assert good["ok"] and good["match"]["workflow"] == "ranked", good
+    content["features"][2]["properties"]["total_ha"] += 10
+    bad = tmp_path / "bad.geojson"
+    bad.write_text(json.dumps(content))
+    summed = bad
+    assert plan_sums()["error"]["code"] == "MAP_INPUT_REQUIRED"
+    r = tools["create_map_layout"].fn(
+        layers=[str(source)], project_path=str(tmp_path / "ranked.qgz"),
+        recipe=dict(name="ranked", name_field="name", components=dict(a="A", b="B", c="C"),
+                    unit="ha", top=3), title="Sample", quality_loop=dict(dpi=150, compact=False))
+    assert r["ok"], r
+    assert source.read_bytes() == original
+    assert r["layout"]["ranked"]["rows"][0][0] == "V3"
+    assert r["layout"]["ranked"]["totals"] == [6, 8, 12, 26]
+    for item in r["export"]["exports"]:
+        assert item["review"]["maps"][0]["printed_ranks"] == ["01", "02", "03"]
+    assert r["quality_loop"]["final"]["penalties"]["unused_page"] == 0
+
+
+def test_choropleth_recipe_reopens_and_exports(tools, sample_data, tmp_path):
+    result = tools["create_map_layout"].fn(
+        layers=[str(sample_data["points"])], project_path=str(tmp_path / "recipe.qgz"),
+        recipe={"name": "choropleth", "field": "pop", "metric": "Population"},
+        quality_loop={"mode": "fast", "dpi": 110})
+    assert result["ok"], result
+    assert result["quality_loop"]["preview_count"] == 0
+    assert result["export"]["dpi"] == 110
+    assert Path(result["qpt_path"]).is_file() and Path(result["project_path"]).is_file()
+    assert {x["format"] for x in result["export"]["exports"]} == {"png", "pdf"}
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_adaptive_legend_uses_wider_side(tools, tmp_path, side):
+    # A broad upper section and a stem in one lower corner.
+    features = []
+    for i, (left, bottom, right, top) in enumerate(
+        [(0, 80, 100, 130), (0, 0, 55, 80) if side == "right" else (45, 0, 100, 80)]
+    ):
+        ring = [[600000 + x*100, 2900000 + y*100] for x, y in (
+            (left, bottom), (right, bottom), (right, top), (left, top), (left, bottom))]
+        features.append(dict(type="Feature", properties={"area": i+1},
+                             geometry=dict(type="Polygon", coordinates=[ring])))
+    source = tmp_path / "units.geojson"
+    source.write_text(json.dumps(dict(type="FeatureCollection", features=features,
+        crs=dict(type="name", properties=dict(name="EPSG:32649")))))
+    r = tools["create_map_layout"].fn(
+        layers=[str(source)], project_path=str(tmp_path / "auto.qgz"),
+        recipe=dict(name="choropleth", field="area", count=2, memory=False),
+        quality_loop=dict(mode="fast", dpi=120, compact=False))
+    assert r["ok"], r
+    legend = r["layout"]["legend"]
+    assert legend["anchor"] == "bottom-" + side and legend["clearance_mm"] >= 1.5
+    assert r["quality_loop"]["final"]["visual"]["positions"]["legend"] == legend["anchor"]
+
+
+def test_fast_compact_map_reuse(tools, sample_data, tmp_path):
+    def render():
+        return tools["create_map_layout"].fn(
+            layers=[str(sample_data["points"])], project_path=str(tmp_path / "fast.qgz"),
+            quality_loop={"mode": "fast", "compact": True, "reuse": True, "dpi": 150})
+
+    first = render()
+    assert first["ok"] and first["reuse_status"] == "miss", first
+    assert first["quality_loop"]["preview_count"] == 0
+    assert "layout" not in first and "candidates" not in first["quality_loop"]
+    assert Path(first["qpt_path"]).is_file() and Path(first["project_path"]).is_file()
+    assert render()["reuse_status"] == "hit"
+    Path(first["map_deliverables"][0]["export_paths"][0]).unlink()
+    assert render()["reuse_status"] == "miss"
+
+
 def test_quality_loop_compares_candidates_and_reopens(tools, sample_data, tmp_path):
     result = tools["create_map_layout"].fn(
         layers=[str(sample_data["points"])], project_path=str(tmp_path / "loop.qgz"),
@@ -1401,6 +1504,19 @@ def test_map_statistics_preserve_zero_and_exclude_nodata(tools, tmp_path):
     assert [v for v in stats["west_to_east_km2"] if v] == pytest.approx([.04, .04, .04])
     assert [v for v in stats["north_to_south_km2"] if v] == pytest.approx([.04, .08])
     assert result["layout"]["all_items_within_page"]
+
+    combined = tools["create_map_layout"].fn(
+        project_path=str(tmp_path / "mixed.qgz"), preset="journal_statistics",
+        layers=[{"path": str(raster), "style": {"renderer": "paletted", "classes": [
+            {"value": 0, "label": "Water", "color": "#2987cf"},
+            {"value": 1, "label": "Land", "color": "#76b378"}]}}],
+        map_statistics={"layer": 0, "values": [1], "charts": ["bars", "profile", "marginals"],
+                        "profile": {"layer": 0, "samples": 11, "line": [[500050, 3000300], [500550, 3000300]]}})
+    assert combined["ok"], combined
+    profile = combined["layout"]["map_statistics"]["profile"]
+    assert profile["distance_km"] == .5
+    assert profile["elevations_m"][0] == 0 and profile["elevations_m"][-1] is None
+    assert profile["missing"] > 0
 
     checked = tools["export_map"].fn(project_path=result["project_path"], formats=["png"], dpi=150)
     assert checked["ok"], checked
@@ -1527,3 +1643,30 @@ def test_raster_calculator_exp_and_paletted_portrait_layout(
     assert exported["ok"] is True
     assert exported["raster_checks_ok"] is True
     assert backend.stray_stdout() == []
+
+def test_curated_paper_render(tools, sample_data, tmp_path):
+    result = tools["create_map_layout"].fn(
+        layers=[str(sample_data["points"])], project_path=str(tmp_path / "curated.qgz"),
+        title="Composition", quality_loop={"mode": "curated", "dpi": 160, "paper_style": True,
+                                           "visual_feedback": {"north_arrow": "top-left"}})
+    assert result["ok"], result
+    report = result["quality_loop"]
+    assert report["preview_count"] == 3 and report["preview_dpi"] == 150
+    assert all("center" in row["composition"] for row in report["candidates"])
+    assert result["layout"]["paper_style"]["title_pt"] == 11.5
+    assert report["final"]["visual"]["positions"]["north_arrow"] == "top-left"
+    assert len(result["export"]["exports"]) == 2
+
+
+def test_curated_series_labels_and_scale(tools, sample_data, tmp_path):
+    result = tools["create_map_layout"].fn(
+        layers=[str(sample_data["points"])], project_path=str(tmp_path / "series_style.qgz"),
+        panel_labels=["(a) First", "(b) Second"], panel_layers=[[0], [0]],
+        title="Comparison", quality_loop={"mode": "curated", "purpose": "series",
+                                           "dpi": 150, "paper_style": True})
+    assert result["ok"], result
+    observed = result["layout"]["paper_style"]
+    assert observed["panels"] == ["(a) First", "(b) Second"]
+    assert observed["panel_pt"] == 8.5
+    assert len(observed["scale_styles"]) == 1
+    assert len({x["step"] for x in observed["scale_distances"]}) == 1

@@ -49,8 +49,9 @@ def summarize(band, transform, extent, classes, selected):
         raise ValueError("No valid cells in the map extent")
     area = -dx * dy / 1e6
     chosen = sum(counts[value] for value in set(selected))
+    accent = classes[selected[0]].get("color") if len(selected) == 1 else None
     return {
-        "valid_cells": total, "area_km2": total * area, "selected_km2": chosen * area,
+        "accent": accent or "#28678b", "valid_cells": total, "area_km2": total * area, "selected_km2": chosen * area,
         "selected_percent": 100 * chosen / total,
         "classes": [dict(classes[key], value=key, cells=count, percent=100 * count / total)
                     for key, count in counts.items()],
@@ -83,6 +84,130 @@ def raster_summary(layer, config, extent, crs, source_path=None):
     summary["label"] = str(config.get("label") or " + ".join(str(v) for v in selected))
     summary["values"] = selected
     return summary
+
+
+def transect(config, extent):
+    points = config.get("line")
+    samples = config.get("samples", 301)
+    if type(samples) is not int or not 10 <= samples <= 1000:
+        raise ValueError("profile.samples must be 10–1000")
+    if not isinstance(points, list) or len(points) != 2 or any(
+            not isinstance(p, list) or len(p) != 2 or
+            not all(type(v) in (int, float) and math.isfinite(v) for v in p)
+            or not (extent[0] <= p[0] <= extent[2] and extent[1] <= p[1] <= extent[3])
+            for p in points) or points[0] == points[1]:
+        raise ValueError("profile.line needs two distinct map CRS points inside the frame")
+    a, b = points
+    return [[v + (w-v)*i/(samples-1) for v, w in zip(a, b)] for i in range(samples)]
+
+
+def elevation_profile(layers, config, extent, crs):
+    from qgis.core import QgsPointXY, QgsRasterLayer
+    index = config.get("layer") if isinstance(config, dict) else None
+    if type(index) is not int or not 0 <= index < len(layers):
+        raise ValueError("profile.layer must identify a DEM in the layer list")
+    dem = layers[index]
+    if not isinstance(dem, QgsRasterLayer) or dem.crs() != crs:
+        raise ValueError("DEM must use the projected raster CRS and elevation in metres")
+    points = transect(config, extent)
+    data = dem.dataProvider()
+    values = []
+    for p in points:
+        value, ok = data.sample(QgsPointXY(*p), 1)
+        values.append(float(value) if ok and math.isfinite(value) and not (
+            data.sourceHasNoDataValue(1) and value == data.sourceNoDataValue(1)) else None)
+    if not any(a is not None and b is not None for a, b in zip(values, values[1:])):
+        raise ValueError("No continuous DEM samples along A–B")
+    return dict(line=config["line"], distance_km=math.dist(*config["line"])/1000,
+                elevations_m=values, missing=values.count(None), layer=index)
+
+
+def _line(layout, name, points, color, width=.28, halo=False):
+    from qgis.core import QgsLayoutItemPolyline, QgsLineSymbol
+    from qgis.PyQt.QtCore import QPointF
+    from qgis.PyQt.QtGui import QPolygonF
+    item = QgsLayoutItemPolyline(QPolygonF([QPointF(*p) for p in points]), layout)
+    pen = QgsLineSymbol.createSimple({"line_color": color, "line_width": str(width)})
+    if halo:
+        outline = QgsLineSymbol.createSimple({"line_color": "#ffffff", "line_width": str(width+.55)})
+        outline.appendSymbolLayer(pen.symbolLayer(0).clone())
+        pen = outline
+    item.setSymbol(pen)
+    item.setId(name)
+    layout.addLayoutItem(item)
+
+
+def mark_profile(layout, profile, rect, extent, mask):
+    west, south, east, north = extent
+    w, h = rect["width_mm"], rect["height_mm"]
+    xy = [((x-west)*w/(east-west), (north-y)*h/(north-south)) for x, y in profile["line"]]
+    points = [(rect["x_mm"]+x, rect["y_mm"]+y) for x, y in xy]
+    _line(layout, "A–B", points, "#953e25", .38, True)
+    for label, (px, py), (x, y) in zip("AB", points, xy):
+        from .layout import _add_label
+        from qgis.PyQt.QtGui import QColor
+        left, top = min(w-5, max(0, x-2.5)), min(h-4, max(0, y-2))
+        item = _add_label(layout, label, dict(x_mm=px-x+left, y_mm=py-y+top, width_mm=5,
+                                             height_mm=4), 7.3, align="center", bold=True, color="#953e25")
+        item.setBackgroundColor(QColor("#ffffff"))
+        item.setBackgroundEnabled(True)
+    if mask is not None:
+        for i in range(math.ceil(math.dist(*xy)*3)+1):
+            f = i/max(1, math.ceil(math.dist(*xy)*3))
+            x, y = [round(3*(a+(b-a)*f)) for a, b in zip(*xy)]
+            mask[max(0,y-7):y+8, max(0,x-8):x+9] = True
+
+
+def analysis_row(layout, summary, width, y, height, large=False):
+    charts = summary["charts"]
+    both = "bars" in charts and "profile" in charts
+    split = width*.43 if both else width-6
+    if large:
+        height -= 4
+    font = 7.8 if large else 6.8
+    _line(layout, "Analysis divider", [(6,y),(width-6,y)], "#a8bac4", .18)
+    if "bars" in charts:
+        _text(layout, "各分区面积占比（%）", 5, y+2, split-5, 8, bold=True)
+        classes = summary["classes"]
+        step = (height-10)/len(classes)
+        maximum = max(c["percent"] for c in classes)
+        for i, c in enumerate(classes):
+            cy = y+8+(i+.5)*step
+            right = 32+(split-46)*c["percent"]/maximum
+            _text(layout, c["label"], 4, cy-1.7, 27, font)
+            if right > 32:
+                _polygon(layout, f"Class {c['value']}", [(32,cy-1.3),(right,cy-1.3),
+                         (right,cy+1.3),(32,cy+1.3)], c["color"])
+            _text(layout, f"{c['percent']:.2f}", right+.4, cy-1.7, 10, font)
+    if "profile" in charts:
+        profile = summary["profile"]
+        values = profile["elevations_m"]
+        valid = [v for v in values if v is not None]
+        lo = math.floor(min(valid)/100)*100
+        hi = max(lo+100, math.ceil(max(valid)/100)*100)
+        x, end = (split+14 if both else 16), width-10
+        _text(layout, "A–B 地形剖面（海拔 / m）", x, y+2, end-x, 8, bold=True)
+        bottom = y+height-9
+        for f in (0, .5, 1):
+            py = bottom-(height-20)*f
+            _line(layout, f"Elevation {f}", [(x,py),(end,py)], "#b5c7cc", .13)
+            _text(layout, f"{lo+(hi-lo)*f:g}", x-12, py-1.7, 11, font)
+        run = []
+        for i, v in enumerate(values+[None]):
+            if v is not None:
+                run.append((x+(end-x)*i/(len(values)-1), bottom-(height-20)*(v-lo)/(hi-lo)))
+            else:
+                if len(run)>1:
+                    _line(layout, f"Terrain {i}", run, "#953e25", .34)
+                run = []
+        _text(layout, "A  0", x-5, bottom+1, 10, font)
+        _text(layout, "距离 / km", (x+end)/2-13, bottom+1, 26, font)
+        _text(layout, f"{profile['distance_km']:.1f}  B", end-10, bottom+1, 17, font)
+        if large:
+            for f in (.25, .75):
+                px = x+(end-x)*f
+                _line(layout, f"Distance {f}", [(px,bottom),(px,bottom+.8)], "#637c88", .2)
+                _text(layout, f"{profile['distance_km']*f:.1f}", px-7, bottom+1, 14, font)
 
 
 def _polygon(layout, name, points, color):
@@ -147,7 +272,7 @@ def marginals(layout, summary, rect):
         else:
             coords = [(left - 6 - level, top + height * pos) for pos, level in points]
         if any(values):
-            _polygon(layout, "Eastings" if across else "Northings", coords, "#28678b")
+            _polygon(layout, "Eastings" if across else "Northings", coords, summary.get("accent", "#28678b"))
     _text(layout, summary["label"], left - 30, top - 27, 19, 8, bold=True)
     _text(layout, "km²", left - 30, top - 22, 19)
     for fraction in (0, .5, 1):

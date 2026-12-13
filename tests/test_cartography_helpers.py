@@ -24,6 +24,17 @@ def test_series_picks_outer_coordinates(count):
         assert sum(edge in s for s in sides) == (preset.columns if edge in ("top", "bottom") else preset.rows)
 
 
+def test_scaled_arrow_and_corner_choices():
+    from gismap_mcp.qgis_worker.visual_review import suggest
+    from gismap_mcp.qgis_worker.quality_loop import plan
+    for width, height, expected in [(40, 60, 7), (130, 100, 8.8), (250, 300, 17)]:
+        size, margin = layout._adaptive_sizes({"width_mm": width, "height_mm": height})
+        assert size == expected and 3 <= margin <= 6
+    right = {"legend": "bottom-right"}
+    assert suggest({"positions": right}, {})["legend"] == "bottom-right"
+    assert plan({"quality_loop": {"visual_feedback": right}, "layers": ["x.gpkg"]})["visual_feedback"] == right
+
+
 def test_visual_feedback_respects_override_and_reports_missing_items():
     from gismap_mcp.qgis_worker.quality_loop import plan
     from gismap_mcp.qgis_worker.visual_review import mismatches, suggest

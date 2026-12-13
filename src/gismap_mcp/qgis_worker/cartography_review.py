@@ -76,6 +76,8 @@ def _check_labels(frame, results, obstacles, warn):
     if results is None or not hasattr(results, "allLabels"):
         return metrics
     groups = set()
+    ranks = int(frame.customProperty("gismap/ranks", 0))
+    printed = []
     layer_groups = defaultdict(set)
     cells = defaultdict(list)
     covered = 0.0
@@ -86,6 +88,8 @@ def _check_labels(frame, results, obstacles, warn):
         layer_id = label.layerID
         group = (layer_id, getattr(label, "groupedLabelId", 0) or -(index + 1))
         groups.add(group)
+        if ranks:
+            printed.append(label.labelText)
         layer_groups[layer_id].add(group)
         polygon = QPolygonF([frame.mapToScene(frame.mapToItemCoords(QPointF(p.x(), p.y())))
                              for p in label.cornerPoints])
@@ -107,6 +111,10 @@ def _check_labels(frame, results, obstacles, warn):
     extent = frame.extent()
     fraction = covered / max(1e-12, extent.width() * extent.height())
     metrics.update(label_count=len(groups), label_area_fraction=round(fraction, 5))
+    if ranks:
+        metrics["printed_ranks"] = sorted(printed)
+        if sorted(printed) != [f"{i:02d}" for i in range(1, ranks + 1)]:
+            warn("rank_mismatch", map=frame.uuid(), expected=ranks, actual=sorted(printed))
     metrics["label_layers"] = [
         {"name": layer.name(), "id": layer.id(), "placed": len(layer_groups[layer.id()])}
         for layer in frame.layers() if getattr(layer, "labelsEnabled", lambda: False)()

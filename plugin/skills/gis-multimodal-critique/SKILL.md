@@ -10,6 +10,21 @@ catch ugly maps. This skill adds a human-style visual review loop.
 
 ## 1. Export a review image
 
+For end-to-end visual feedback use `create_map_layout` with
+`quality_loop={"vision":"sampling","dpi":600}` when the MCP client supports
+image sampling and the user wants model review. This sends a PNG preview to
+the host's chosen model. The plugin never configures an external provider.
+The model can request up to two revisions involving chart size, north arrow
+or legend location. Each revision gets a new project. Always use the returned
+`project_path` and read `vision_review`, `vision_path` and `review_required`.
+An accepted image must also pass the export checks.
+
+For hosts without sampling use `"vision":"host"` to receive the PNG inline.
+Inspect the image, record concrete findings, and rerun against a new QGZ with
+adjusted `map_statistics.chart_size` or `quality_loop.visual_feedback`.
+An unavailable model, malformed response, repeated image, missing labels or
+exhausted budget requires manual review. Never claim a model accepted it.
+
 When a user marks up a screenshot, read the arrows and notes visually.
 For a regional or terrain map, pass the supported preferences to
 `create_map_layout` in `quality_loop`, for example

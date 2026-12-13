@@ -56,8 +56,11 @@ def inspect_print(created, exported):
 def suggest(observed, feedback):
     clear = observed.get("clear_fraction", {})
     upper = "top-left" if clear.get("top-left", 0) > clear.get("top-right", 0) + .025 else "top-right"
+    lower = observed.get("positions", {}).get("legend", "bottom-left")
+    if lower not in ("bottom-left", "bottom-right"):
+        lower = "bottom-left"
     return {"north_arrow": feedback.get("north_arrow", upper),
-            "legend": feedback.get("legend", "bottom-left")}
+            "legend": feedback.get("legend", lower)}
 
 
 def mismatches(observed, preferences):

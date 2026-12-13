@@ -1999,7 +1999,7 @@ def _layout_item_bounds(layout, preset: LayoutPreset) -> list[dict[str, Any]]:
     return items
 
 
-def _map_occupancy(map_item, rect, label_boxes=None):
+def _map_occupancy(map_item, rect, label_boxes=None, *, protect_labels=False):
     import numpy as np
     from qgis.core import QgsMapRendererSequentialJob
     from qgis.PyQt.QtCore import QSizeF
@@ -2011,20 +2011,28 @@ def _map_occupancy(map_item, rect, label_boxes=None):
     job = QgsMapRendererSequentialJob(settings)
     job.start()
     job.waitForFinished()
-    if label_boxes is not None:
+    protected = []
+    if label_boxes is not None or protect_labels:
         from qgis.PyQt.QtCore import QPointF
         results = job.takeLabelingResults()
         for label in results.allLabels() if results else ():
             points = [map_item.mapToScene(map_item.mapToItemCoords(QPointF(p.x(), p.y())))
                       for p in label.cornerPoints]
             if points:
-                label_boxes.append((min(p.x() for p in points), min(p.y() for p in points),
-                                    max(p.x() for p in points), max(p.y() for p in points)))
+                protected.append((min(p.x() for p in points), min(p.y() for p in points),
+                                  max(p.x() for p in points), max(p.y() for p in points)))
+        if label_boxes is not None:
+            label_boxes.extend(protected)
     image = job.renderedImage().convertToFormat(QImage.Format_RGBA8888)
     if job.errors() or image.isNull():
         return None
     pixels = np.frombuffer(image.constBits().asstring(image.sizeInBytes()), dtype=np.uint8)
     occupied = pixels.reshape(image.height(), image.width(), 4)[:, :, 3] > 0
+    if protect_labels:
+        for left, top, right, bottom in protected:
+            x, y = rect["x_mm"], rect["y_mm"]
+            occupied[max(0, int((top-y)*3)-4):max(0, math.ceil((bottom-y)*3)+4),
+                     max(0, int((left-x)*3)-4):max(0, math.ceil((right-x)*3)+4)] = True
     return occupied if occupied.any() else None
 
 
@@ -2098,6 +2106,42 @@ def _place_in_map(mask, rect, report, item, width, height, preferred, *, lower_l
     item.attemptMove(_point(x, y))
     report.update(x_mm=x, y_mm=y, placement="inside")
     return True
+
+
+def _legend_opening(mask, width, height, side=None, target=(.20, .74)):
+    """Find a roomy lower opening at 3 px/mm, after reserving labels and decorations."""
+    import numpy as np
+
+    rows, cols = mask.shape
+    w, h = math.ceil(width*3), math.ceil(height*3)
+    summed = np.pad(mask.astype(np.int32), ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+    # Prefer breathing room on every side to a closer but cramped placement.
+    for pad in (42, 33, 24, 18, 12, 8, 5):
+        a, b = w + 2*pad, h + 2*pad
+        if a >= cols or b >= rows:
+            continue
+        occupied = (summed[b:, a:] - summed[:-b, a:]
+                    - summed[b:, :-a] + summed[:-b, :-a])
+        yy, xx = np.where(occupied == 0)
+        cx, cy = xx + a/2, yy + b/2
+        good = (cy > rows*.52) & ((cx < cols*.42) | (cx > cols*.58))
+        if side:
+            good &= (cx > cols/2) if side == "bottom-right" else (cx < cols/2)
+        if not good.any():
+            continue
+        dx = np.minimum(cx, cols-cx)/cols - target[0]
+        score = dx**2 + (cy/rows - target[1])**2
+        i = int(np.argmin(np.where(good, score, np.inf)))
+        x, y = int(xx[i]), int(yy[i])
+        mask[y:y+b, x:x+a] = True
+        return dict(left=(x+pad)/3, top=(y+pad)/3, clearance_mm=round(pad/3, 2),
+                    anchor="bottom-right" if cx[i] > cols/2 else "bottom-left")
+    return None
+
+
+def _adaptive_sizes(rect, fraction=.088):
+    short = min(rect["width_mm"], rect["height_mm"])
+    return round(min(17, max(7, short*fraction)), 2), round(min(6, max(3, short*.032)), 2)
 
 
 def resolve_panel_extents(preset, rects, bbox, panel_extents):
@@ -2271,7 +2315,7 @@ def build_layout(
                 # Avoid a crowded ring of percentages for many classes.
                 charts = ["donut"] if len(renderer.classes()) <= 6 else ["marginals"]
         if (not isinstance(charts, list) or not charts or any(
-                chart not in ("donut", "marginals") for chart in charts)
+                chart not in ("donut", "marginals", "bars", "profile") for chart in charts)
                 or not isinstance(source, int) or not 0 <= source < len(layers)):
             raise LayoutError("Invalid statistics charts or layer index", code="INVALID_PARAMETER")
         if "marginals" in charts:
@@ -2286,7 +2330,7 @@ def build_layout(
             subtitle={**preset.subtitle, "visible": bool(subtitle) and preset.subtitle.get("visible")},
             footer={**preset.footer, "visible": bool(footer) and preset.footer.get("visible")},
             grid={**preset.grid, "frame": "interior_ticks", "frame_width_mm": 1.7,
-                  "frame_pen_mm": 0.24},
+                  "frame_pen_mm": preset.map.get("reference_pen_mm", 0.24)},
         )
     page.setPageSize(_size(preset.width_mm, preset.height_mm))
     # QGIS 3.44 QgsLayoutItemPage has no setPageMargins(); margins are applied
@@ -2346,7 +2390,7 @@ def build_layout(
 
             map_item.setFrameEnabled(True)
             map_item.setFrameStrokeColor(_qcolor(frame_color))
-            map_item.setFrameStrokeWidth(QgsLayoutMeasurement(0.45 if detail else 0.16))
+            map_item.setFrameStrokeWidth(QgsLayoutMeasurement(0.45 if detail else preset.map.get("reference_pen_mm", 0.16)))
             grid_report = {"enabled": False}
         else:
             grid_report = _add_grid(
@@ -2356,9 +2400,16 @@ def build_layout(
         if detail:
             _link_detail(map_items[0], map_item, frame_color, rect["name"])
             grid_report["overview_color"] = frame_color
-        north = {"visible": False} if detail else _add_north_arrow(layout, map_item, preset, rect)
-        scale = _add_scale_bar(layout, map_item, preset, rect)
-        mask = _map_occupancy(map_item, rect, leader_obstacles if index == 0 else None) if smart or below else None
+        adaptive = bool(preset.map.get("adaptive_furniture") and len(map_rects) == 1)
+        furniture = preset
+        if adaptive:
+            size, margin = _adaptive_sizes(rect, preset.north_arrow.get("fraction", .088))
+            furniture = replace(preset, north_arrow={**preset.north_arrow, "size_mm": size, "margin_mm": margin},
+                                scale_bar={"max_fraction": .26, **preset.scale_bar})
+        north = {"visible": False} if detail else _add_north_arrow(layout, map_item, furniture, rect)
+        scale = _add_scale_bar(layout, map_item, furniture, rect)
+        mask = (_map_occupancy(map_item, rect, leader_obstacles if index == 0 else None,
+                               protect_labels=adaptive) if smart or below or adaptive else None)
         arrow, bar = north.get("_item"), scale.get("_item")
         if arrow is not None and bar is not None:
             arrow_box = arrow.mapRectToScene(arrow.rect())
@@ -2376,6 +2427,10 @@ def build_layout(
             try:
                 summary = map_charts.raster_summary(layers[source], map_statistics, extent, map_item.crs(),
                                                     statistics_source)
+                if "profile" in charts:
+                    summary["profile"] = map_charts.elevation_profile(
+                        layers, map_statistics.get("profile"), extent, map_item.crs())
+                    map_charts.mark_profile(layout, summary["profile"], rect, extent, mask)
             except (ValueError, RuntimeError) as exc:
                 raise LayoutError(str(exc), code="INVALID_PARAMETER") from exc
             if "marginals" in charts:
@@ -2394,9 +2449,30 @@ def build_layout(
                 continue
             item = decoration.pop("_item", None)
             if item is None or mask is None:
+                if adaptive and item is not None:
+                    decoration["placement"] = "unverified"
                 continue
             size = item.sizeWithUnits()
             preferred = (decoration["x_mm"] - rect["x_mm"], decoration["y_mm"] - rect["y_mm"])
+            if adaptive and decoration is scale and item.unitsPerSegment() > 0:
+                # Test shorter round segments before moving the bar into the map centre.
+                original = item.unitsPerSegment()
+                for divisor in (1, 2, 4):
+                    item.setUnitsPerSegment(original/divisor)
+                    minimum = item.minimumSize()
+                    item.attemptResize(_size(minimum.width(), minimum.height()))
+                    s = item.sizeWithUnits()
+                    if s.width() < 11 * scale["segments"] or s.height() <= 0:
+                        break
+                    probe = mask.copy()
+                    position = _empty_position(probe, s.width(), s.height(), preferred)
+                    if position and math.dist(position, preferred) <= 6:
+                        size = s
+                        scale.update(width_mm=s.width(), height_mm=s.height(), segment_divisor=divisor)
+                        break
+                if "segment_divisor" not in scale:
+                    item.setUnitsPerSegment(original)
+                    item.attemptResize(size)
             if not _place_in_map(mask, rect, decoration, item, size.width(), size.height(), preferred):
                 decoration["placement"] = "preset"
                 left, top = preferred
@@ -2467,16 +2543,24 @@ def build_layout(
             if "donut" in charts:
                 compact = replace(compact, legend={**compact.legend, "columns": 1})
             # Prefer the original typography. Only compact the legend when its
-            # measured content will not fit the rendered lower-left opening.
+            # measured content will not fit the rendered opening.
             fit = preset.legend.get("fit_space")
+            side = preset.legend.get("inset_side")
+            spacious = adaptive or side == "bottom-right"
+            if spacious:
+                compact = replace(compact, legend={**compact.legend, "columns": 1,
+                                                    "row_gap_mm": 1.5, "box_space_mm": .6})
             for gap in ((None, 1.5, 1.2, .95, .75) if fit else (None,)):
                 attempt = compact
                 if gap is not None:
-                    attempt = replace(compact, fonts={**compact.fonts, "legend_pt": 6.2},
+                    small_pt = (max(6.5, compact.font("legend_pt", 8) - (1.5-gap)*2)
+                                if spacious else 6.2)
+                    attempt = replace(compact, fonts={**compact.fonts, "legend_pt": small_pt},
                                       legend={**compact.legend, "columns": 2, "row_gap_mm": gap,
                                               "column_space_mm": 2, "box_space_mm": .15,
                                               "symbol_height_mm": 1.8, "symbol_width_mm": 3})
-                info = _add_legend(layout, map_item, attempt, strip, visible_layers=layers,
+                bounds = dict(strip, height_mm=rect["height_mm"]*.45) if spacious else strip
+                info = _add_legend(layout, map_item, attempt, bounds, visible_layers=layers,
                                    legend_layers=shown, title=legend_title)
                 item = info.pop("_item", None)
                 if item is None:
@@ -2484,7 +2568,17 @@ def build_layout(
                 width = (info.get("content_width_mm") or strip["width_mm"]) + 1
                 height = info["height_mm"]
                 preferred = (2.5, rect["height_mm"] - height - 10) if fit else (3, rect["height_mm"] - height - 12)
-                if _place_in_map(mask, rect, info, item, width, height, preferred, lower_left=fit):
+                if spacious:
+                    opening = _legend_opening(mask, width, height, side, preset.legend.get("target", (.20, .74)))
+                    if opening:
+                        x = rect["x_mm"] + opening.pop("left")
+                        y = rect["y_mm"] + opening.pop("top")
+                        item.attemptMove(_point(x, y))
+                        info.update(placement="inside", x_mm=x, y_mm=y, **opening)
+                    placed = bool(opening)
+                else:
+                    placed = _place_in_map(mask, rect, info, item, width, height, preferred, lower_left=fit)
+                if placed:
                     if gap is not None:
                         info["row_gap_mm"] = gap
                     break
@@ -2538,6 +2632,15 @@ def build_layout(
 
     if smart or (detail_colors and removed_height):
         height = preset.height_mm + caption_space - removed_height
+        if "bars" in charts or "profile" in charts:
+            row = max(46, 10+5*len(summary["classes"]) if "bars" in charts else 0)
+            if preset.width_mm < (140 if "bars" in charts and "profile" in charts else 85):
+                raise LayoutError("Choose a wider preset for analysis charts", code="INVALID_PARAMETER")
+            large = map_statistics.get("chart_size") == "large"
+            if large:
+                row += 12
+            map_charts.analysis_row(layout, summary, preset.width_mm, height-6, row, large)
+            height += row
         preset = replace(preset, page={**preset.page, "height_mm": height})
         page.setPageSize(_size(preset.width_mm, height))
 
@@ -3076,6 +3179,17 @@ def create_map_layout(params: Mapping[str, Any]) -> dict[str, Any]:
     and a matching ``.qpt`` is always written next to it.
     """
 
+    if "auto_recipe" in params:
+        from .auto_map import resolve
+        from .quality_loop import plan
+        try:
+            job, report, dry = resolve(params)
+            report["preset"] = plan(job)["preset"]
+        except (ValueError, TypeError) as exc:
+            raise LayoutError(str(exc), code="INVALID_PARAMETER") from exc
+        if dry:
+            return {"ok": True, "plan_only": True, "match": report}
+        return dict(create_map_layout(job), match=report)
     if params.get("quality_loop") is not None:
         from .quality_loop import run
         return run(params, _create_layout)
@@ -3112,6 +3226,40 @@ def _create_layout(params, variant=None):
             )
 
     preset, template_path = _resolve_preset(params, library)
+    design = params.get("_design") or {}
+    if design and preset:
+        grid = dict(preset.grid)
+        if design.get("ticks"):
+            grid.update(frame=design["ticks"], frame_width_mm=1.7,
+                        frame_pen_mm=grid.get("frame_pen_mm") or .24)
+        panel = dict(preset.panel_label_style)
+        if design.get("captions"):
+            panel.update(position=design["captions"])
+        preset = replace(preset, grid=grid, panel_label_style=panel,
+                         panel_label_pt=design.get("panel_pt", preset.panel_label_pt),
+                         fonts={**preset.fonts, **{k: design[k] for k in ("title_pt", "legend_pt") if k in design}})
+    if preset and params.get("_reference_layout"):
+        reference = params["_reference_layout"]
+        pen = reference.get("frame_mm", .2)
+        preset = replace(preset, grid={**preset.grid, "frame_pen_mm": pen},
+                         map={**preset.map, "reference_pen_mm": pen})
+        if preset.map.get("shared_extent"):
+            preset = replace(preset, map_gap_mm=reference.get("gap_mm", preset.map_gap_mm),
+                             legend={**preset.legend, "width_mm": reference.get("legend_mm", 25)})
+    if preset and (params.get("_adaptive_furniture") or design.get("arrow_fraction")):
+        preset = replace(preset, map={**preset.map, "adaptive_furniture": True},
+                         north_arrow={**preset.north_arrow, "fraction": design.get("arrow_fraction", .088)},
+                         legend={**preset.legend, "fit_space": True})
+    if preset and design.get("north_arrow"):
+        preset = replace(preset, north_arrow={**preset.north_arrow, "anchor": design["north_arrow"]})
+    if preset and design.get("legend"):
+        preset = replace(preset, legend={**preset.legend, "fit_space": True, "external_only": False,
+                                         "inset_side": design["legend"]})
+    if preset and design.get("scale_fraction"):
+        preset = replace(preset, scale_bar={**preset.scale_bar, "max_fraction": design["scale_fraction"]})
+    if preset and params.get("_paper_style"):
+        from .series_style import harmonize
+        preset = harmonize(preset)
     if variant and preset:
         from .quality_loop import adjust
         preset = adjust(preset, variant)
@@ -3195,7 +3343,15 @@ def _create_layout(params, variant=None):
     if footer is None and not (preset and preset.map.get("smart_layout")):
         footer = "QGISMap \u00b7 " + target.stem
 
-    if template_path is not None:
+    stats_config = params.get("map_statistics")
+    if isinstance(stats_config, Mapping) and "ranked" in stats_config:
+        from .ranked import build
+        try:
+            layout, layout_report = build(project, loaded, stats_config["ranked"], layout_name,
+                                          title, footer, design)
+        except ValueError as exc:
+            raise LayoutError(str(exc), code="INVALID_PARAMETER") from exc
+    elif template_path is not None:
         if params.get("panel_extents") is not None or params.get("map_statistics") is not None:
             raise LayoutError("Panel extents and statistics require a preset layout", code="INVALID_PARAMETER")
         layout, layout_report = load_qpt_layout(
@@ -3233,6 +3389,13 @@ def _create_layout(params, variant=None):
             map_statistics=params.get("map_statistics"),
             statistics_source=stats_path,
         )
+    from .print_quality import typography
+    layout_report["typography"] = typography(layout, title)
+    if preset and params.get("_paper_style"):
+        from .series_style import observe
+        layout_report["paper_style"] = observe(layout, preset, layout_report)
+    if preset and layout_report.get("panel_labels"):
+        layout_report["panel_pt"] = preset.panel_label_pt
     project.layoutManager().addLayout(layout)
     if scale_plan:
         layout_report["print_scale"] = {"denominator": round(scale_plan["metres_per_mm"] * 1000),

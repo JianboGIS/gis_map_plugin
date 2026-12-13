@@ -5,7 +5,9 @@ These rules apply to every GISMap task, regardless of which skill is loaded.
 1. **Inspect before processing.** Call `check_qgis_environment` once, then
    `inspect_layer` on every input before choosing an algorithm. Read the CRS,
    geometry type, feature count, field names, encoding and invalid-geometry
-   count; never guess them.
+   count; never guess them. For cartography alone, recipe="auto" performs
+   map input inspection or checks a previously reviewed data binding inside
+   create_map_layout. Read match instead of duplicating those inspections.
 2. **Obey the CRS guard.** Never run metres-based buffers, KDE, area or distance
    calculations on a geographic CRS (EPSG:4326/4490). Pass
    `auto_reproject=True` (China defaults to CGCS2000 3-degree Gauss-Kruger) or
@@ -16,13 +18,15 @@ These rules apply to every GISMap task, regardless of which skill is loaded.
    use an input path as `output_path`, `style_path`, `project_path`, or an
    export destination. Keep `.qgz` datasources relative.
 5. **Verify every result.** After processing, inspect the output (feature count,
-   CRS, bbox, non-empty). After cartography, call `export_map` and check
-   `ok`, `layout_ok`, `raster_checks_ok` and every diagnostic. Inspect
-   `review_required` and `exports[].review.warnings` even when export succeeds.
+   CRS, bbox, non-empty). Use the export returned by `create_map_layout`
+   with quality_loop. Call `export_map` only for missing formats or changes.
+   Check `ok`, `layout_ok`, `raster_checks_ok`, `review_required` and warnings
+   (compact results use quality_loop.final.warnings). Expand flagged diagnostics.
 6. **Always visually inspect exported PNGs when multimodal capability is
-   available.** Open the PNG and apply the seven-criteria critique from
+   available.** Start with a thumbnail, zoom into uncertain regions and apply
+   the seven-criteria critique from
    `gis-multimodal-critique`; iterate parameters and re-export until all seven
-   pass. Automation diagnostics do not replace visual review.
+   pass. Reuse a prior visual review only for a verified unchanged PNG.
 7. **Prefer presets over hard-coded numbers.** Select layouts and palettes by
    name from `list_cartography_presets`. User presets live in
    `GISMAP_PRESETS_DIR` or `~/.gismap/presets`.

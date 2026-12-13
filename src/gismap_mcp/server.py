@@ -326,7 +326,9 @@ def create_server(
     manager = BackendManager(backend_factory)
     atexit.register(manager.close)
 
-    server = FastMCP(
+    from .vision import VisionServer
+
+    server = VisionServer(
         name=name,
         instructions=(
             "GISMap runs real QGIS Processing algorithms headlessly. Inspection "
@@ -933,12 +935,18 @@ def create_server(
         description=(
             "List publication palettes, layout presets (A4 / comparison grids / "
             "Nature / Science / IEEE column widths) and .qpt templates. "
-            "Use category='journal' for study area, linked details, series or statistics. "
+            "Use category='recipes' for the short workflow catalog, 'journal' for journal layouts. "
             "User overrides are merged from GISMAP_PRESETS_DIR or "
             "~/.gismap/presets; same-name user entries win."
         ),
     )
     def list_cartography_presets(category: str | None = None) -> dict[str, Any]:
+        if category == "preferences":
+            from .preferences import show
+            return {"ok": True, "preferences": show()}
+        if category == "recipes":
+            from .recipes import catalog
+            return {"ok": True, **catalog()}
         params: dict[str, Any] = {}
         if category:
             params["category"] = str(category)
@@ -1000,39 +1008,23 @@ def create_server(
     @server.tool(
         name="create_map_layout",
         description=(
-            "Build a .qgz QGIS project (relative paths) plus a .qpt print "
-            "layout. Include the .qgz link with the final map by default. "
-            "layers is an ordered list of paths or "
-            "{path, name, style, visible} objects; style may be an inline style "
-            "object or a .qml path. Vector labels accept role (city, district, "
-            "river, tributary, peak), limit, rank_field, group_field, spread_points "
-            "for centers and line_side, distance_mm, repeat_mm for rivers. Single symbols "
-            "support marker_shape on points or casing_mm and casing_color on lines. A paletted layer may set "
-            "generalize={min_pixels:3,protected_values:[0]} for a separate display "
-            "raster. Statistics use original cells. For one projected metre map set scale_adaptive=true "
-            "to adapt inline symbols and geographic labels. Per-layer generalize accepts tolerance_mm "
-            "on vectors. quality_loop={purpose:'auto',dpi:600} compares up to four rendered candidates, "
-            "supports visual_feedback={north_arrow:'top-left',legend:'bottom-left'} within quality_loop for regional/terrain maps, "
-            "saves an audit and rechecks the winning QGZ with PNG and PDF. For 2/3/4/6 same-metric panels "
-            "use quality_loop={purpose:'series'} with panel_layers, common breaks and shared label layers. Use min_area_mm2 "
-            "with protected_values and max_changed_fraction for classes. "
-            "Select a preset from layout_presets.json "
-            "(standard_a4_landscape, compare_2x1, nature_single, ...). Use preset='auto' "
-            "for responsive Chinese journal layouts with 1, 2 or 4 panels or an overview "
-            "with two detail extents. Explicit palettes and charts take precedence. Or pass a "
-            "custom template_path. Adds title, filtered legend, north arrow, "
-            "smart scale bar and a coordinate graticule, and attaches a China "
-            "map-compliance notice when the extent intersects China. Chinese journal "
-            "presets place legends in clear space and center panel_labels below maps. "
-            "Use full captions there and omit redundant subtitles. Other presets use badges. Set "
-            "panel_labels=['A','B'] or panel_labels='A,B'. Multi-panel presets "
-            "isolate layers per panel: tag a layer object with panel=0/'a' (or a "
-            "list), or pass panel_layers=[[0],[1]] for exact per-panel layer "
-            "indices/names. panel_extents sets one [xmin,ymin,xmax,ymax] per map in "
-            "the first layer CRS, null for full extent. atlas_detail_2 needs "
-            "[null, detailA, detailB]. atlas_compare_2x2 uses a shared legend. "
-            "Single-map smart layouts support map_statistics={layer: 0, values: [4,5], "
-            "label: 'IV-V', charts: ['donut','marginals']} for a paletted raster in metres."
+            "Build editable QGZ + QPT. Deliver the QGZ with the map. "
+            "Use recipe='auto' or {name:'auto',request:'research goal',plan_only:true} to inspect inputs "
+            "and match a workflow. Omit plan_only for one-call PNG/PDF. Explicit recipes include "
+            "{name:'choropleth',field:'area'}, zoning, surface, "
+            "terrain, detail, statistics, series, ranked (linked polygon ranks and stacked bars) or '@saved'. "
+            "See list_cartography_presets(category='recipes' or 'preferences'). "
+            "Set memory=false in recipe to skip learned defaults, or design for one-off style settings. "
+            "Recipe layers: thematic first, optional profile DEM next, then boundary overlays. "
+            "Recipes default to standard 600 DPI compact review with local reuse. "
+            "Otherwise layers are top first, paths or {path,name,style,legend,visible}. "
+            "Use preset='auto' or template_path. panel_layers uses zero-based indices, "
+            "panel_extents uses [xmin,ymin,xmax,ymax] or null in first layer CRS. "
+            "Use mode curated for three local previews up to 150 dpi and one final render per figure (paper default). "
+            "For automated PNG/PDF use quality_loop={mode:'standard',compact:true,reuse:true}. "
+            "fast skips previews, publication compares candidates. vision='host' or 'sampling' "
+            "inside quality_loop enables visual review. quality_loop.paper accepts a research brief "
+            "with role-tagged layers. Check review_required and compliance_notice."
         ),
     )
     def create_map_layout(
@@ -1051,6 +1043,7 @@ def create_server(
         map_statistics: dict[str, Any] | None = None,
         scale_adaptive: bool = False,
         quality_loop: dict[str, Any] | None = None,
+        recipe: str | dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
             if not isinstance(layers, list) or not layers:
@@ -1104,11 +1097,12 @@ def create_server(
                     code="OUTPUT_OVERLAPS_INPUT",
                     details=conflict,
                 )
-            target.parent.mkdir(parents=True, exist_ok=True)
+            if not (isinstance(recipe, dict) and recipe.get("name") == "auto" and recipe.get("plan_only")):
+                target.parent.mkdir(parents=True, exist_ok=True)
             params: dict[str, Any] = {
                 "layers": resolved_layers,
                 "project_path": str(target.resolve()),
-                "preset": preset or ("auto" if quality_loop is not None else "standard_a4_landscape"),
+                "preset": preset or ("auto" if quality_loop is not None or recipe is not None else "standard_a4_landscape"),
             }
             if quality_loop is not None:
                 params["quality_loop"] = quality_loop
@@ -1152,6 +1146,16 @@ def create_server(
                         code="INVALID_PARAMETER",
                     )
                 params["panel_layers"] = [list(entry) for entry in panel_layers]
+            if recipe is not None:
+                from .recipes import expand
+                if not preset:
+                    params.pop("preset")
+                try:
+                    params = expand(params, recipe)
+                    if "auto_recipe" not in params:
+                        params.setdefault("preset", "auto")
+                except (ValueError, TypeError) as exc:
+                    raise BackendError(str(exc), code="INVALID_PARAMETER") from exc
         except BackendError as exc:
             return _error_payload(exc)
         return _execute("create_map_layout", params)
