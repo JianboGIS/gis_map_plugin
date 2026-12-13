@@ -33,6 +33,61 @@ def annotation_precision(interval: float) -> int:
     return 8
 
 
+def choose_grid_intervals(
+    span_x: float,
+    span_y: float,
+    frame_width_mm: float = 100.0,
+    frame_height_mm: float = 100.0,
+    *,
+    explicit_interval: float | None = None,
+    explicit_x: float | None = None,
+    explicit_y: float | None = None,
+) -> tuple[float, float]:
+    """Choose readable X/Y graticule intervals adapted to frame size and aspect ratio.
+
+    Respects explicit user intervals.  For near-square study areas X and Y share
+    a uniform interval; for elongated areas each axis picks its own nice step so
+    neither axis collapses to zero ticks or crowds its labels.
+    """
+    if explicit_x is not None and explicit_y is not None:
+        return float(explicit_x), float(explicit_y)
+    if explicit_interval is not None:
+        val = float(explicit_interval)
+        return (
+            float(explicit_x) if explicit_x is not None else val,
+            float(explicit_y) if explicit_y is not None else val,
+        )
+    sx = abs(float(span_x))
+    sy = abs(float(span_y))
+    fw = max(20.0, float(frame_width_mm))
+    fh = max(20.0, float(frame_height_mm))
+    spacing_x = 22.0 if fw <= 85.0 else (26.0 if fw <= 125.0 else 32.0)
+    spacing_y = 20.0 if fh <= 70.0 else (25.0 if fh <= 115.0 else 30.0)
+    target_x = max(2, min(6, int(round(fw / spacing_x))))
+    target_y = max(2, min(6, int(round(fh / spacing_y))))
+    ix = nice_interval(sx, target_x)
+    iy = nice_interval(sy, target_y)
+    # Prevent >7 ticks or <1.6 ticks when rounding lands near a boundary.
+    if sx > 0 and sx / ix < 1.6 and target_x < 8:
+        ix = nice_interval(sx, target_x + 2)
+    if sy > 0 and sy / iy < 1.6 and target_y < 8:
+        iy = nice_interval(sy, target_y + 2)
+    if explicit_x is not None:
+        ix = float(explicit_x)
+    if explicit_y is not None:
+        iy = float(explicit_y)
+    if explicit_x is None and explicit_y is None and ix > 0 and iy > 0:
+        ratio = max(ix, iy) / min(ix, iy)
+        if ratio <= 1.5:
+            lo, hi = min(ix, iy), max(ix, iy)
+            # Prefer a shared uniform grid when both axes stay comfortably populated.
+            if sx / lo <= 6.5 and sy / lo <= 6.5 and sx / lo >= 1.8 and sy / lo >= 1.8:
+                ix = iy = lo
+            elif sx / hi >= 1.8 and sy / hi >= 1.8:
+                ix = iy = hi
+    return float(ix), float(iy)
+
+
 def scale_segment_limit(limit: float) -> float:
     """Largest standard segment that fits the available map distance."""
     magnitude = 10 ** math.floor(math.log10(limit))
@@ -102,12 +157,28 @@ def _add_grid(
             grid_extent = extent
         span_x = abs(float(grid_extent[2]) - float(grid_extent[0]))
         span_y = abs(float(grid_extent[3]) - float(grid_extent[1]))
-        interval = grid_config.get("interval_deg")
-        if interval in (None, "auto"):
-            interval = max(nice_interval(span_x, 6), nice_interval(span_y, 5))
-        interval = float(interval)
-        grid.setIntervalX(interval)
-        grid.setIntervalY(interval)
+        frame_w, frame_h = 100.0, 100.0
+        try:
+            sz = map_item.sizeWithUnits()
+            if sz is not None and sz.width() > 0 and sz.height() > 0:
+                frame_w, frame_h = float(sz.width()), float(sz.height())
+        except Exception:
+            pass
+        raw_interval = grid_config.get("interval_deg")
+        raw_x = grid_config.get("interval_x_deg")
+        raw_y = grid_config.get("interval_y_deg")
+        interval_x, interval_y = choose_grid_intervals(
+            span_x,
+            span_y,
+            frame_w,
+            frame_h,
+            explicit_interval=None if raw_interval in (None, "auto") else float(raw_interval),
+            explicit_x=None if raw_x in (None, "auto") else float(raw_x),
+            explicit_y=None if raw_y in (None, "auto") else float(raw_y),
+        )
+        interval = interval_x
+        grid.setIntervalX(interval_x)
+        grid.setIntervalY(interval_y)
         try:
             grid.setCrossLength(float(grid_config.get("cross_length_mm", 1.6)))
         except Exception:
@@ -152,7 +223,7 @@ def _add_grid(
         grid.setAnnotationFormat(formats.get(fmt_name, QgsLayoutItemMapGrid.DecimalWithSuffix))
         custom_expression = str(grid_config.get("annotation_expression") or "").strip()
         unit = 1 if custom_expression else {"degree_minute": 60, "degree_minute_second": 3600}.get(fmt_name, 1)
-        decimals = annotation_precision(interval * unit)
+        decimals = max(annotation_precision(interval_x * unit), annotation_precision(interval_y * unit))
         if custom_expression:
             if decimals:
                 custom_expression = custom_expression.replace(
@@ -205,7 +276,9 @@ def _add_grid(
         return {
             "enabled": True,
             "annotation_precision": decimals,
-            "interval_deg": interval,
+            "interval_deg": interval_x,
+            "interval_x_deg": interval_x,
+            "interval_y_deg": interval_y,
             "style": style_name,
             "frame": frame_name,
             "annotation_format": fmt_name,
@@ -219,11 +292,13 @@ def _align_comparison_ticks(items, reports, *, vertical=False):
     if len(items) < 2:
         return
     a = reports[0]
+    step_key = "interval_x_deg" if vertical else "interval_y_deg"
+    a_step = a["grid"].get(step_key, a["grid"].get("interval_deg"))
     if any(r["grid"].get("frame") != "interior_ticks" or a["extent"] != r["extent"]
            or items[0].crs() != item.crs()
            or any(a["rect_mm"][key] != r["rect_mm"][key]
                   for key in ("x_mm" if vertical else "y_mm", "height_mm", "width_mm"))
-           or a["grid"].get("interval_deg") != r["grid"]["interval_deg"]
+           or a_step != r["grid"].get(step_key, r["grid"].get("interval_deg"))
            for item, r in zip(items, reports)):
         return
     from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsProject,
@@ -234,7 +309,7 @@ def _align_comparison_ticks(items, reports, *, vertical=False):
         return
     geo = QgsCoordinateReferenceSystem("EPSG:4326")
     extent = items[0].extent()
-    step = a["grid"]["interval_deg"]
+    step = a_step
     if step <= 0:
         return
     try:
@@ -381,8 +456,14 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
         scale = float(map_item.scale())
     except Exception:
         scale = 0.0
-    target_width_mm = max(24.0, min(40.0, rect["width_mm"] * 0.34))
+    target_width_mm = max(16.0, min(40.0, rect["width_mm"] * (0.30 if narrow else 0.28)))
     units_are_km = units == QgsUnitTypes.DistanceKilometers
+    if scale > 0 and units_are_km and not config.get("units"):
+        est_km = (target_width_mm * scale / 1000.0) / 1000.0
+        if nice_interval(est_km, max(1, segments)) < 1.0:
+            units = QgsUnitTypes.DistanceMeters
+            units_are_km = False
+            bar.setUnits(units)
     # ISSUE-030: applyDefaultSize() resets unitsPerSegment and the segment
     # count, so it must run *before* any explicit sizing, otherwise the labels
     # collapse to "0 100200 km".
@@ -475,7 +556,8 @@ def _add_scale_bar(layout, map_item, preset: LayoutPreset, rect: Mapping[str, fl
     anchor = str(config.get("anchor") or "bottom-left").lower()
     margin = float(config.get("margin_mm", 2.0))
     # Keep the bar clear of the bottom graticule row / crossed ticks.
-    bottom_clearance = float(config.get("bottom_clearance_mm", 3.0))
+    default_clearance = min(3.0, max(1.5, float(rect["height_mm"]) * 0.06))
+    bottom_clearance = float(config.get("bottom_clearance_mm", default_clearance))
     if anchor == "bottom-right":
         x = rect["x_mm"] + rect["width_mm"] - width - margin
     else:
@@ -506,6 +588,8 @@ def _grid_annotation_sides(
         return [name for name, outer in (("top", row == 0), ("bottom", row == preset.rows-1),
                                          ("left", col == 0), ("right", col == preset.columns-1)) if outer]
     if preset.map.get("automatic") and map_count == 2:
+        if preset.rows == 2 and preset.columns == 1:
+            return ["left", "right"] + (["top"] if index == 0 else ["bottom"])
         return ["top", "bottom"] + (["left"] if index == 0 else ["right"] if index == map_count - 1 else [])
     if isinstance(configured, list) and configured:
         return [str(value) for value in configured]

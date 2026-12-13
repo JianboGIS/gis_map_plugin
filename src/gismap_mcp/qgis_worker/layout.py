@@ -64,6 +64,11 @@ from .layout_geometry import (
     title_rect as title_rect,
     footer_rect as footer_rect,
     rect_within_page as rect_within_page,
+    estimate_text_width_mm as estimate_text_width_mm,
+    auto_legend_columns as auto_legend_columns,
+    responsive_typography as responsive_typography,
+    choose_auto_layout_shape as choose_auto_layout_shape,
+    fit_auto_cell_height as fit_auto_cell_height,
     CHINA_BBOX as CHINA_BBOX,
     bbox_intersects_china as bbox_intersects_china,
     compliance_notice as compliance_notice,
@@ -586,7 +591,7 @@ def _add_panel_label(
                     % (background.red(), background.green(), background.blue(), background.alpha()),
                     "outline_color": "%d,%d,%d,%d"
                     % (frame.red(), frame.green(), frame.blue(), frame.alpha()),
-                    "outline_width": "0.12",
+                    "outline_width": "0.15",
                 }
             )
         )
@@ -743,9 +748,43 @@ def _add_north_arrow(layout, map_item, preset: LayoutPreset, rect: Mapping[str, 
     return {"visible": True, "svg": svg, "x_mm": x, "y_mm": y, "size_mm": size, "_item": picture}
 
 
+def _legend_entry_metrics(shown_layers: Sequence[Any], legend_pt: float) -> tuple[int, float]:
+    """Estimate total legend class entries and widest label width (mm)."""
+    count = 0
+    max_width = 0.0
+    for layer in shown_layers:
+        renderer = layer.renderer() if hasattr(layer, "renderer") else None
+        labels: list[str] = []
+        if renderer is not None:
+            if hasattr(renderer, "classes"):
+                try:
+                    labels = [str(c.label or "") for c in renderer.classes()]
+                except Exception:
+                    labels = []
+            elif hasattr(renderer, "categories"):
+                try:
+                    labels = [str(c.label() or "") for c in renderer.categories()]
+                except Exception:
+                    labels = []
+            elif hasattr(renderer, "ranges"):
+                try:
+                    labels = [str(r.label() or "") for r in renderer.ranges()]
+                except Exception:
+                    labels = []
+        if labels:
+            count += len(labels)
+            for lbl in labels:
+                max_width = max(max_width, estimate_text_width_mm(lbl, legend_pt))
+        else:
+            count += 1
+            name = layer.name() if hasattr(layer, "name") else ""
+            max_width = max(max_width, estimate_text_width_mm(name, legend_pt))
+    return count, max_width
+
+
 def _add_legend(layout, map_item, preset: LayoutPreset, rect: Mapping[str, float],
                 *, visible_layers: Sequence[Any], legend_layers: Sequence[Any] | None = None,
-                title: str | None = None) -> dict[str, Any]:
+                title: str | None = None, lang: str | None = None) -> dict[str, Any]:
     from qgis.core import QgsLayoutItemLegend
 
     config = preset.legend if isinstance(preset.legend, Mapping) else {}
@@ -766,24 +805,68 @@ def _add_legend(layout, map_item, preset: LayoutPreset, rect: Mapping[str, float
     # collapses to the first class visible in map 1).
     legend.setLegendFilterByMapEnabled(bool(config.get("filter_by_map", True)))
     legend.setAutoUpdateModel(False)
-    legend_title = str(title or config.get("title") or "\u56fe\u4f8b")
+    effective_lang = str(lang or config.get("lang") or "zh").lower()
+    preset_title = str(config.get("title") or "").strip()
+    if title is not None and str(title).strip():
+        legend_title = str(title)
+    elif effective_lang == "en" and (not preset_title or preset_title == "\u56fe\u4f8b"):
+        legend_title = "Legend"
+    else:
+        legend_title = preset_title or ("Legend" if effective_lang == "en" else "\u56fe\u4f8b")
     legend.setTitle(legend_title)
-    legend.setColumnCount(max(1, min(int(config.get("columns", 1)), 4)))
-    # ISSUE-044: never split a layer's classes across columns.  With
-    # splitLayer=True a six-class ramp was chopped as 1 + 4 entries between
-    # two columns, which reads as a broken legend.  One column per layer is
-    # both cleaner and denser; dense ramps are handled by compact symbols and
-    # a slightly smaller font instead of splitting.
-    split_layer = bool(config.get("split_layer", False))
+    legend_pt = preset.font("legend_pt", 8.0)
+    explicit_cols = config.get("explicit_columns")
+    symbol_width = float(config.get("symbol_width_mm", 4.6))
+    column_space = float(config.get("column_space_mm", 2.0))
+    if explicit_cols is not None:
+        columns = max(1, min(int(explicit_cols), 4))
+    elif config.get("columns_auto"):
+        entry_count, max_label_mm = _legend_entry_metrics(shown_layers, legend_pt)
+        columns = auto_legend_columns(
+            entry_count,
+            float(rect["width_mm"]),
+            max_label_mm,
+            position=str(config.get("position") or "bottom"),
+            symbol_width_mm=symbol_width,
+            column_space_mm=column_space,
+        )
+    else:
+        columns = max(1, min(int(config.get("columns", 1)), 4))
+    legend.setColumnCount(columns)
+    # ISSUE-044: never split a layer's classes unexpectedly on narrow presets,
+    # but when multi-column layout is explicitly or automatically chosen for a
+    # single layer, QGIS requires splitLayer=True to distribute classes across columns.
+    if config.get("columns_auto") and columns > 1 and len(shown_layers) == 1:
+        split_layer = True
+    elif "split_layer" in config and config["split_layer"] is not None:
+        split_layer = bool(config["split_layer"])
+    else:
+        split_layer = bool(columns > 1 and len(shown_layers) == 1)
     try:
         legend.setSplitLayer(split_layer)
     except Exception:
         pass
     legend.setResizeToContents(False)
-    legend.setColumnSpace(float(config.get("column_space_mm", 2.0)))
+    legend.setColumnSpace(column_space)
     legend.setBoxSpace(float(config.get("box_space_mm", 1.2)))
-    legend.setSymbolWidth(float(config.get("symbol_width_mm", 4.6)))
+    legend.setSymbolWidth(symbol_width)
     legend.setSymbolHeight(float(config.get("symbol_height_mm", 3.6)))
+    # Replace QGIS's default 0-mm cosmetic raster swatch pen with a print-safe
+    # 0.15 mm stroke across all layouts while preserving explicit configuration.
+    draw_raster_stroke = bool(config.get("draw_raster_stroke", True))
+    raster_stroke_width = float(config.get("raster_stroke_width_mm", 0.15))
+    raster_stroke_color = _qcolor(str(config.get("raster_stroke_color") or "#5f6c72"))
+    for setter, value in (
+        ("setDrawRasterStroke", draw_raster_stroke),
+        ("setRasterStrokeWidth", raster_stroke_width),
+        ("setRasterStrokeColor", raster_stroke_color),
+    ):
+        method = getattr(legend, setter, None)
+        if method is not None:
+            try:
+                method(value)
+            except Exception:
+                pass
     _style_legend_text(layout, legend, preset)
     if config.get("row_gap_mm") is not None:
         from qgis.core import QgsLegendStyle
@@ -854,6 +937,7 @@ def _add_legend(layout, map_item, preset: LayoutPreset, rect: Mapping[str, float
         "content_height_mm": fitted.get("content_height_mm"),
         "content_width_mm": fitted.get("content_width_mm"),
         "clamped": fitted.get("clamped", False),
+        "columns": columns,
         "split_layer": split_layer,
         "legend_pt": fitted.get("legend_pt"),
     }
@@ -1043,8 +1127,8 @@ def _map_occupancy(map_item, rect, label_boxes=None, *, protect_labels=False):
     if protect_labels:
         for left, top, right, bottom in protected:
             x, y = rect["x_mm"], rect["y_mm"]
-            occupied[max(0, int((top-y)*3)-4):max(0, math.ceil((bottom-y)*3)+4),
-                     max(0, int((left-x)*3)-4):max(0, math.ceil((right-x)*3)+4)] = True
+            occupied[max(0, int((top-y)*3)-6):max(0, math.ceil((bottom-y)*3)+6),
+                     max(0, int((left-x)*3)-6):max(0, math.ceil((right-x)*3)+6)] = True
     return occupied if occupied.any() else None
 
 
@@ -1120,34 +1204,54 @@ def _place_in_map(mask, rect, report, item, width, height, preferred, *, lower_l
     return True
 
 
-def _legend_opening(mask, width, height, side=None, target=(.20, .74)):
-    """Find a roomy lower opening at 3 px/mm, after reserving labels and decorations."""
+def _legend_opening(mask, width, height, side=None, target=(.20, .74), *, allow_upper=True):
+    """Find a roomy opening at 3 px/mm, after reserving labels and decorations."""
     import numpy as np
 
     rows, cols = mask.shape
     w, h = math.ceil(width*3), math.ceil(height*3)
     summed = np.pad(mask.astype(np.int32), ((1, 0), (1, 0))).cumsum(0).cumsum(1)
     # Prefer breathing room on every side to a closer but cramped placement.
-    for pad in (42, 33, 24, 18, 12, 8, 5):
-        a, b = w + 2*pad, h + 2*pad
-        if a >= cols or b >= rows:
-            continue
-        occupied = (summed[b:, a:] - summed[:-b, a:]
-                    - summed[b:, :-a] + summed[:-b, :-a])
-        yy, xx = np.where(occupied == 0)
-        cx, cy = xx + a/2, yy + b/2
-        good = (cy > rows*.52) & ((cx < cols*.42) | (cx > cols*.58))
-        if side:
-            good &= (cx > cols/2) if side == "bottom-right" else (cx < cols/2)
-        if not good.any():
-            continue
-        dx = np.minimum(cx, cols-cx)/cols - target[0]
-        score = dx**2 + (cy/rows - target[1])**2
-        i = int(np.argmin(np.where(good, score, np.inf)))
-        x, y = int(xx[i]), int(yy[i])
-        mask[y:y+b, x:x+a] = True
-        return dict(left=(x+pad)/3, top=(y+pad)/3, clearance_mm=round(pad/3, 2),
-                    anchor="bottom-right" if cx[i] > cols/2 else "bottom-left")
+    # Keep at least 2.67 mm (8 px) clearance on medium/wide maps so inset legends
+    # never crowd point labels (e.g. S01); on narrow single-column frames (< 86 mm)
+    # allow down to 1.67 mm (5 px) because protect_labels already pads labels by 2 mm.
+    if side:
+        pads = (42, 33, 24, 18, 12, 8, 6)
+    elif cols < 260:
+        pads = (42, 33, 24, 18, 12, 8, 5)
+    else:
+        pads = (42, 33, 24, 18, 12, 8)
+    bands = [("lower", target)]
+    if allow_upper and not side:
+        bands.append(("upper", (.20, .24)))
+    for band, band_target in bands:
+        for pad in pads:
+            a, b = w + 2*pad, h + 2*pad
+            if a >= cols or b >= rows:
+                continue
+            occupied = (summed[b:, a:] - summed[:-b, a:]
+                        - summed[b:, :-a] + summed[:-b, :-a])
+            yy, xx = np.where(occupied == 0)
+            if not len(xx):
+                continue
+            cx, cy = xx + a/2, yy + b/2
+            if band == "lower":
+                good = (cy > rows*.52) & ((cx < cols*.42) | (cx > cols*.58))
+                if side:
+                    good &= (cx > cols/2) if side == "bottom-right" else (cx < cols/2)
+            else:
+                good = (cy < rows*.48) & ((cx < cols*.42) | (cx > cols*.58))
+            if not good.any():
+                continue
+            dx = np.minimum(cx, cols-cx)/cols - band_target[0]
+            score = dx**2 + (cy/rows - band_target[1])**2
+            i = int(np.argmin(np.where(good, score, np.inf)))
+            x, y = int(xx[i]), int(yy[i])
+            mask[y:y+b, x:x+a] = True
+            v_edge = "bottom" if band == "lower" else "top"
+            h_edge = "right" if cx[i] > cols/2 else "left"
+            return dict(left=(x+pad)/3, top=(y+pad)/3, clearance_mm=round(pad/3, 2),
+                        anchor=f"{v_edge}-{h_edge}")
     return None
 
 
@@ -1180,6 +1284,7 @@ def build_layout(
     panel_extents: Sequence[Sequence[float] | None] | None = None,
     map_statistics: Mapping[str, Any] | None = None,
     statistics_source: str | None = None,
+    lang: str | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Create a ``QgsPrintLayout`` from a preset (single or multi-map).
 
@@ -1199,7 +1304,14 @@ def build_layout(
     layout.initializeDefaults()
     layout.setName(layout_name)
     page = layout.pageCollection().page(0)
-    smart = preset.map.get("smart_layout", False) and preset.rows == 1 and preset.legend.get("position") == "bottom"
+    smart = (
+        preset.map.get("smart_layout", False)
+        and (preset.rows == 1 or (preset.map.get("automatic") and preset.columns == 1 and preset.rows == 2))
+        and (
+            preset.legend.get("position") == "bottom"
+            or (preset.map.get("automatic") and preset.legend.get("position") == "right")
+        )
+    )
     charts = []
     summary = None
     original_title_height = preset.title.get("height_mm", 8)
@@ -1315,7 +1427,7 @@ def build_layout(
         north = {"visible": False} if detail else _add_north_arrow(layout, map_item, furniture, rect)
         scale = _add_scale_bar(layout, map_item, furniture, rect)
         mask = (_map_occupancy(map_item, rect, leader_obstacles if index == 0 else None,
-                               protect_labels=adaptive) if smart or below or adaptive else None)
+                               protect_labels=True) if smart or below or adaptive else None)
         arrow, bar = north.get("_item"), scale.get("_item")
         if arrow is not None and bar is not None:
             arrow_box = arrow.mapRectToScene(arrow.rect())
@@ -1391,12 +1503,13 @@ def build_layout(
         panel_report = {"visible": False}
         if "board" in charts and not panel_texts:
             panel_report = {"visible": True, **_add_panel_label(
-                layout, preset, rect, "(a)", font_pt=9,
+                layout, preset, rect, "(a)", font_pt=preset.panel_label_pt or 8.5,
                 style={"frame_alpha": 0, "background_alpha": 230},
             )}
             panel_reports.append(panel_report)
         elif (smart or below) and index < len(panel_texts):
-            gap = float(preset.grid.get("annotation_margin_mm", 4)) if grid_report["enabled"] else 1.1
+            stacked_top = preset.map.get("automatic") and preset.rows == 2 and preset.columns == 1 and index == 0
+            gap = 1.4 if stacked_top else (float(preset.grid.get("annotation_margin_mm", 4)) if grid_report["enabled"] else 1.1)
             if series and index // preset.columns < preset.rows - 1:
                 gap = (float(preset.map_gap_mm) / 2)
             caption = dict(rect, y_mm=rect["y_mm"] + rect["height_mm"] + gap, height_mm=caption_space)
@@ -1418,6 +1531,15 @@ def build_layout(
                 ),
             }
             panel_reports.append(panel_report)
+        if mask is not None and panel_report.get("visible") and panel_report.get("placement") != "below":
+            pbox = panel_report.get("rect_mm")
+            if isinstance(pbox, Mapping):
+                pl = float(pbox["x_mm"]) - float(rect["x_mm"])
+                pt_y = float(pbox["y_mm"]) - float(rect["y_mm"])
+                pw = float(pbox["width_mm"])
+                ph = float(pbox["height_mm"])
+                mask[max(0, int(pt_y * 3) - 6):max(0, math.ceil((pt_y + ph) * 3) + 6),
+                     max(0, int(pl * 3) - 6):max(0, math.ceil((pl + pw) * 3) + 6)] = True
         map_items.append(map_item)
         map_reports.append(
             {
@@ -1440,14 +1562,19 @@ def build_layout(
     if series:
         _position_series(map_items, map_reports, masks, preset.columns)
     elif smart:
-        _align_comparison_ticks(map_items, map_reports)
+        _align_comparison_ticks(map_items, map_reports, vertical=(preset.rows > 1 and preset.columns == 1))
     legend_report: dict[str, Any] = {"visible": False}
     strip = legend_rect(preset)
     if smart:
         strip["y_mm"] += caption_space
     inset_legends = []
     inset_count = 1 if detail_colors else len(map_items)
-    if (smart or detail_colors) and preset.legend.get("visible", True) and not preset.legend.get("external_only"):
+    if (
+        (smart or detail_colors)
+        and preset.legend.get("visible", True)
+        and not preset.legend.get("external_only")
+        and not preset.legend.get("shared_external")
+    ):
         for map_item, rect, mask in zip(map_items[:inset_count], map_rects, masks):
             if mask is None:
                 break
@@ -1455,7 +1582,7 @@ def build_layout(
             allowed = visible_layers if legend_layers is None else legend_layers
             shown = allowed if detail_colors else [layer for layer in allowed if layer in panel]
             compact = replace(preset, legend={**preset.legend, "column_space_mm": 3})
-            if "donut" in charts:
+            if "donut" in charts and compact.legend.get("explicit_columns") is None:
                 compact = replace(compact, legend={**compact.legend, "columns": 1})
             # Prefer the original typography. Only compact the legend when its
             # measured content will not fit the rendered opening.
@@ -1463,36 +1590,39 @@ def build_layout(
             side = preset.legend.get("inset_side")
             spacious = adaptive or side == "bottom-right"
             if spacious:
-                compact = replace(compact, legend={**compact.legend, "columns": 1,
-                                                    "row_gap_mm": 1.5, "box_space_mm": .6})
+                spacious_updates = {"row_gap_mm": 1.5, "box_space_mm": .6}
+                if compact.legend.get("explicit_columns") is None:
+                    spacious_updates["columns"] = 1
+                compact = replace(compact, legend={**compact.legend, **spacious_updates})
             for gap in ((None, 1.5, 1.2, .95, .75) if fit else (None,)):
                 attempt = compact
                 if gap is not None:
                     small_pt = (max(6.5, compact.font("legend_pt", 8) - (1.5-gap)*2)
                                 if spacious else 6.2)
+                    cols = compact.legend.get("explicit_columns") or 2
                     attempt = replace(compact, fonts={**compact.fonts, "legend_pt": small_pt},
-                                      legend={**compact.legend, "columns": 2, "row_gap_mm": gap,
+                                      legend={**compact.legend, "columns": cols, "row_gap_mm": gap,
                                               "column_space_mm": 2, "box_space_mm": .15,
                                               "symbol_height_mm": 1.8, "symbol_width_mm": 3})
                 bounds = dict(strip, height_mm=rect["height_mm"]*.45) if spacious else strip
                 info = _add_legend(layout, map_item, attempt, bounds, visible_layers=layers,
-                                   legend_layers=shown, title=legend_title)
+                                   legend_layers=shown, title=legend_title, lang=lang)
                 item = info.pop("_item", None)
                 if item is None:
                     break
                 width = (info.get("content_width_mm") or strip["width_mm"]) + 1
                 height = info["height_mm"]
-                preferred = (2.5, rect["height_mm"] - height - 10) if fit else (3, rect["height_mm"] - height - 12)
-                if spacious:
-                    opening = _legend_opening(mask, width, height, side, preset.legend.get("target", (.20, .74)))
-                    if opening:
-                        x = rect["x_mm"] + opening.pop("left")
-                        y = rect["y_mm"] + opening.pop("top")
-                        item.attemptMove(_point(x, y))
-                        info.update(placement="inside", x_mm=x, y_mm=y, **opening)
-                    placed = bool(opening)
-                else:
-                    placed = _place_in_map(mask, rect, info, item, width, height, preferred, lower_left=fit)
+                opening = _legend_opening(
+                    mask, width, height, side,
+                    preset.legend.get("target", (.20, .74)),
+                    allow_upper=not side and not fit,
+                )
+                if opening:
+                    x = rect["x_mm"] + opening.pop("left")
+                    y = rect["y_mm"] + opening.pop("top")
+                    item.attemptMove(_point(x, y))
+                    info.update(placement="inside", x_mm=x, y_mm=y, **opening)
+                placed = bool(opening)
                 if placed:
                     if gap is not None:
                         info["row_gap_mm"] = gap
@@ -1516,18 +1646,40 @@ def build_layout(
     elif map_items:
         for item, _ in inset_legends:
             layout.removeLayoutItem(item)
+        ext_preset = preset
+        if (
+            (smart or preset.map.get("automatic"))
+            and str(preset.legend.get("position") or "bottom").lower() == "bottom"
+        ):
+            ext_legend = dict(preset.legend)
+            if ext_legend.get("explicit_columns") is None:
+                ext_legend.setdefault("columns_auto", True)
+                ext_legend.setdefault("column_space_mm", 4.0)
+            ext_legend.setdefault("horizontal_align", "center")
+            ext_preset = replace(preset, legend=ext_legend)
         legend_report = _add_legend(
             layout,
             map_items[0],
-            preset,
+            ext_preset,
             strip,
             visible_layers=visible_layers,
             legend_layers=legend_layers,
             title=legend_title,
+            lang=lang,
         )
         legend_report.pop("_item", None)
         if legend_title:
             legend_report["title"] = legend_title
+        # Trim dead vertical space below a compact multi-column bottom legend.
+        if (
+            smart
+            and str(ext_preset.legend.get("position") or "bottom").lower() == "bottom"
+            and legend_report.get("visible")
+        ):
+            leg_bottom = float(legend_report["y_mm"]) + float(legend_report["height_mm"])
+            target_bottom = footer_rect(preset)["y_mm"] - 2.0
+            if target_bottom - leg_bottom > 4.0:
+                removed_height = round(target_bottom - leg_bottom, 2)
 
     if leader_obstacles is not None:
         _add_detail_leaders(layout, map_reports, detail_colors, leader_obstacles)
@@ -1829,8 +1981,8 @@ def _auto_preset_name(params):
 
 
 def _fit_auto_page(preset, params, bbox):
-    """Match frame aspect to the study area while keeping the publication width."""
-    if preset.map_count > 2:
+    """Match frame aspect and layout shape to the study area while keeping publication width."""
+    if preset.map_count not in (1, 2, 4):
         return preset
     boxes = params.get("panel_extents") or [bbox]
     if not isinstance(boxes, (list, tuple)):
@@ -1848,13 +2000,49 @@ def _fit_auto_page(preset, params, bbox):
         key: {**getattr(preset, key), "visible": bool(params.get(key)) and getattr(preset, key).get("visible")}
         for key in ("title", "subtitle", "footer")
     })
-    rect = map_cell_rects(preset)[0]
     ratio = math.sqrt(min(ratios) * max(ratios))
-    target = max(70, min(194, rect["width_mm"] / ratio))
     stats = params.get("map_statistics")
-    if isinstance(stats, Mapping) and stats.get("board") and preset.width_mm < 110:
-        target = min(target, preset.width_mm * 1.05)
-    height = round(preset.height_mm - rect["height_mm"] + target, 2)
+    has_board = bool(isinstance(stats, Mapping) and stats.get("board"))
+    design = params.get("_design") or {}
+    explicit_legend_pos = design.get("legend")
+    explicit_grid = bool((params.get("_reference_layout") or {}).get("grid"))
+    shape = choose_auto_layout_shape(
+        ratio,
+        preset.width_mm,
+        preset.map_count,
+        has_board=has_board,
+        explicit_legend_pos=explicit_legend_pos,
+        explicit_grid=explicit_grid,
+    )
+    if shape["stack_vertical"] and preset.map_count == 2:
+        cells = (
+            dict(preset.map_cells[0], row=0, col=0, row_span=1, col_span=1),
+            dict(preset.map_cells[1], row=1, col=0, row_span=1, col_span=1),
+        )
+        preset = replace(preset, rows=2, columns=1, map_cells=cells, map_gap_mm=max(float(preset.map_gap_mm or 3.0), 8.5))
+    elif shape["legend_position"] == "right" and preset.map_count == 1:
+        preset = replace(
+            preset,
+            legend={
+                **preset.legend,
+                "position": "right",
+                "width_mm": shape["legend_width_mm"],
+                "external_only": True,
+                "vertical_align": "center",
+            },
+        )
+    rects = map_cell_rects(preset)
+    rect = rects[0]
+    target = fit_auto_cell_height(
+        rect["width_mm"],
+        ratio,
+        preset.width_mm,
+        map_count=preset.map_count,
+        has_board=has_board,
+    )
+    current_grid_h = preset.rows * rect["height_mm"]
+    target_grid_h = preset.rows * target
+    height = round(preset.height_mm - current_grid_h + target_grid_h, 2)
     return replace(preset, page={**preset.page, "height_mm": height,
                                  "orientation": "portrait" if height > preset.width_mm else "landscape"})
 
@@ -1918,6 +2106,17 @@ def _series_legend(layers, assignments, legend_layers):
             result.append(layer)
             seen.add(key)
     return result
+
+
+def _dedupe_shared_legend(layers, assignments, legend_layers):
+    """Collapse matching thematic rasters across comparison panels without raising."""
+    if not assignments or len(assignments) < 2:
+        return legend_layers, False
+    try:
+        deduped = _series_legend(layers, assignments, legend_layers)
+    except LayoutError:
+        return legend_layers, False
+    return deduped, len(deduped) < len(legend_layers)
 
 
 def _print_plan(params, preset, layers, target, automatic, journal):
@@ -2145,7 +2344,14 @@ def _render_layout(params, variant=None):
         preset = replace(preset, legend={**preset.legend, "fit_space": True, "external_only": False,
                                          "inset_side": design["legend"]})
     if preset and design.get("legend_columns"):
-        preset = replace(preset, legend={**preset.legend, "columns": design["legend_columns"]})
+        preset = replace(
+            preset,
+            legend={
+                **preset.legend,
+                "columns": design["legend_columns"],
+                "explicit_columns": design["legend_columns"],
+            },
+        )
     if preset and design.get("scale_fraction"):
         preset = replace(preset, scale_bar={**preset.scale_bar, "max_fraction": design["scale_fraction"]})
     if variant and preset:
@@ -2160,6 +2366,31 @@ def _render_layout(params, variant=None):
             raise LayoutError(str(exc), code="INVALID_PARAMETER") from exc
     automatic = template_path is None and (params.get("preset") or params.get("layout_preset")) == "auto"
     journal = preset is not None and preset.category == "journal"
+    if preset and (automatic or params.get("_paper_style") or params.get("_print_width")):
+        explicit_fonts = {
+            k: design[k]
+            for k in ("title_pt", "legend_pt", "panel_pt", "grid_pt", "scale_bar_pt")
+            if k in design and design[k] is not None
+        }
+        effective_width = float(params.get("_print_width") or preset.width_mm)
+        typo = responsive_typography(
+            effective_width,
+            lang=str(params.get("lang") or "zh"),
+            explicit_fonts=explicit_fonts,
+        )
+        preset = replace(
+            preset,
+            fonts={
+                **preset.fonts,
+                "title_pt": typo["title_pt"],
+                "subtitle_pt": typo["subtitle_pt"],
+                "legend_pt": typo["legend_pt"],
+                "grid_pt": typo["grid_pt"],
+                "scale_bar_pt": typo["scale_bar_pt"],
+                "footer_pt": typo["footer_pt"],
+            },
+            panel_label_pt=typo["panel_label_pt"],
+        )
     if automatic or journal:
         layers_spec = [_auto_style(spec, preset.map.get("default_palette", "crameri_batlow"),
                                    preset.map.get("relief_gamma"))
@@ -2209,6 +2440,17 @@ def _render_layout(params, variant=None):
         if boxes and any(box != boxes[0] for box in boxes):
             raise LayoutError("Series panels require a common extent", code="INVALID_PARAMETER")
         legend_layers = _series_legend(loaded, panel_layer_indices, legend_layers)
+    elif automatic and preset and preset.map_count > 1 and panel_layer_indices:
+        legend_layers, shared = _dedupe_shared_legend(loaded, panel_layer_indices, legend_layers)
+        if shared:
+            preset = replace(
+                preset,
+                legend={
+                    **preset.legend,
+                    "shared_external": True,
+                    "filter_by_map": False,
+                },
+            )
     if panel_layer_indices:
         for index, indices in enumerate(panel_layer_indices):
             layer_reports_by_index = layer_reports
@@ -2286,6 +2528,7 @@ def _render_layout(params, variant=None):
             panel_extents=params.get("panel_extents"),
             map_statistics=params.get("map_statistics"),
             statistics_source=stats_path,
+            lang=params.get("lang"),
         )
     from .print_quality import typography
     layout_report["typography"] = typography(layout, title)

@@ -486,6 +486,153 @@ def rect_within_page(rect: Mapping[str, Any], preset: LayoutPreset, tolerance_mm
         and y + height <= preset.height_mm + tolerance_mm
     )
 
+
+def estimate_text_width_mm(text: str, font_pt: float = 7.5) -> float:
+    """Approximate printed width in mm for mixed CJK/Latin strings."""
+    scale = max(0.5, float(font_pt) / 7.5)
+    total = 0.0
+    for ch in str(text or ""):
+        total += (2.55 if ord(ch) > 127 else 1.32) * scale
+    return total
+
+
+def auto_legend_columns(
+    item_count: int,
+    available_width_mm: float,
+    max_label_width_mm: float = 16.0,
+    *,
+    position: str = "bottom",
+    explicit_columns: int | None = None,
+    symbol_width_mm: float = 4.6,
+    column_space_mm: float = 3.0,
+) -> int:
+    """Choose a balanced legend column count for the available strip width.
+
+    Respects ``explicit_columns`` whenever provided by the caller.
+    """
+    if explicit_columns is not None:
+        return max(1, min(int(explicit_columns), 4))
+    count = max(0, int(item_count))
+    if count <= 2:
+        return 1
+    pos = str(position or "bottom").lower()
+    if pos in ("left", "right"):
+        if count >= 10 and available_width_mm >= 56.0:
+            return 2
+        return 1
+    entry_width = max(14.0, float(symbol_width_mm) + max(8.0, float(max_label_width_mm)) + 3.0)
+    max_fit = max(1, min(4, int((float(available_width_mm) + float(column_space_mm)) // (entry_width + float(column_space_mm)))))
+    if count <= 3:
+        return min(count, max_fit)
+    # Prefer balanced 2-3 rows for horizontal bottom legends so they stay compact.
+    for cols in (3, 2):
+        if cols <= max_fit and count >= cols * 2:
+            return cols
+    if max_fit >= 4 and count >= 8:
+        return 4
+    return min(2, max_fit) if count >= 4 and max_fit >= 2 else 1
+
+
+def responsive_typography(
+    width_mm: float,
+    lang: str = "zh",
+    *,
+    explicit_fonts: Mapping[str, Any] | None = None,
+) -> dict[str, float]:
+    """Return print-width- and language-calibrated font sizes (pt).
+
+    All sizes stay >= 6.0 pt for print legibility.  Any key supplied in
+    ``explicit_fonts`` is preserved verbatim.
+    """
+    width = float(width_mm)
+    en = str(lang or "zh").lower() == "en"
+    if width <= 95.0:
+        sizes = {
+            "title_pt": 9.8 if en else 9.5,
+            "subtitle_pt": 7.5,
+            "legend_pt": 7.2 if en else 7.0,
+            "grid_pt": 6.0,
+            "scale_bar_pt": 6.2,
+            "panel_label_pt": 8.0,
+            "footer_pt": 6.5,
+        }
+    elif width <= 135.0:
+        sizes = {
+            "title_pt": 10.8 if en else 10.5,
+            "subtitle_pt": 8.2,
+            "legend_pt": 7.6 if en else 7.5,
+            "grid_pt": 6.2,
+            "scale_bar_pt": 6.4,
+            "panel_label_pt": 8.5,
+            "footer_pt": 6.8,
+        }
+    else:
+        sizes = {
+            "title_pt": 11.5,
+            "subtitle_pt": 9.0,
+            "legend_pt": 8.0,
+            "grid_pt": 6.5,
+            "scale_bar_pt": 6.5,
+            "panel_label_pt": 9.0,
+            "footer_pt": 7.0,
+        }
+    for key, value in (explicit_fonts or {}).items():
+        if value is not None:
+            mapped = "panel_label_pt" if key == "panel_pt" else str(key)
+            sizes[mapped] = float(value)
+    return sizes
+
+
+def choose_auto_layout_shape(
+    aspect_ratio: float,
+    width_mm: float,
+    map_count: int,
+    *,
+    has_board: bool = False,
+    explicit_legend_pos: str | None = None,
+    explicit_grid: bool = False,
+) -> dict[str, Any]:
+    """Recommend grid stacking, legend placement and cell height bounds from aspect ratio.
+
+    ``aspect_ratio`` is ``study_width / study_height``.
+    """
+    ratio = max(0.15, min(6.0, float(aspect_ratio)))
+    width = float(width_mm)
+    count = max(1, int(map_count))
+    shape: dict[str, Any] = {
+        "aspect_ratio": round(ratio, 4),
+        "stack_vertical": False,
+        "legend_position": explicit_legend_pos,
+        "legend_width_mm": None,
+    }
+    if count == 2 and not explicit_grid and ratio >= 1.55:
+        shape["stack_vertical"] = True
+    if count == 1 and not has_board and explicit_legend_pos is None:
+        if ratio <= 0.55 and width >= 115.0:
+            shape["legend_position"] = "right"
+            shape["legend_width_mm"] = round(min(42.0, max(28.0, width * 0.24)), 2)
+    return shape
+
+
+def fit_auto_cell_height(
+    cell_width_mm: float,
+    aspect_ratio: float,
+    page_width_mm: float,
+    *,
+    map_count: int = 1,
+    has_board: bool = False,
+) -> float:
+    """Compute target map cell height in mm that tightly hugs the study area."""
+    ratio = max(0.15, min(6.0, float(aspect_ratio)))
+    ideal = float(cell_width_mm) / ratio
+    # Allow wide corridors to stay compact instead of forcing a 70 mm square box.
+    min_h = max(34.0, min(68.0, float(cell_width_mm) * 0.34))
+    max_h = 194.0 if map_count == 1 else (110.0 if map_count == 2 else 95.0)
+    target = max(min_h, min(max_h, ideal))
+    if has_board and page_width_mm < 110.0:
+        target = min(target, float(page_width_mm) * 1.05)
+    return round(target, 2)
+
 # ---------------------------------------------------------------------------
 # Compliance / diagnostics helpers (pure)
 # ---------------------------------------------------------------------------
