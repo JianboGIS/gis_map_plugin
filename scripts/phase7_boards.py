@@ -135,6 +135,8 @@ def main():
             )
             if not evidence.get("fonts") or evidence["missing_fonts"]:
                 raise RuntimeError(f"Check PDF font embedding: {evidence}")
+            if evidence["zero_width_strokes"] or evidence["thin_strokes"]:
+                raise RuntimeError(f"Check PDF strokes below 0.08 mm: {evidence}")
             if (
                 en
                 and sys.platform == "win32"

@@ -5,8 +5,13 @@
       "/MicrosoftYaHei-Bold"
     ],
     "missing_fonts": [],
-    "vector_paths": 142,
-    "minimum_stroke_mm": 0.0232
+    "vector_paths": 103,
+    "minimum_stroke_mm": 0.1499,
+    "visible_strokes": 98,
+    "invisible_strokes": 0,
+    "zero_width_strokes": 0,
+    "thin_strokes": 0,
+    "stroke_diagnostics": []
   },
   "canopy_pct": {
     "fonts": [
@@ -14,8 +19,13 @@
       "/MicrosoftYaHei-Bold"
     ],
     "missing_fonts": [],
-    "vector_paths": 142,
-    "minimum_stroke_mm": 0.0232
+    "vector_paths": 103,
+    "minimum_stroke_mm": 0.1499,
+    "visible_strokes": 98,
+    "invisible_strokes": 0,
+    "zero_width_strokes": 0,
+    "thin_strokes": 0,
+    "stroke_diagnostics": []
   },
   "trips_day": {
     "fonts": [
@@ -23,7 +33,12 @@
       "/MicrosoftYaHei-Bold"
     ],
     "missing_fonts": [],
-    "vector_paths": 142,
-    "minimum_stroke_mm": 0.0232
+    "vector_paths": 103,
+    "minimum_stroke_mm": 0.1499,
+    "visible_strokes": 98,
+    "invisible_strokes": 0,
+    "zero_width_strokes": 0,
+    "thin_strokes": 0,
+    "stroke_diagnostics": []
   }
 }

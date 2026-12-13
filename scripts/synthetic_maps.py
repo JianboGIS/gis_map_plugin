@@ -85,6 +85,8 @@ def passed(report):
         report.get("fonts")
         and not report["missing_fonts"]
         and report["vector_paths"] > 0
+        and report.get("zero_width_strokes") == 0
+        and report.get("thin_strokes") == 0
     )
 
 

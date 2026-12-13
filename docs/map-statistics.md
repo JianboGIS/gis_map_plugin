@@ -7,6 +7,15 @@ Check `layout.map_statistics.area_crs`, `area_method` and `area_warning`.
 Ordinary and Web Mercator are rejected. For area comparisons, prepare an
 equal-area raster first with nearest-neighbour resampling of class codes.
 
+For a north-up grid, each counted cell contributes
+`pixel_width_m * abs(pixel_height_m) / 1_000_000` square kilometres.
+The counting window includes the west and north edges and excludes the
+east and south edges. The sum of each directional profile equals the
+selected area. A cell intersecting the frame contributes its full area
+only when its centre is inside. No fractional edge weighting is applied.
+The Changsha, Zhuzhou and Xiangtan example uses EPSG:4526, so its areas
+are projected estimates. They have no ellipsoidal correction.
+
 Supply the following structure as `map_statistics` in `create_map_layout`.
 This small example illustrates the schema. Replace the bin counts and edges
 with measurements from your dataset.

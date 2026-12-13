@@ -110,7 +110,19 @@ def _qcolor(value: str):
 def north_arrow_svg(name: str | None = None) -> str | None:
     from qgis.core import QgsApplication
 
-    relative = name or "arrows/NorthArrow_02.svg"
+    if not name or name == "gismap:print":
+        # Embed the default so QPT and QGZ remain portable. Filled halves
+        # avoid the fine hatching of the stock arrow at single-column sizes.
+        import base64
+
+        svg = (
+            b'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">'
+            b'<path fill="#162b35" d="M50 2 L82 96 L50 76 L18 96 Z"/>'
+            b'<path fill="#ffffff" d="M50 17 L75 87 L50 71 Z"/>'
+            b'</svg>'
+        )
+        return "base64:" + base64.b64encode(svg).decode("ascii")
+    relative = name
     for root in QgsApplication.svgPaths():
         candidate = Path(root) / relative
         if candidate.is_file():

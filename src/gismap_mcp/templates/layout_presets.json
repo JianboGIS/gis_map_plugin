@@ -4,7 +4,7 @@
   "defaults": {
     "title": "专题地图",
     "legend_title": "图例",
-    "north_arrow_svg": "arrows/NorthArrow_02.svg",
+    "north_arrow_svg": "gismap:print",
     "grid_interval_deg": 2
   },
   "presets": {
