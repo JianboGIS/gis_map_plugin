@@ -17,12 +17,15 @@ def _invalid(message):
 
 def plan(params):
     opts = params["quality_loop"]
-    if not isinstance(opts, dict) or set(opts) - {"purpose", "dpi", "column", "visual_feedback", "reference_layout", "mode", "reuse", "compact", "paper_style"}:
+    if not isinstance(opts, dict) or set(opts) - {"purpose", "dpi", "column", "visual_feedback", "reference_layout", "mode", "reuse", "compact", "paper_style", "print_width_mm"}:
         _invalid("Unknown quality_loop option")
     if opts.get("mode", "publication") not in ("fast", "standard", "publication", "curated"):
         _invalid("mode must be fast, standard, curated or publication")
     if any(type(opts.get(k, False)) is not bool for k in ("reuse", "compact", "paper_style")):
         _invalid("reuse, compact and paper_style must be booleans")
+    width = opts.get("print_width_mm", 180)
+    if type(width) not in (int,float) or not 85 <= width <= 220:
+        _invalid("print_width_mm must be between 85 and 220")
     geometry = opts.get("reference_layout", {})
     limits = {"gap_mm": (2, 4), "frame_mm": (.14, .26), "legend_mm": (24, 30)}
     if not isinstance(geometry, dict) or any(k not in limits or type(v) not in (int, float)
@@ -85,6 +88,9 @@ def plan(params):
         else:
             preset = {"statistics": "journal_statistics", "terrain": "journal_study_area",
                       "detail": "journal_detail_pair"}.get(purpose, "auto")
+    if (explicit == "auto" and purpose == "statistics" and
+            isinstance(params.get("map_statistics"), dict) and params["map_statistics"].get("board")):
+        preset = "auto"
     if preset == "auto":
         _auto_preset_name(params)
     if feedback and purpose not in ("regional", "terrain", "statistics"):
@@ -300,6 +306,8 @@ def _render(params, create, decision):
     base.pop("quality_loop")
     if params["quality_loop"].get("reference_layout"):
         base["_reference_layout"] = params["quality_loop"]["reference_layout"]
+    if "print_width_mm" in params["quality_loop"]:
+        base["_print_width"] = params["quality_loop"]["print_width_mm"]
     curated = mode == "curated"
     preview_dpi = min(decision["dpi"], 150) if curated else 180
     if params["quality_loop"].get("paper_style"):

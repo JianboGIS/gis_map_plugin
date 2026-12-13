@@ -78,6 +78,8 @@ Read only the relevant heading of [layout-guide.md](references/layout-guide.md).
 
 - Paper sets and reference images for role-tagged layers and quality_loop.paper.
   Paper jobs manage their own options. Use dpi, optional mode and optional vision.
+  For local reference search, a map with statistics and workflow, journal sizing,
+  or explicit case feedback, see [series-design.md](references/series-design.md).
 - Sections 1–3 for layer styles, journal presets, panel_layers and captions.
 - Section 4 for ~/.gismap/presets/, GISMAP_PRESETS_DIR and .qpt templates.
 - Section 5 for labels and display-only scale generalization.

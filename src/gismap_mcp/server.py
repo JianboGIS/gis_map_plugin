@@ -1023,7 +1023,8 @@ def create_server(
             "Use mode curated for three local previews up to 150 dpi and one final render per figure (paper default). "
             "For automated PNG/PDF use quality_loop={mode:'standard',compact:true,reuse:true}. "
             "fast skips previews, publication compares candidates. vision='host' or 'sampling' "
-            "inside quality_loop enables visual review. quality_loop.paper accepts a research brief "
+            "inside quality_loop enables visual review. Paper options include gallery, example, board, print, memory and design_review. "
+            "quality_loop.paper accepts a research brief "
             "with role-tagged layers. Check review_required and compliance_notice."
         ),
     )

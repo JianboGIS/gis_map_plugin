@@ -1505,6 +1505,24 @@ def test_map_statistics_preserve_zero_and_exclude_nodata(tools, tmp_path):
     assert [v for v in stats["north_to_south_km2"] if v] == pytest.approx([.04, .08])
     assert result["layout"]["all_items_within_page"]
 
+    for width, placement in [(89, "bottom"), (180, "right")]:
+        board = dict(placement=placement, modules=["workflow", "bars", "summary"],
+                     steps=["Count cells", "Group classes"])
+        mixed = tools["create_map_layout"].fn(
+            project_path=str(tmp_path / f"board_{width}.qgz"), title="Land",
+            quality_loop=dict(mode="fast", print_width_mm=width, dpi=150, paper_style=True),
+            layers=[{"path": str(raster), "style": {"renderer": "paletted", "classes": [
+                {"value": 0, "label": "Water", "color": "#2987cf"},
+                {"value": 1, "label": "Land", "color": "#76b378"},
+            ]}}],
+            map_statistics=dict(layer=0, values=[1], label="Land", charts=["board"], board=board))
+        assert mixed["ok"], mixed
+        analysis = mixed["layout"]["map_statistics"]
+        assert analysis["selected_percent"] == 60
+        assert [entry["module"] for entry in analysis["sections"]] == board["modules"]
+        assert mixed["layout"]["page"]["width_mm"] == width
+        assert mixed["layout"]["all_items_within_page"]
+
     combined = tools["create_map_layout"].fn(
         project_path=str(tmp_path / "mixed.qgz"), preset="journal_statistics",
         layers=[{"path": str(raster), "style": {"renderer": "paletted", "classes": [

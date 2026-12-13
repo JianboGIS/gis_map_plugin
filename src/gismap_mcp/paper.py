@@ -10,8 +10,9 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 import anyio
 
-from .reference_style import learn, transfer
+from .reference_style import transfer
 from .vision import preview
+from . import gallery, publication
 
 INTENTS = {
     "terrain": r"研究区|地形|区位|terrain|study area",
@@ -26,10 +27,13 @@ def plan(args, profile):
     brief = loop.pop("paper")
     if not isinstance(brief,dict) or not isinstance(brief.get("request"),str) or not brief["request"].strip():
         raise ValueError("paper.request needs a research question")
-    if set(brief) - {"request","region","metric","figures","references","values","label","line","samples"}:
+    if set(brief) - {"request","region","metric","figures","references","values","label","line","samples","gallery","example","memory","board","print","design_review"}:
         raise ValueError("Unsupported paper option")
     if set(loop) - {"vision","dpi","mode"}:
         raise ValueError("paper manages purpose, column and layout")
+    if "print" in brief:
+        spec = publication.target({"dpi":loop.get("dpi",600), **brief["print"]})
+        loop.update(dpi=spec["dpi"], print_width_mm=spec["width_mm"])
     loop.setdefault("mode", "curated")
     loop["paper_style"] = True
     from .preferences import show
@@ -58,7 +62,9 @@ def plan(args, profile):
                      groups["classes"] and brief.get("values"))) if available or k in goals]
     if not isinstance(goals,list) or not goals or any(k not in INTENTS for k in goals) or len(set(goals))!=len(goals):
         raise ValueError("Supply paper.figures using terrain, series, zoning or analysis")
-    if profile:
+    if brief.get("board") is not None and "analysis" not in goals:
+        raise ValueError("paper.board requires an analysis figure")
+    if profile and "frame_mm" in profile:
         loop["reference_layout"] = {k:profile[k] for k in ("frame_mm","gap_mm","legend_mm")}
     region = str(brief.get("region",""))
     metric = str(brief.get("metric",""))
@@ -102,7 +108,7 @@ def plan(args, profile):
             if goal=="zoning":
                 title += "空间分布" if metric.endswith(("类型", "类别")) else "等级分区"
                 purpose = "regional"
-                if profile and profile["composition"] and brief.get("values"):
+                if profile and profile.get("composition") and brief.get("values"):
                     options["map_statistics"] = dict(layer=len(common),values=brief["values"],
                                                      label=brief.get("label"),charts=["donut"])
             else:
@@ -120,6 +126,9 @@ def plan(args, profile):
                     stats["charts"].append("profile")
                 elif re.search("剖面|profile",request,re.I):
                     raise ValueError("Supply the two projected endpoints in paper.line")
+                if brief.get("board") is not None:
+                    stats.update(charts=["board"], board=brief["board"])
+                    stats.pop("chart_size", None)
                 options["map_statistics"] = stats
                 title += "分区面积与地形剖面" if "profile" in stats else ("面积统计" if metric.endswith(("类型", "类别")) else "分区面积统计")
         for panel in options.get("panel_layers", []):
@@ -145,10 +154,8 @@ def plan(args, profile):
     return jobs
 
 
-def prepare(args):
+def prepare(args, design):
     config = args["quality_loop"]["paper"]
-    refs = config.get("references") if isinstance(config,dict) else None
-    design = learn(refs) if refs else None
     jobs = plan(args,design)
     target = Path(args["project_path"]).expanduser().resolve()
     out = target.parent/(target.stem+"_paper_"+uuid4().hex[:8])
@@ -250,9 +257,12 @@ def consistency(entries):
     return dict(shared=shared, scale_distances=distances, issues=issues, figures=len(entries))
 
 
-def finish(out,design,entries,request):
+def finish(out,design,entries,request,print_spec=None):
     check = consistency(entries)
     save(out/"consistency.json", check)
+    if print_spec:
+        save(out/"preflight.json", dict(target=print_spec, checks=[e["preflight"] for e in entries],
+             consistency=check["issues"], manual=["字体嵌入、版权、行政界线、期刊具体规范须另行核实"]))
     pending = any(e["review_required"] for e in entries)
     captions = [f'图 {i}　{e["title"]}。{e["caption"]}' for i,e in enumerate(entries,1)]
     (out/"captions.txt").write_text("\n\n".join(captions),encoding="utf8")
@@ -266,12 +276,19 @@ def finish(out,design,entries,request):
         cards.append(f'<article><small>FIG. {i:02}　{state}</small><h2>{escape(e["title"])}</h2>'
                      f'<a href="{escape(e["png"])}"><img src="{escape(e["image"])}"></a>'
                      f'<p>{escape(e["caption"])}</p><p>{links}</p></article>')
-    colors = "".join(f'<i style="background:{c}"></i>' for c in ((design or {}).get("ramp") or []))
+    palette = next((p for k,p in check["shared"].items() if k.startswith("palette/")), [])
+    colors = "".join(f'<i style="background:{c}"></i> {escape(str(label))}　'
+                     for _,label,c in palette if re.fullmatch(r"#[0-9a-fA-F]{6}", c))
+    if design and design.get("matches"):
+        chosen = design["matches"][0]
+        colors += f'<p>构图参考　{escape(chosen["id"])}　{escape(chosen["title"])}</p>'
     html = """<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>科研图集</title><style>body{max-width:1360px;margin:auto;padding:3%;background:#f1f5f3;color:#163833;font:16px/1.6 system-ui}
 main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(510px,100%),1fr));gap:18px}
 article{padding:4%;background:white;border-top:3px solid #38776e}img{width:100%;height:58vh;object-fit:contain}
 i{display:inline-block;width:38px;height:14px}h2{font-size:19px}a{color:#216259}</style>"""
+    if print_spec:
+        html += '<a href="preflight.json">投稿前检查</a>　'
     (out/"index.html").write_text(html+f'<h1>科研图集</h1><p>{escape(request)}</p>{colors}　'
         '<a href="consistency.json">系列一致性报告</a>　<a href="plan.json">制图方案</a>　<a href="manifest.json">交付清单</a>　<a href="captions.txt">图注</a><main>'
         +''.join(cards)+'</main></html>',encoding="utf8")
@@ -296,14 +313,32 @@ i{display:inline-block;width:38px;height:14px}h2{font-size:19px}a{color:#216259}
                 export_paths=[str(out/e[k]) for k in ("png","pdf")]) for e in entries])
 
 
-async def publish(args,call):
-    out,design,jobs = await anyio.to_thread.run_sync(prepare,args)
+async def publish(args,call,session=None):
+    args = deepcopy(args)
+    brief = args["quality_loop"]["paper"]
+    if not isinstance(brief, dict) or not isinstance(brief.get("request"),str):
+        raise ValueError("paper.request needs a research question")
+    if type(brief.get("memory",True)) is not bool or brief.get("design_review","local") not in ("local","sampling"):
+        raise ValueError("Use boolean memory and local or sampling design_review")
+    if "print" in brief and not isinstance(brief["print"],dict):
+        raise ValueError("Use a print settings object")
+    spec = publication.target({"dpi":args["quality_loop"].get("dpi",600), **brief["print"]}) if "print" in brief else None
+    design, paths, votes = await anyio.to_thread.run_sync(gallery.select,brief)
+    advice = {}
+    if brief.get("design_review") == "sampling":
+        if not paths or brief.get("board") is None:
+            raise ValueError("Reference sampling requires an analysis board and a reference image")
+        advice = await gallery.advise(session, paths[0], brief["request"])
+        design["advice"] = advice
+    if brief.get("board") is not None:
+        brief["board"] = publication.compose(brief,design,votes,advice)
+    out,design,jobs = await anyio.to_thread.run_sync(prepare,args,design)
     entries,images = [],[]
     for job in jobs:
         item = deepcopy(job)
         item["project_path"] = str(out/item["project_path"])
-        for spec in item["layers"]:
-            spec["path"] = str(out/spec["path"])
+        for layer in item["layers"]:
+            layer["path"] = str(out/layer["path"])
         content,data = await call("create_map_layout",item)
         images.extend(c for c in content if c.type=="image")
         if data.get("vision_review"):
@@ -313,7 +348,11 @@ async def publish(args,call):
                     job["map_statistics"]["chart_size"] = changes.pop("chart_size")
                 if changes:
                     job["quality_loop"].setdefault("visual_feedback",{}).update(changes)
-        entries.append(await anyio.to_thread.run_sync(record,out,job,data))
+        entry = await anyio.to_thread.run_sync(record,out,job,data)
+        if spec:
+            entry["preflight"] = await anyio.to_thread.run_sync(publication.preflight,out,entry,data,spec)
+            entry["review_required"] |= bool(entry["preflight"]["issues"])
+        entries.append(entry)
     save(out/"plan.json",dict(request=args["quality_loop"]["paper"]["request"],style=design,jobs=jobs))
-    result = await anyio.to_thread.run_sync(finish,out,design,entries,args["quality_loop"]["paper"]["request"])
+    result = await anyio.to_thread.run_sync(finish,out,design,entries,brief["request"],spec)
     return result,images

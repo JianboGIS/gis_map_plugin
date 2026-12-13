@@ -16,6 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+visual = ["opencv-python-headless>=4.8,<5"]
 dev = [
     "pytest>=8.0",
 ]

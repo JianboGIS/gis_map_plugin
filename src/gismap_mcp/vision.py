@@ -130,7 +130,8 @@ class VisionServer(FastMCP):
             if arguments.get("recipe") is not None:
                 raise ValueError("Choose either a single recipe or a paper request")
             from .paper import publish
-            result, images = await publish(arguments, self.call_tool)
+            sampling = isinstance(loop["paper"], dict) and loop["paper"].get("design_review") == "sampling"
+            result, images = await publish(arguments, self.call_tool, self.get_context().session if sampling else None)
             return [types.TextContent(type="text", text=json.dumps(result, ensure_ascii=False)), *images], result
         if not isinstance(loop, dict) or "vision" not in loop:
             return await super().call_tool(name, arguments)

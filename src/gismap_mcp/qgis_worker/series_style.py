@@ -34,7 +34,7 @@ def observe(layout, preset, report):
                 if isinstance(renderer, QgsPalettedRasterRenderer):
                     palettes[layer.name()] = [[c.value, c.label, c.color.name()] for c in renderer.classes()]
     legends = [m.get("legend", {}) for m in report["maps"]] + [report["legend"] or {}]
-    return dict(scale_distances=distances, family=report.get("font_family"), title_pt=report["typography"]["title_pt"],
+    return dict(grid_pt=preset.font("grid_pt", 6.5), scale_distances=distances, family=report.get("font_family"), title_pt=report["typography"]["title_pt"],
                 legend_pt=sorted({l["legend_pt"] for l in legends if l.get("legend_pt")}),
                 frame_mm=sorted(frames), scale_styles=[list(s) for s in sorted(scales)],
                 panels=[p["text"] for p in report["panel_labels"] if p.get("visible")],

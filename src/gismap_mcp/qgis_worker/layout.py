@@ -2315,7 +2315,7 @@ def build_layout(
                 # Avoid a crowded ring of percentages for many classes.
                 charts = ["donut"] if len(renderer.classes()) <= 6 else ["marginals"]
         if (not isinstance(charts, list) or not charts or any(
-                chart not in ("donut", "marginals", "bars", "profile") for chart in charts)
+                chart not in ("donut", "marginals", "bars", "profile", "board") for chart in charts)
                 or not isinstance(source, int) or not 0 <= source < len(layers)):
             raise LayoutError("Invalid statistics charts or layer index", code="INVALID_PARAMETER")
         if "marginals" in charts:
@@ -2324,6 +2324,8 @@ def build_layout(
                              margins_mm={**preset.margins_mm, "left": preset.margins_mm["left"] + 26},
                              title={**preset.title, "visible": True,
                                     "height_mm": original_title_height + 26})
+        if "board" in charts and not map_statistics.get("board"):
+            raise LayoutError("Provide analysis board settings", code="INVALID_PARAMETER")
     if smart:
         preset = replace(
             preset,
@@ -2405,7 +2407,7 @@ def build_layout(
         if adaptive:
             size, margin = _adaptive_sizes(rect, preset.north_arrow.get("fraction", .088))
             furniture = replace(preset, north_arrow={**preset.north_arrow, "size_mm": size, "margin_mm": margin},
-                                scale_bar={"max_fraction": .26, **preset.scale_bar})
+                                scale_bar={"max_fraction": .38 if rect["width_mm"] < 80 else .26, **preset.scale_bar})
         north = {"visible": False} if detail else _add_north_arrow(layout, map_item, furniture, rect)
         scale = _add_scale_bar(layout, map_item, furniture, rect)
         mask = (_map_occupancy(map_item, rect, leader_obstacles if index == 0 else None,
@@ -2457,7 +2459,8 @@ def build_layout(
             if adaptive and decoration is scale and item.unitsPerSegment() > 0:
                 # Test shorter round segments before moving the bar into the map centre.
                 original = item.unitsPerSegment()
-                for divisor in (1, 2, 4):
+                # On a narrow column halving the bar can merge its numeric labels.
+                for divisor in ((1,) if rect["width_mm"] < 80 else (1, 2, 4)):
                     item.setUnitsPerSegment(original/divisor)
                     minimum = item.minimumSize()
                     item.attemptResize(_size(minimum.width(), minimum.height()))
@@ -2646,6 +2649,10 @@ def build_layout(
 
     if "marginals" in charts:
         preset = replace(preset, title={**preset.title, "height_mm": original_title_height})
+
+    if "board" in charts:
+        from .board import draw
+        preset = draw(layout, preset, map_rects[0], summary, map_statistics["board"])
 
     title_text = title if title is not None else (preset.title or {}).get("text")
     title_report = {"visible": False}
@@ -3263,6 +3270,13 @@ def _create_layout(params, variant=None):
     if variant and preset:
         from .quality_loop import adjust
         preset = adjust(preset, variant)
+    if preset and (params.get("_print_width") or
+                   isinstance(params.get("map_statistics"), dict) and "board" in params["map_statistics"]):
+        from .board import reserve
+        try:
+            preset = reserve(preset, params.get("_print_width"), params.get("map_statistics"))
+        except ValueError as exc:
+            raise LayoutError(str(exc), code="INVALID_PARAMETER") from exc
     automatic = template_path is None and (params.get("preset") or params.get("layout_preset")) == "auto"
     journal = preset is not None and preset.category == "journal"
     if automatic or journal:
