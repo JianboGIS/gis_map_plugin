@@ -13,6 +13,30 @@ GISMap 让主流 AI 编程与对话客户端（Codex CLI、Claude Code/Desktop�
 
 ---
 
+## 成果图展示
+
+以下成果图均由 GISMap 无头 QGIS 3.44.15 引擎（`create_map_layout` + `export_map`）自动生成，同步输出可直接在 QGIS 中打开微调的 `.qgz` 工程与 `.qpt` 模板。
+
+**`v0.8.1` 复杂中文专题图（图内空域自动避让图例 + 23 个区县中文避让标注）**
+
+| 复杂中文专题制图（`v0.8.1` 图内图例） | 期刊级分类面积排行表与分布直方图（180 mm） |
+| :---: | :---: |
+| ![长株潭城市群休闲空间适宜性综合图](docs/assets/showcase_thematic_zh.png) | ![期刊级分类适宜性与统计图表](docs/assets/showcase_journal_stats_en.png) |
+| *Crameri Batlow 连续色带 + 道路网 + 23 个带白边中文区县标注，图例自动放置于左下空白且底边高于比例尺。* | *自动联动计算各分类面积（`km²`）与占比（`%`）横向条形图，并附指数分布直方图。* |
+
+**`v0.8.1` 多情景三联对比图（共用 Crameri Batlow `0–100` 统一色阶）**
+
+![多情景三联对比图](docs/assets/showcase_scenario_series.png)
+
+| 多尺度总览与局部放大详图（引线框选） | 专题地图 + 原生统计图表看板（散点回归 / 小提琴图 / 直方图） |
+| :---: | :---: |
+| ![多尺度总览与详图](docs/assets/showcase_multiscale_detail.png) | ![专题地图与统计图表看板](docs/assets/showcase_stats_board.png) |
+| *主图范围框 + 避障引线自动连接 `(b)` / `(c)` 局部放大面板，各面板自带独立比例尺（合成数据）。* | *同一排版内集成专题地图、线性回归散点图（`y=2x+1, R²=0.83`）、KDE 小提琴图与直方图（合成数据）。* |
+
+> *合规与演示说明：以上图像仅作制图管线技术展示；局部区域专题示范图未含完整国家底图，公开出版中国范围地图须严格使用标准底图并完成审图（`CHINA_MAP_COMPLIANCE`）；多尺度详图与统计看板示例基于合成数据生成。*
+
+---
+
 ## 核心特性
 
 - **17 个高内聚 MCP 工具，拒绝工具爆炸**：对外严格保持 17 个标准工具，同时提供 `search_qgis_algorithms` 与 `run_qgis_algorithm`（含 `gismap:analysis`、`gismap:workflow`、`gismap:batch`）承接全部长尾算法与多步流水线。

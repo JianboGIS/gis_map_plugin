@@ -13,6 +13,31 @@ GISMap lets AI assistants (Codex CLI, Claude Code/Desktop, Cursor, Antigravity, 
 
 ---
 
+## Showcase
+
+All figures below were generated end-to-end by GISMap's headless QGIS 3.44.15 worker (`create_map_layout` + `export_map`), preserving editable `.qgz` projects and `.qpt` layouts.
+
+**180 mm Journal Figure with Class Area Breakdown & Distribution Histogram**
+
+![Journal Suitability Map and Statistics](docs/assets/showcase_journal_stats_en.png)
+
+**Multi-Panel Scenario Plate with Shared Crameri Batlow Colorbar (`v0.8.1`)**
+
+![Three-Panel Scenario Comparison](docs/assets/showcase_scenario_series.png)
+
+| Complex Chinese Thematic Map (`v0.8.1` In-Frame Legend) | Multi-Scale Overview & Detail Insets (`b`, `c`) |
+| :---: | :---: |
+| ![Complex Chinese Thematic Map](docs/assets/showcase_thematic_zh.png) | ![Multi-Scale Overview and Detail Insets](docs/assets/showcase_multiscale_detail.png) |
+| *Crameri Batlow raster + 23 haloed Chinese county labels + automatic bottom-left in-frame legend tucked above the scale bar.* | *Synthetic overview paired with zoomed inset panels, callout leader lines, and per-panel scale bars.* |
+
+**Map + Native Statistical Plots Board (Scatter Regression, KDE Violin, Histogram)**
+
+![Map and Statistical Plots Board](docs/assets/showcase_stats_board.png)
+
+> *Note: Figures above are technical demonstrations of GISMap's cartography pipeline. Sub-provincial China thematic examples omit standard national boundaries and require standard basemaps and official map review (`CHINA_MAP_COMPLIANCE`) before public publication; the multi-scale and statistical-plot boards use synthetic data.*
+
+---
+
 ## Why GISMap
 
 - **17 MCP tools, zero tool explosion**: A focused 17-tool contract (`check_qgis_environment` through `export_map`), paired with `search_qgis_algorithms` and `run_qgis_algorithm` (`gismap:analysis`, `gismap:workflow`, `gismap:batch`) for long-tail algorithms and multi-step pipelines.
