@@ -8,7 +8,9 @@
 
 ```powershell
 $p=Get-Content output_demo/phase12/acceptance-20261214001146/isolated-path.txt
-.venv/Scripts/python scripts/phase125_install.py --wheels "$p/wheels" --release output_demo/phase125/release-0.8.1-verified --previous output_demo/phase125/release --source output_demo/czt_leisure_suitability --out output_demo/phase125/install --qgis "D:/Program Files/QGIS"
+$run = "output_demo/phase125/verify-$([guid]::NewGuid())"
+.venv/Scripts/python scripts/phase125_release.py --out "$run/release"
+.venv/Scripts/python scripts/phase125_install.py --wheels "$p/wheels" --release "$run/release" --previous output_demo/phase125/release --source output_demo/czt_leisure_suitability --out "$run/install" --qgis "D:/Program Files/QGIS"
 .venv/Scripts/python -m pytest -q tests/test_phase125_install.py tests/test_plugin_bundle.py tests/test_phase12_examples.py -k "not real and not desktop"
 ```
 
@@ -16,7 +18,19 @@ $p=Get-Content output_demo/phase12/acceptance-20261214001146/isolated-path.txt
 
 依据 output_demo/czt_leisure_suitability/CZT_休闲空间适宜性分析报告.md，市界来自阿里云 DataV GeoAtlas，已校正偏移并投影。只读 processed/vectors/czt_cities_proj.gpkg 计算 SHA-256 并复制，QGIS 只接触副本。用 buffer_layer 生成 500 米非融合缓冲。核验 SQLite 完整性、几何头、面类型、EPSG 和数量，未独立复算面积或拓扑。未使用 raw 或 results 目录数据。
 
-## 0.8.1 重构后验证（2026-12-14）
+## 0.8.1 提交 c28d1ff 复验（2026-12-14）
+
+构建提交为 `c28d1ffa45805805f5b52573372559773d4dd490`。证据根目录为 `output_demo/phase125/verify-c28d1ff-1797207591390/`，包及校验清单位于 `release/`，五阶段记录见 `install/20261214-081953-f1x1c3s9/report.json`。核对了实装包与清单的 SHA-256、wheel 和 sdist 的 README 正文及 wheel 内 Python 源码。
+
+| 文件 | SHA-256 |
+|---|---|
+| gismap_mcp-0.8.1-py3-none-any.whl | `3cf15a6fe93495bc91913baca27791b111d1e1a6e1d3e20c466acaec4dd099cb` |
+| gismap-mcp-0.8.1.tar.gz | `0318b3ddeab2b83297bf706b02a7bc46b14397a34b58824fffb48995d0972789` |
+| gismap-client-plugin-0.8.1.zip | `320baad413fc94d4a41e5c65a80fa55d4769c6e401722d062d53406bf7737d82` |
+
+wheel 和 sdist 分别首装，第三个环境使用 `output_demo/phase125/release/` 的 0.8.0 wheel，依次验证 0.8.0 → 0.8.1 → 0.8.0。五阶段均通过 pip check，返回 17 个工具及 QGIS 3.44.15。500 米缓冲均生成 3 个 EPSG:4526 多边形，几何 SHA-256 均为 `40dfa3adfcf113eb55552283ddd0a1860935b5787cb3bfc7c68d362b95716389`，源文件哈希未变。客户端 ZIP 仅核验归档。
+
+## 0.8.1 历史候选包（c28d1ff 之前）
 
 本机证据位于 `output_demo/hygiene-20261214010101/install/20261214-045505-88eh6_9e/report.json`。两个全新环境分别安装 wheel 和 sdist，第三个环境按 0.8.0 → 0.8.1 → 0.8.0 执行。五次均返回 17 个工具及 QGIS 3.44.15，500 米缓冲均得到 3 个要素，几何 SHA-256 一致，源文件哈希未变。客户端 ZIP 仅做归档检查。
 
