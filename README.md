@@ -351,8 +351,10 @@ protocol/transport (against a real loopback HTTP fake plugin), real QGIS
 integration (styling, layouts, exports, CJK, PDF fonts) and stdout cleanliness.
 The Phase 12 cases additionally assert input immutability, delivery QA/report
 contracts, ordered multi-page pagination and `layout_review`/`review_required`
-semantics. The final wheel build and the two release zips are produced separately
-by `scripts/phase12_release.py`.
+semantics. `scripts/phase125_release.py` builds the Windows 0.8.1 release set
+(wheel, sdist and client ZIP). For compatibility checks, `scripts/phase12_release.py`
+builds and validates all four artifacts, including the Desktop Bridge ZIP, and
+verifies the wheel and sdist in clean virtual environments over MCP stdio.
 
 ## Documentation map
 

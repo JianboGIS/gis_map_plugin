@@ -327,7 +327,7 @@ class HeadlessWorkerBackend(QGISBackend):
                     raise WorkerCrashed(
                         f"PyQGIS worker exited with code {code}",
                         details=_worker_failure_details(stderr),
-                    )
+                    ) from None
                 continue
             if payload is None:
                 process = self._process

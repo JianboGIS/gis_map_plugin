@@ -485,7 +485,7 @@ def _collect_review85_inputs(layout, items, results, *, legend_content_fn=None):
     map_uuid_to_id: dict[str, str] = {}
 
     # Pass 1: maps and insets first so parent_id links resolve deterministically.
-    for index, item in enumerate(items):
+    for item in items:
         if isinstance(item, QgsLayoutItemPage) or not isinstance(
             item, QgsLayoutItemMap
         ):

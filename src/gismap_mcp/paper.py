@@ -353,7 +353,7 @@ def consistency(entries, out=None):
         style = entry.get("style", {})
         distances[entry["project"]] = style.get("scale_distances", [])
 
-        def flag(key):
+        def flag(key, entry=entry):
             issues.append(dict(project=entry["project"], field=key))
             entry["review_required"] = True
         if not style:

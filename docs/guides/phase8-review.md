@@ -1,4 +1,4 @@
-﻿# Phase 8 视觉复核
+# Phase 8 视觉复核
 
 在 create_map_layout 的原始参数中加入以下设置，获取本机预览和待核对项。
 

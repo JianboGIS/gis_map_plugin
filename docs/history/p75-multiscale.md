@@ -1,4 +1,4 @@
-﻿# Phase 7.5 多尺度布局
+# Phase 7.5 多尺度布局
 
 在 create_map_layout 中使用已有的 layers 和 locator 参数。以下索引从 0 开始，坐标使用主图 CRS。无需在线底图。
 

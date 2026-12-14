@@ -1,4 +1,4 @@
-﻿# Editable map statistics
+# Editable map statistics
 
 Use a single smart layout and a paletted raster in the map CRS. Both need the
 same projection in metres. The worker counts valid cell centres inside the map
@@ -65,7 +65,7 @@ labels for each. These series are independent of the map extent.
 | time | Strictly increasing numeric `x` and corresponding `y` values. Optional interval as above |
 | box | `groups` maps up to five short names to raw sample arrays. Whiskers are minimum and maximum. Boxes show the quartiles and median |
 
-See [plot statistics and validation](p75-plots.md) for numerical conventions.
+See [plot statistics and validation](history/p75-plots.md) for numerical conventions.
 The QGIS project contains editable shapes, lines, and labels. Inspect
 `layout.map_statistics.sections` for panel geometry and plot data.
 Run `scripts/phase7_boards.py` with the CZT results directory as its argument

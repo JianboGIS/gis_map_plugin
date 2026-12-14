@@ -50,4 +50,4 @@ line-length = 88
 extend-exclude = ["output_demo", "acl-recovery", "cetacean", "sevengill", "sockeye", ".phase12_scratch*"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W"]
+select = ["E", "F", "W", "B007", "B023", "B904"]

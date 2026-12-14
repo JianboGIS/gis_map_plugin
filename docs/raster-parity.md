@@ -1,4 +1,4 @@
-﻿# Raster acceleration and parity checks
+# Raster acceleration and parity checks
 
 Run the following command from the repository root in the development environment with QGIS installed.
 

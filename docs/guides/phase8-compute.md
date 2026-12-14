@@ -1,4 +1,4 @@
-﻿# Phase 8 计算模块
+# Phase 8 计算模块
 
 原有调用仍可使用 `gismap_mcp.qgis_worker.turbo`。新代码可按职责直接导入下表中的模块。各模块在函数内部加载科学计算和 GIS 依赖，导入时无需初始化 QGIS 或连接数据源。
 
@@ -17,7 +17,7 @@
 
 数组表达式的参数只能用作输入。多出的参数可能被 NumPy 解释为目标数组，因此求值器会在函数调用前拒绝参数数量不匹配的表达式。条件表达式可写为 `where("dem@1" > 0, "dem@1", 0)`。不支持的 QGIS 语法仍交由原生算法处理。
 
-在项目虚拟环境中运行以下命令。第一组检查不依赖 PyQGIS。第二组在本机 QGIS 中检查实际输出，详见[栅格差分验证](raster-parity.md)。
+在项目虚拟环境中运行以下命令。第一组检查不依赖 PyQGIS。第二组在本机 QGIS 中检查实际输出，详见[栅格差分验证](../raster-parity.md)。
 
 ```sh
 python -m pytest -q tests/test_compute_modules.py

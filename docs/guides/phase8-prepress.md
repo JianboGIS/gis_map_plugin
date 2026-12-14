@@ -1,4 +1,4 @@
-﻿# Phase 8 印前检查
+# Phase 8 印前检查
 
 设置 `quality_loop.paper.print` 后，论文包会在 `preflight.json` 中保存各图的 PDF 检测记录和校样路径。建议同时核对最终印刷尺寸下的字形、细线和图例。
 
