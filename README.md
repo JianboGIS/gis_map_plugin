@@ -1,173 +1,49 @@
 # GISMap
 
-**Version 0.8.1** | 17 MCP tools | Windows x64 | QGIS 3.44.15
+**Version 0.8.1** | [简体中文](README_zh.md) | 17 MCP tools | Windows x64 · QGIS 3.44.15 (Verified) | MIT License
 
-GISMap runs spatial analysis and builds editable print layouts through a local QGIS worker.
-See the [release guide](docs/phase12-release.md) and [Windows acceptance record](docs/phase125-acceptance.md).
+**Publication-grade spatial analysis and journal cartography for QGIS, exposed through the Model Context Protocol (MCP).**
 
-New to GISMap? Read the [Chinese Phase 12 operator guide](docs/phase12-guide.md)
-for installation, upgrade/rollback, environment diagnosis, client onboarding and
-a three-case reproducibility library. To validate a machine end to end, run
-`python scripts/phase12_examples.py --cases all`; it generates clearly labelled
-synthetic fixtures, drives the public 17 tools through the real local QGIS and
-writes a machine-readable `phase12_report.json`.
+GISMap lets AI assistants (Codex CLI, Claude Code/Desktop, Cursor, Antigravity, DSH) drive a real local **QGIS / PyQGIS** engine over stdio MCP—running Processing algorithms, building editable `.qgz` projects and `.qpt` print templates, and exporting print-ready PNG, TIFF, PDF, and SVG figures at journal column widths and DPI.
 
-Try the [synthetic map API example, PDF report and verification checklist](docs/synthetic-maps.md)
-with a local QGIS installation and no external datasets.
-
-For editable journal figures, see [statistical plots](docs/history/p75-plots.md),
-[locator and detail maps](docs/history/p75-multiscale.md) and the
-[offline print verification examples](docs/history/p75-benchmark.md).
-
-See [reference matching](docs/guides/phase8-reference.md), [visual review](docs/guides/phase8-review.md),
-[print checks](docs/guides/phase8-prepress.md), [raster and cache limits](docs/history/p78-engine.md)
-and [QGIS benchmarks](docs/history/p78-benchmark.md).
-
-Publication-grade GIS analysis and journal cartography for **QGIS**, exposed
-through the Model Context Protocol (MCP). GISMap runs real QGIS Processing
-algorithms headlessly (PyQGIS worker, qgis_process), writes editable .qgz
-projects and .qpt templates, and exports print-ready PNG/TIFF/PDF/SVG at
-journal column widths and DPI.
-
-- **17 MCP tools** (15-25 budget), no per-algorithm tool explosion.
-- **Real QGIS**, not a mock: every analysis and export runs in a separate
-  PyQGIS worker process with clean stdout framing.
-- **Dual execution mode**: headless by default; `GISMAP_BACKEND=auto` can drive
-  an open QGIS Desktop window through the loopback Desktop Bridge plugin, with
-  the same 17 tools and result shapes.
-- **Selectable skills**: six domain SOPs that teach the agent the right
-  sequence, journal numbers and visual review loop.
-- **Multi-client**: Antigravity, Codex CLI, DSH, Claude Desktop/Code, Cursor.
+> **v0.8.1 Release Scope (Windows Verified)**
+> Version **0.8.1** has been verified end-to-end on **Windows 11 x64** (`CPython 3.12.14`) against **QGIS 3.44.15-Solothurn** (`GDAL 3.13.3`, `PROJ 9.8`) in **headless mode**. Support for macOS, Linux, additional QGIS versions, and live QGIS Desktop Bridge GUI integration is planned for follow-up updates.
+>
+> Release evidence: [Windows Acceptance Record](docs/phase125-acceptance.md) · [Install & Rollback Report](docs/phase125-install.md) · [Release Build Guide](docs/phase12-release.md) · [Chinese Operator Guide](docs/phase12-guide.md)
 
 ---
 
-## Quick start
+## Why GISMap
 
-### 1. Install the MCP server
-
-From your checkout, create a virtual environment and install GISMap.
-
-```bash
-# macOS and Linux
-python3 -m venv .venv
-.venv/bin/python -m pip install -e ".[dev]"
-```
-
-```powershell
-# Windows
-python -m venv .venv
-.venv/Scripts/python.exe -m pip install -e ".[dev]"
-```
-
-GISMap auto-detects standard QGIS installations. QGIS 3.28 or newer is required.
-
-- **Windows**. Install QGIS Desktop or OSGeo4W. Point `GISMAP_QGIS_ROOT` at the installation root if automatic discovery misses it.
-- **macOS**. Install `QGIS-LTR.app` or `QGIS.app` in `/Applications`. For a custom location, set `GISMAP_QGIS_ROOT` to the full app bundle path.
-- **Linux**. On Debian or Ubuntu, run `sudo apt install qgis python3-qgis fonts-noto-cjk`. This installs PyQGIS under `/usr`, where GISMap looks for it automatically. For QGIS installed with Conda (conda-forge), set `GISMAP_QGIS_ROOT` to the QGIS environment prefix.
-
-### 2. Verify
-
-Start the server with `<repo>/.venv/Scripts/gismap-mcp.exe` on Windows or
-`<repo>/.venv/bin/gismap-mcp` on macOS and Linux. Replace `<repo>` with the
-absolute checkout path. Use `gismap-mcp` directly if it is on the client's PATH.
-The server speaks stdio MCP. Ask your client to call
-`check_qgis_environment`; it returns the QGIS/GDAL/PROJ versions, Processing
-algorithm count and CJK font status.
-
-### 3. Point your AI client at it
-
-See [docs/client-setup.md](docs/client-setup.md) for copy-paste snippets for
-Antigravity, Codex CLI, DSH, Claude Desktop / Claude Code and Cursor.
-
-### 4. Optional: drive an open QGIS window
-
-Install and enable the companion **GISMap Desktop Bridge** plugin in QGIS, then
-add `GISMAP_BACKEND=auto` to the MCP client environment and restart it. The
-server discovers the plugin through `~/.gismap/bridge.json`, uses the live
-project and canvas while QGIS is open, and falls back to the headless worker
-when it is not. Use `GISMAP_BACKEND=desktop` to require the bridge instead.
-See the [plugin setup guide](qgis_desktop_plugin/README.md) for Windows, macOS,
-and Linux installation, and [docs/desktop-bridge.md](docs/desktop-bridge.md)
-for the protocol and security model.
-
-### 5. Render the demo gallery
-
-```bash
-python scripts/render_journal_gallery.py --out-dir output_demo/gallery
-```
-
-Run this with your virtual environment active. It produces
-`elsevier_double_dem_cities`, `elsevier_compare_2x1` and
-`cn_journal_double` as PNG + PDF + `.qgz` + `.qpt`.
-
-### 6. Run the reproducible case library
-
-```bash
-python scripts/phase12_examples.py --cases all --dpi 150
-```
-
-This creates a fresh `output_demo/phase12_examples/run_NNN` directory with
-synthetic GeoJSON/GeoTIFF inputs, then runs environment diagnosis, plan-only
-analysis, real execution + QA + Chinese report, and a five-panel two-page batch
-map. Use `--make-map` to add the Phase 11 publication map, `--fixtures-only` to
-generate data without rendering, or `--cases plan` for a fast first check. Every
-case is validated through the public MCP tool surface and summarised in
-`phase12_report.json`; see the [case library walkthrough](docs/phase12-guide.md#5-案例库).
-
-GitHub Actions runs unit, contract, and desktop bridge tests on Windows, macOS,
-and Ubuntu with Python 3.10 and 3.12. Separate jobs check the installed wheel and
-run the integration suite against QGIS on Ubuntu.
+- **17 MCP tools, zero tool explosion**: A focused 17-tool contract (`check_qgis_environment` through `export_map`), paired with `search_qgis_algorithms` and `run_qgis_algorithm` (`gismap:analysis`, `gismap:workflow`, `gismap:batch`) for long-tail algorithms and multi-step pipelines.
+- **Real PyQGIS in an isolated worker**: The MCP server stays inside a standard Python `.venv`, while PyQGIS runs in QGIS's own Python process (`QT_QPA_PLATFORM=offscreen`) with duplicated-fd JSON-RPC framing so Qt/GDAL output never corrupts MCP stdio.
+- **Safety rails by default**: Inputs are never overwritten (`OUTPUT_OVERLAPS_INPUT`), metric buffers/KDE reject geographic CRS unless `auto_reproject=True` (with CGCS2000 3°/6° Gauss-Kruger zone recommendation in China), invalid geometries are auto-repaired, and `.qgz` projects store relative datasources.
+- **Publication cartography + automated review**: 23 built-in palettes (including 6 Crameri CVD-safe ramps), 34 journal & comparison presets, selectable-text CJK PDFs, and page-space `layout_review` collision/overflow checks with bounded auto-repair.
+- **6 domain Skills + client bundles**: Ready-to-use SOPs and rules under `plugin/` so AI clients apply consistent spatial analysis and journal styling conventions out of the box.
 
 ---
 
-## The 17 MCP tools
+## Productized Capabilities (Phase 8.5 – Phase 11)
 
-| # | Tool | What it does |
-| --- | --- | --- |
-| 1 | `check_qgis_environment` | QGIS/GDAL/PROJ versions, Processing providers, CJK fonts. |
-| 2 | `inspect_layer` | Read-only metadata: type, geometry, fields, sample rows, bbox, CRS, invalid geometry count, encoding. |
-| 3 | `reproject_layer` | Vector/raster reprojection; `auto_cgcs2000` picks the 3/6-degree Gauss-Kruger zone. |
-| 4 | `fix_geometries` | Repair invalid geometries with `native:fixgeometries`; reports before/after counts. |
-| 5 | `buffer_layer` | Metric buffer with CRS guard and `auto_reproject`; optional dissolve. |
-| 6 | `clip_layer` | Vector or raster clip with automatic mask CRS alignment and geometry repair. |
-| 7 | `overlay_layers` | Intersection, union, difference, dissolve. |
-| 8 | `spatial_join` | Join attributes by location with selectable predicate. |
-| 9 | `kernel_density` | KDE in metres with CRS guard. |
-| 10 | `zonal_statistics` | Raster statistics inside polygons (count/sum/mean/median/std/min/max/...). |
-| 11 | `raster_calculator` | Raster algebra with named layers. |
-| 12 | `search_qgis_algorithms` | Search the Processing registry, optionally with full parameter schema. |
-| 13 | `run_qgis_algorithm` | Generic long-tail fallback for any Processing algorithm; also `gismap:analysis` (plan/execute/QA), `gismap:workflow` and `gismap:batch`. |
-| 14 | `list_cartography_presets` | Palettes, layout presets and `.qpt` templates (built-in + user). |
-| 15 | `style_layer` | Single/categorized/graduated/heatmap/raster pseudocolor styling, CJK labels, `.qml` output. |
-| 16 | `create_map_layout` | `.qgz` + `.qpt` with title, legend, north arrow, scale bar, graticule, panel labels, adaptive `auto` layouts, multi-panel plates, paper batches and compliance notice. |
-| 17 | `export_map` | PNG/TIFF/PDF/SVG with blank-page, page-overflow and `layout_review` diagnostics. |
+All new capabilities since `0.7.x` live cleanly behind the original **17 MCP tools** without breaking the MCP schema:
 
-Safety rails baked into the tools: outputs never overwrite inputs, analysis
-outputs are written to a new path, geographic CRS buffers/KDE are rejected unless
-`auto_reproject=True`, and every operation returns structured errors.
+| Phase | Capability | Public Entry & Output |
+| :--- | :--- | :--- |
+| **Phase 8.5** | Page-space `layout_review` (collisions, overflow, missing labels) with up to 2 regression-guarded layout repairs | `create_map_layout`, `export_map` (`layout_review`, `review_required`) |
+| **Phase 9.0** | Adaptive `preset="auto"` layout geometry, legend placement & title wrapping; 0.8.1 places single-map legends inside clear frame space before reserving a side column | `create_map_layout(..., preset="auto")` |
+| **Phase 9.5** | Offline reference-image layout measurement with confidence gating (`low_confidence` / `ambiguous` fallback) | `quality_loop.reference_layout`, `design`, `visual_feedback` |
+| **Phase 10** | 2/3/4/6-panel journal plates and deterministic multi-page paper batches with continuous panel letters and shared scales | `quality_loop.paper`, `panel_layers`, `manifest.json`, `consistency.json` |
+| **Phase 11** | Goal-based bilingual spatial analysis (`plan` -> `execute` -> measured `QA` -> Chinese report/audit -> optional publication map) | `run_qgis_algorithm(algorithm_id="gismap:analysis")` |
 
----
+### Example: Goal-based spatial analysis (`gismap:analysis`)
 
-## Productized analysis, layout and delivery (Phases 8.5-11)
-
-The 17-tool surface is unchanged; these phases add deterministic, measured
-behaviour behind the existing tools.
-
-| Phase | What became productized | Where to see it |
-| --- | --- | --- |
-| 8.5 | Page-space `layout_review` (collisions, overflow, missing labels) with at most two regression-guarded layout-only repairs. | `create_map_layout`, `export_map` responses; `review_required`. |
-| 9.0 | Adaptive `preset="auto"` planning from data aspect and legend density; explicit `design` / `reference_layout` / template locks always win. | `create_map_layout(..., preset="auto")`. |
-| 9.5 | Reference-image measurement with confidence and `low_confidence` / `ambiguous` fallback; only supported keys migrate. | `quality_loop.reference_layout`, `design`, `visual_feedback`. |
-| 10 | 2/3/4/6-panel plates plus deterministic multi-page paper series with continuous letters, per-group ranges and `manifest.json` / `consistency.json`. | `quality_loop.paper`, `panel_layers`, `map_statistics`. |
-| 11 | `gismap:analysis` plan → execute → measured QA → Chinese report/audit → optional publication map, with immutable inputs. | `run_qgis_algorithm(algorithm_id="gismap:analysis")`. |
-
-Phase 11 in one request (plan-only is the same call with `execute=false`):
+Pass `"execute": false` for a zero-disk plan preview, or run directly inside a fresh, empty absolute `output_dir`:
 
 ```json
 {
   "algorithm_id": "gismap:analysis",
   "parameters": {
-    "request": "对点做1000米缓冲区并裁剪到研究区多边形内",
+    "request": "Buffer points by 1000 m and clip to the study area",
     "inputs": ["D:/data/points.geojson", "D:/data/study.geojson"],
     "output_dir": "D:/work/analysis_run_001",
     "make_map": true
@@ -175,73 +51,165 @@ Phase 11 in one request (plan-only is the same call with `execute=false`):
 }
 ```
 
-`output_dir` must exist, be absolute and be empty. The delivery returns
-`quality.verdict` (`pass` / `pass_with_warnings` / `review_required` / `fail`),
-measured check counts, `analysis_report.md` and `analysis_audit.json`. A China
-extent keeps the `CHINA_MAP_COMPLIANCE` notice and may set `review_required`
-through map review even when every numeric QA check passed.
+`gismap:analysis` verifies that `output_dir` exists, is absolute, and is empty; checks input immutability; enforces metric CRS; and writes `analysis_report.md`, `analysis_audit.json`, `quality.verdict`, and an optional editable `.qgz` map. Any China extent preserves the `CHINA_MAP_COMPLIANCE` notice and marks `review_required=true` for manual map compliance review.
 
 ---
 
-## Six selectable skills
+## Quick Start (Windows x64)
 
-Skills live in `plugin/skills/` and are declared in `plugin/plugin.json`. Load
-the one that matches the task (or let the client choose from the description):
+**Prerequisites**:
+- Windows 11 / 10 x64 with **Python 3.10+** (verified on **CPython 3.12.14**)
+- **QGIS 3.28+** installed locally (verified on **QGIS 3.44.15-Solothurn**). Do **not** `pip install qgis` into your project `.venv`, and do **not** install GISMap into QGIS's bundled Python.
 
-| Skill | Use it for |
-| --- | --- |
-| `gis-spatial-analysis` | Inspect -> CRS guard -> auto-fix -> process -> verify SOP for buffers, clips, overlays, joins, KDE, zonal stats, raster algebra. |
-| `gis-cartography-layout` | General thematic cartography, user presets (`~/.gismap/presets/`, `GISMAP_PRESETS_DIR`), `.qpt` reuse, export workflow. |
-| `gis-journal-nature-science` | Nature 89/120/183 mm and Science 57/121/184 mm, 5-7 pt sans-serif, lowercase `a,b` vs uppercase `A,B`, editable vector PDF. |
-| `gis-journal-elsevier-agu` | Elsevier RSE/ISPRS/LUP 90/140/190 mm, AGU GRL/JGR/WRR 95/190 mm, Crameri Scientific Colour Maps, spatiotemporal plates. |
-| `gis-china-standards` | Chinese core journals and surveying standards: CGCS2000 3/6-degree zones, 80/165 mm, CJK, GB18030 SHP, standard basemap and map review. |
-| `gis-multimodal-critique` | Export PNG -> vision inspection -> seven visual criteria -> iterate until all pass. |
+### 1. Install the MCP server
 
-Always-on rules for any skill are in `plugin/rules/AGENTS.md`.
+**Option A — Install from the 0.8.1 release wheel (recommended for users):**
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install gismap_mcp-0.8.1-py3-none-any.whl
+.venv\Scripts\python.exe -c "import importlib.metadata as m; print(m.version('gismap-mcp'))"
+```
+
+**Option B — Editable install from a local git checkout (for contributors):**
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -e ".[dev]"
+```
+
+GISMap auto-detects standard Windows QGIS and OSGeo4W installations. If QGIS is in a custom directory, set `GISMAP_QGIS_ROOT` to the installation root (or `bin` / `apps\qgis-ltr`).
+
+> **macOS / Linux note**: Cross-platform `qgis_env` discovery and CI support exist in the codebase, and `python3 -m venv .venv && .venv/bin/python -m pip install -e ".[dev]"` follows the same pattern, though 0.8.1 release testing was scoped exclusively to Windows x64 + QGIS 3.44.15.
+
+### 2. Verify the local QGIS environment
+
+Check that the MCP server binary starts cleanly (`<repo>\.venv\Scripts\gismap-mcp.exe`) and verify QGIS discovery:
+
+```powershell
+.venv\Scripts\python.exe -c "from gismap_mcp.qgis_env import find_qgis; print(find_qgis())"
+```
+
+When connected from an AI client, ask it to call `check_qgis_environment` first. On a healthy Windows + QGIS 3.44.15 setup it reports `qgis_version`, `gdal_version`, `proj_version`, `440` Processing algorithms, `chinese_fonts_available=true` (`Microsoft YaHei`, `SimHei`, `SimSun`), and `health.status="ok"` (`16/16` checks passed).
+
+### 3. Connect your AI client
+
+Point your client at the virtual environment's `gismap-mcp.exe` (keep `PYTHONUTF8=1` so CJK paths and labels stay intact):
+
+```json
+{
+  "mcpServers": {
+    "gismap": {
+      "command": "<repo>/.venv/Scripts/gismap-mcp.exe",
+      "args": [],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8"
+      }
+    }
+  }
+}
+```
+
+First-time QGIS worker startup initializes PyQGIS and Qt offscreen, so clients with strict startup timeouts (such as Codex CLI) should set `startup_timeout_sec = 60` or higher. Full copy-paste configs for **Codex CLI, Claude Code, Claude Desktop, Cursor, Antigravity, and DSH**, plus upgrade/rollback procedures, are in [docs/client-setup.md](docs/client-setup.md).
+
+### 4. Run the reproducible case library & demo gallery
+
+Run the self-contained synthetic validation suite through the real public 17-tool MCP interface (requires no external data):
+
+```powershell
+.venv\Scripts\python.exe scripts/phase12_examples.py --cases all --dpi 150
+```
+
+This creates a fresh `output_demo/phase12_examples/run_NNN/` directory and runs `env` (environment + read-only client audit), `plan` (`execute=false`), `analysis` (execution + QA + Chinese report/audit; add `--make-map` for a publication map), and `batch` (5-period synthetic NDVI -> 2 paginated pages with continuous `(a)`–`(e)` labels). See [docs/phase12-guide.md](docs/phase12-guide.md#5-案例库) for details.
+
+To render the journal demo gallery (`elsevier_double_dem_cities`, `elsevier_compare_2x1`, `cn_journal_double`) or run the synthetic map checklist:
+
+```powershell
+.venv\Scripts\python.exe scripts/render_journal_gallery.py --out-dir output_demo/gallery
+```
+
+### 5. Optional: Desktop-Live mode (preview / deferred)
+
+| `GISMAP_BACKEND` | Backend | Behaviour |
+| :--- | :--- | :--- |
+| `headless` *(default)* | Private PyQGIS worker | No QGIS window required; verified in `0.8.1`. |
+| `auto` | Bridge first, worker fallback | Uses an open QGIS Desktop plugin when running, otherwise falls back to headless. |
+| `desktop` / `desktop-live` | Open QGIS + plugin | Requires the Desktop Bridge plugin; fails with `BRIDGE_*` if QGIS is closed. |
+
+> Note: Live QGIS Desktop Bridge GUI runs were deferred for the 0.8.1 Windows headless release (`gismap-desktop-bridge-0.1.0.zip` remains available via the compatibility builder). See [docs/desktop-bridge.md](docs/desktop-bridge.md) and [qgis_desktop_plugin/README.md](qgis_desktop_plugin/README.md).
 
 ---
 
-## Palettes
+## The 17 MCP Tools
 
-Built-ins include the 14 original ramps plus the Fabio Crameri Scientific
-Colour Maps and a qualitative land-use palette:
-
-| Palette | Kind | Typical use |
-| --- | --- | --- |
-| `crameri_batlow` | sequential | universal rainbow replacement, DEM/elevation |
-| `crameri_roma` | diverging | anomalies, topography-bathymetry |
-| `crameri_vik` | diverging | blue-white-red change maps |
-| `crameri_lajolla` | sequential | warm density/heat |
-| `crameri_oslo` | sequential | ocean/elevation blues |
-| `crameri_bamako` | sequential | vegetation/terrain |
-| `lulc_standard` | qualitative | land use / land cover classes |
-
-All Crameri ramps are 17-stop, perceptually uniform and CVD-safe. Use them by
-name in `style_layer` (`"palette": "crameri_batlow"`).
+| # | Tool | Purpose |
+| ---: | :--- | :--- |
+| 1 | `check_qgis_environment` | QGIS/GDAL/PROJ versions, Processing providers, CJK fonts, runtime diagnostics (`16` checks). |
+| 2 | `inspect_layer` | Read-only vector/raster metadata: geometry/bands, fields, up to 5 sample rows, bbox, CRS, invalid geometry count, encoding, CGCS2000 zone hint. |
+| 3 | `reproject_layer` | Vector/raster reprojection; `auto_cgcs2000` selects the 3°/6° Gauss-Kruger zone. |
+| 4 | `fix_geometries` | Repair invalid geometries with `native:fixgeometries`; reports before/after counts. |
+| 5 | `buffer_layer` | Metric buffer with geographic CRS guard and `auto_reproject`; optional dissolve. |
+| 6 | `clip_layer` | Vector or raster clip with automatic mask CRS alignment and geometry repair. |
+| 7 | `overlay_layers` | Vector `intersection`, `union`, `difference`, and `dissolve`. |
+| 8 | `spatial_join` | Join attributes by location with selectable geometric predicates. |
+| 9 | `kernel_density` | Metric kernel density estimation (KDE) with geographic CRS guard. |
+| 10 | `zonal_statistics` | Raster statistics inside polygons (`count`, `sum`, `mean`, `median`, `std`, `min`, `max`, ...). |
+| 11 | `raster_calculator` | Vectorized / QGIS raster algebra with named input bands. |
+| 12 | `search_qgis_algorithms` | Search the local Processing registry (plus `gismap:analysis`, `gismap:workflow`, `gismap:batch`) and inspect parameter schemas. |
+| 13 | `run_qgis_algorithm` | Execute any QGIS Processing algorithm, or run `gismap:analysis`, `gismap:workflow` (parallel RAM DAG), `gismap:batch`, and `gismap:preferences`. |
+| 14 | `list_cartography_presets` | Inspect built-in and user palettes, layout presets, `.qpt` templates, recipes, and saved preferences. |
+| 15 | `style_layer` | Single, categorized, graduated, heatmap, pseudocolor, paletted, and RGB styling with CJK labels and `.qml` output. |
+| 16 | `create_map_layout` | Build editable `.qgz` + `.qpt` layouts (legend, north arrow, scale bar, graticule, adaptive `auto`, multi-panel/multi-page, `layout_review`). |
+| 17 | `export_map` | Export PNG/TIFF/PDF/SVG at target DPI with selectable PDF text, pixel/ink/overflow diagnostics, and `layout_review`. |
 
 ---
 
-## Layout presets
+## Six Selectable Domain Skills
 
-| Family | Presets | Widths | DPI |
-| --- | --- | --- | --- |
-| Generic | `standard_a4_landscape`, `standard_a4_portrait`, `compare_2x1`, `compare_2x2` | 297x210 / 210x297 mm | 300 |
-| Nature | `nature_single`, `nature_1_5col`, `nature_double` | 89 / 120 / 183 mm | 300, 600 |
-| Science | `science_single`, `science_double` | 55 / 120 mm | 300, 600 |
-| IEEE | `ieee_single`, `ieee_double` | 88.9 / 181.9 mm | 300 |
-| Elsevier | `elsevier_single`, `elsevier_1_5col`, `elsevier_double`, `elsevier_compare_2x1` | 90 / 140 / 190 mm | 300, 500 |
-| AGU | `agu_single`, `agu_double`, `agu_compare_2x2` | 95 / 190 mm | 300, 600 |
-| Chinese core | `cn_journal_single`, `cn_journal_double`, `cn_journal_compare_2x1` | 80 / 165 mm | 300, 600 |
+Client bundle assets live in `plugin/` (manifest in [plugin/plugin.json](plugin/plugin.json) and always-on rules in [plugin/rules/AGENTS.md](plugin/rules/AGENTS.md)):
 
-Multi-panel presets render bold top-left panel badges (`a,b`; `a,b,c,d`;
-`(a),(b)`) with a translucent white background. Override at call time:
-`panel_labels=["A", "B"]` or `panel_labels="A,B"`.
+| Skill | Focus |
+| :--- | :--- |
+| `gis-spatial-analysis` | `Inspect -> CRS guard -> auto-fix -> process -> verify` SOP and `gismap:analysis` workflow rules. |
+| `gis-cartography-layout` | General thematic cartography, user presets (`~/.gismap/presets/`, `GISMAP_PRESETS_DIR`), `.qpt` reuse, `layout_review`. |
+| `gis-journal-nature-science` | Nature (`89 / 120 / 183 mm`) and Science widths, `5–7 pt` sans-serif typography, lowercase/uppercase panel badges, vector PDF. |
+| `gis-journal-elsevier-agu` | Elsevier (`90 / 140 / 190 mm`), AGU (`95 / 190 mm`), Crameri Scientific Colour Maps, spatiotemporal plates. |
+| `gis-china-standards` | Chinese core journals (`80 / 165 mm`), CGCS2000 3°/6° zones, CJK fonts, GB18030 Shapefiles, `CHINA_MAP_COMPLIANCE`. |
+| `gis-multimodal-critique` | Export PNG -> vision inspection -> 7 visual criteria -> bounded iteration until pass. |
 
-Each panel can also draw its own layers (e.g. a palette comparison). Tag a
-layer object with `panel=0` / `panel="a"` (or a list for shared panels), or pass
-an exact per-panel mapping `panel_layers=[[0], [1]]` (indices, names or path
-stems). Panels call `setKeepLayerSet(True)` so they never fall back to the
-whole project layer set:
+---
+
+## Cartography: Palettes, Journal Presets & Custom User Presets
+
+### Scientific Colour Maps & Built-in Palettes (`23` total)
+
+Built-ins include `viridis`, `cividis`, `plasma`, `magma`, `inferno`, `okabe_ito`, ColorBrewer ramps, relief/terrain ramps, `lulc_standard`, and six 17-stop perceptually uniform **Fabio Crameri Scientific Colour Maps**:
+
+| Palette | Kind | Typical Use |
+| :--- | :--- | :--- |
+| `crameri_batlow` | sequential | Universal rainbow replacement, DEM / elevation |
+| `crameri_roma` | diverging | Anomalies, topography–bathymetry |
+| `crameri_vik` | diverging | Blue–white–red change detection maps |
+| `crameri_lajolla` | sequential | Warm density / intensity |
+| `crameri_oslo` | sequential | Ocean / blue elevation gradients |
+| `crameri_bamako` | sequential | Vegetation / terrain |
+| `lulc_standard` | qualitative | Land use / land cover classes |
+
+### Built-in Layout Presets (`34` total)
+
+| Family | Key Presets | Widths (mm) | DPI |
+| :--- | :--- | :--- | :--- |
+| **Generic** | `standard_a4_landscape`, `standard_a4_portrait`, `compare_2x1`, `compare_2x2` | `297` / `210` | `300` |
+| **Nature** | `nature_single`, `nature_1_5col`, `nature_double` | `89` / `120` / `183` | `300`, `600` |
+| **Science** | `science_single`, `science_double` | `55` / `120` | `300`, `600` |
+| **IEEE** | `ieee_single`, `ieee_double` | `88.9` / `181.9` | `300` |
+| **Elsevier** | `elsevier_single`, `elsevier_1_5col`, `elsevier_double`, `elsevier_compare_2x1`, `elsevier_compare_2x1_portrait` | `90` / `140` / `190` | `300`, `500` |
+| **AGU** | `agu_single`, `agu_double`, `agu_compare_2x2` | `95` / `190` | `300`, `600` |
+| **Chinese core** | `cn_journal_single`, `cn_journal_double`, `cn_journal_double_portrait`, `cn_journal_compare_2x1`, `cn_journal_compare_2x1_portrait` | `80` / `165` | `300`, `600` |
+| **Auto / Atlas** | `journal_compact`, `journal_study_area`, `journal_series_2/3/4/6`, `journal_statistics`, `atlas_detail_2`, `atlas_compare_2x2` | `89`–`182` | `600` / auto |
+
+Each panel supports independent layer assignment via `panel=0` / `panel="a"` or `panel_layers=[[0], [1]]` (with `setKeepLayerSet(True)` so panels never fall back to the full project layer set):
 
 ```python
 create_map_layout(
@@ -254,121 +222,72 @@ create_map_layout(
 )
 ```
 
----
+### Custom User Presets
 
-## Custom user presets
-
-GISMap merges built-in presets with a user directory, resolved from
-`GISMAP_PRESETS_DIR` first, then `~/.gismap/presets`. Same-name entries win.
+User presets are merged from `GISMAP_PRESETS_DIR` (checked first) or `~/.gismap/presets/` (same-name entries override built-ins):
 
 ```text
 ~/.gismap/presets/
   palettes.json          # {"palettes": {"my_ramp": {...}}}
   layout_presets.json    # {"presets": {"lab_a3": {...}}}
-  my_lab.qpt             # reusable QGIS print layout
+  my_lab.qpt             # reusable QGIS print layout template
 ```
 
-Minimal layout override:
-
-```json
-{"presets": {"lab_a3": {
-  "label": "Lab A3", "category": "custom",
-  "page": {"width_mm": 420, "height_mm": 297, "orientation": "landscape"},
-  "margins_mm": 12, "dpi": 300, "dpi_options": [300, 600],
-  "fonts": {"title_pt": 20, "subtitle_pt": 11, "legend_pt": 9,
-            "label_pt": 9, "grid_pt": 7, "scale_bar_pt": 8},
-  "columns": 1, "rows": 1,
-  "legend": {"visible": true, "position": "right", "width_mm": 70},
-  "north_arrow": {"visible": true, "size_mm": 12},
-  "scale_bar": {"visible": true},
-  "grid": {"visible": true, "annotations": true},
-  "panel_labels": ["a"], "panel_label_pt": 12
-}}}
-```
-
-Set `GISMAP_PRESETS_DIR` to a shared lab directory before starting the client;
-the worker snapshots the environment at spawn time, so restart the client after
-changing it.
+Restart the MCP client after setting `GISMAP_PRESETS_DIR`, as the worker snapshots environment variables at spawn time.
 
 ---
 
-## Desktop-live mode (Phase 2)
+## Architecture & Guarantees
 
-The optional **Desktop Bridge** plugin turns an open QGIS window into the
-execution backend. Analysis output is added to the live project, the canvas
-zooms and refreshes, and the user can keep editing without reopening a `.qgz`.
-
-| `GISMAP_BACKEND` | Backend | Behaviour |
-| --- | --- | --- |
-| `headless` (default) | Private PyQGIS worker | No QGIS window needed; best for batch/CI. |
-| `desktop` / `desktop-live` | Open QGIS + plugin | Fails with a structured `BRIDGE_*` error when QGIS is closed. |
-| `auto` | Bridge first, worker fallback | Live editing when QGIS is open, never blocked when it is not. |
-
-Key variables: `GISMAP_BRIDGE_HOST` (default `127.0.0.1`),
-`GISMAP_BRIDGE_PORT` (`18765`), `GISMAP_BRIDGE_TOKEN` (normally read from the
-plugin's discovery file) and `GISMAP_BRIDGE_STATE_FILE`
-(`~/.gismap/bridge.json`). `GISMAP_WORKER_TIMEOUT` also bounds bridge requests.
-
-The bridge is loopback-only, bearer-token authenticated, and never closes or
-clears the user's QGIS project. The MCP tool contract is unchanged in both
-modes. Full wire protocol, discovery-file format, plugin checklist and
-troubleshooting: [docs/desktop-bridge.md](docs/desktop-bridge.md).
+- **Dual-process isolation**: MCP server runs in `.venv`; PyQGIS worker runs inside QGIS's bundled Python with complete GDAL/PROJ/Qt DLL paths.
+- **Interchangeable backends**: `HeadlessWorkerBackend`, `DesktopBridgeBackend`, and `auto` all implement `QGISBackend.execute()`.
+- **Protocol-clean stdout**: Worker RPC frames (`@@GISMAP-RPC@@`) write only to a duplicated stdout fd; logs and Qt/GDAL messages go to `stderr`.
+- **Config-driven**: Palettes, layout presets, and CRS zone tables live in `src/gismap_mcp/templates/`.
+- **Contributor guide**: Read [agent.md](agent.md) and [docs/history/engineering-log.md](docs/history/engineering-log.md) before modifying worker or PyQGIS code.
 
 ---
 
-## Architecture & guarantees
+## Verification & Release Packaging
 
-- **Dual-process isolation**: the MCP server runs in a normal Python venv; the
-  PyQGIS worker runs inside QGIS' own Python with a complete GDAL/PROJ/Qt env.
-- **Interchangeable backends**: `HeadlessWorkerBackend`, `DesktopBridgeBackend`
-  and the `auto` hybrid all implement `QGISBackend.execute()`, so tools and
-  skills are identical in headless and desktop-live mode.
-- **stdout is protocol-only**: worker frames are prefixed and written to a
-  duplicated fd; logs go to stderr.
-- **Backend abstraction**: every tool delegates to `QGISBackend.execute()`.
-- **Config-driven**: palettes, layouts, `.qpt` templates and CRS zone tables are
-  external files, not hard-coded branches.
-- **Non-destructive**: raw data is never overwritten; `.qgz` uses relative
-  datasources.
-
-Known PyQGIS pitfalls and their fixes are recorded as `ISSUE-XXX` entries in
-[agent.md](agent.md) - read it before extending the worker.
-
----
-
-## Verification
+Run static checks, source budgets, unit/contract tests, and real Windows PyQGIS integration tests:
 
 ```powershell
-# Focused Phase 12 gate (docs, client audit, case library and real QGIS cases)
-.venv/Scripts/python.exe -m pytest tests/test_phase12_examples.py tests/test_plugin_bundle.py -v
+# Lint & source hygiene (UTF-8 without BOM, LF, file <= 1000 LOC, function budgets)
+.venv\Scripts\python.exe -m ruff check src tests qgis_desktop_plugin scripts
+.venv\Scripts\python.exe scripts/check_hygiene.py
 
-# Full suite for the final release gate
-.venv/Scripts/python.exe -m pytest -v
+# Fast unit, contract, and bundle tests (951 passed, 3 expected Windows skips)
+.venv\Scripts\python.exe -m pytest -m "not integration" -q
+
+# Local Windows PyQGIS integration suite (153 passed against QGIS 3.44.15)
+.venv\Scripts\python.exe -m pytest -m integration -q
 ```
 
-The suite covers unit contracts, plugin-bundle validation, desktop bridge
-protocol/transport (against a real loopback HTTP fake plugin), real QGIS
-integration (styling, layouts, exports, CJK, PDF fonts) and stdout cleanliness.
-The Phase 12 cases additionally assert input immutability, delivery QA/report
-contracts, ordered multi-page pagination and `layout_review`/`review_required`
-semantics. `scripts/phase125_release.py` builds the Windows 0.8.1 release set
-(wheel, sdist and client ZIP). For compatibility checks, `scripts/phase12_release.py`
-builds and validates all four artifacts, including the Desktop Bridge ZIP, and
-verifies the wheel and sdist in clean virtual environments over MCP stdio.
+Build and validate reproducible release artifacts:
 
-## Documentation map
+```powershell
+# Windows 0.8.1 3-artifact release set (wheel, sdist, client plugin ZIP)
+.venv\Scripts\python.exe scripts/phase125_release.py --out output_demo/phase125/release-0.8.1
 
-- [Chinese Phase 12 operator guide](docs/phase12-guide.md) - install, upgrade,
-  rollback, diagnosis, clients, case library and limitations.
-- [Client setup](docs/client-setup.md) - copy-paste snippets for every client.
-- [Desktop bridge](docs/desktop-bridge.md) - live QGIS window mode.
-- [Phase 11 analysis](docs/guides/phase11-analysis.md) and
-  [delivery](docs/guides/phase11-delivery.md) - `gismap:analysis` contract.
-- [Phase 10 batch](docs/guides/phase10-batch.md) and
-  [layout](docs/guides/phase10-layout.md) - multi-panel and multi-page figures.
-- [Phase 9 layout](docs/guides/phase90-layout.md) and
-  [reference matching](docs/guides/phase95-reference.md).
-- [Phase 8.5 review](docs/guides/phase85-review.md) - `layout_review` and auto repair.
+# Compatibility 4-artifact build (adds Desktop Bridge ZIP) + archive validation + clean-venv MCP stdio check
+.venv\Scripts\python.exe scripts/phase12_release.py build --out-dir output_demo/phase12/release
+.venv\Scripts\python.exe scripts/phase12_release.py validate --out-dir output_demo/phase12/release
+.venv\Scripts\python.exe scripts/phase12_release.py verify --out-dir output_demo/phase12/release
+```
+
+All runtime modules and templates entering the wheel/sdist are explicitly tracked in [scripts/release_inputs.py](scripts/release_inputs.py).
+
+---
+
+## Documentation Map
+
+- **Start & Operations**: [Chinese Phase 12 Operator Guide](docs/phase12-guide.md) · [Client Setup & Upgrade/Rollback](docs/client-setup.md) · [Runtime Diagnostics](docs/phase12-runtime.md) · [Synthetic Maps Tutorial](docs/synthetic-maps.md)
+- **Windows 0.8.1 Release & Evidence**: [Release Build & Verification](docs/phase12-release.md) · [Windows Acceptance Record](docs/phase125-acceptance.md) · [5-Stage Install/Rollback Log](docs/phase125-install.md) · [CZT Complex Maps Check](docs/phase125-maps.md) · [CZT Stress & Soak Report](docs/phase125-stress.md)
+- **Feature Guides (Phases 7–11)**: [Spatial Analysis (`gismap:analysis`)](docs/guides/phase11-analysis.md) · [Analysis Delivery & QA](docs/guides/phase11-delivery.md) · [Multi-Page Batch Figures](docs/guides/phase10-batch.md) · [Multi-Panel Layouts](docs/guides/phase10-layout.md) · [Adaptive Layout (`auto`)](docs/guides/phase90-layout.md) · [Reference Measurement](docs/guides/phase95-reference.md) · [Layout Review (`8.5`)](docs/guides/phase85-review.md)
+- **Cartography & Compute References**: [Styling](docs/guides/phase7-styling.md) · [Compute](docs/guides/phase8-compute.md) · [Prepress](docs/guides/phase8-prepress.md) · [Reference Index](docs/guides/phase8-reference.md) · [Visual Review](docs/guides/phase8-review.md) · [Map Statistics](docs/map-statistics.md) · [Raster Parity](docs/raster-parity.md) · [Performance](docs/cartography-performance.md)
+- **Desktop Bridge & History**: [Desktop Bridge Protocol](docs/desktop-bridge.md) · [QGIS Plugin Guide](qgis_desktop_plugin/README.md) · [Engineering Issue Log (`ISSUE-001`–`072`)](docs/history/engineering-log.md) · [Original PRD (Archive)](docs/history/PRD.md)
+
+---
 
 ## License
 
