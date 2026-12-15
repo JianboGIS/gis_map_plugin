@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -54,10 +55,13 @@ def _frontmatter(text: str) -> dict[str, str]:
 
 
 def test_plugin_manifest_matches_antigravity_contract():
+    from scripts.release_inputs import _parse_pyproject
+
     manifest = json.loads((PLUGIN_DIR / "plugin.json").read_text(encoding="utf-8"))
+    project_version = _parse_pyproject(REPO_ROOT / "pyproject.toml")["version"]
     assert manifest["name"] == "gismap"
     assert manifest["displayName"] == "GISMap"
-    assert manifest["version"] == "0.8.1"
+    assert manifest["version"] == project_version == "0.9.0"
     assert manifest["description"].strip()
     assert manifest["logo"] == "assets/logo.svg"
     assert isinstance(manifest.get("suggestedPrompts"), list)
@@ -245,3 +249,190 @@ def test_multimodal_skill_lists_all_seven_criteria_and_loop():
     assert "pass / fail" in text.lower()
     assert "re-export" in text.lower()
     assert "seven" in text.lower()
+
+
+_MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
+_BARE_REF_RE = re.compile(r"\breferences/[A-Za-z0-9_.-]+\.md\b")
+
+
+def _extract_local_links(text: str) -> list[str]:
+    links: list[str] = []
+    for target in _MD_LINK_RE.findall(text):
+        if target.startswith(("http://", "https://", "mailto:", "#")):
+            continue
+        links.append(target.split("#", 1)[0])
+    return links
+
+
+def test_plugin_markdown_links_resolve_within_bundle():
+    plugin_root = PLUGIN_DIR.resolve()
+    md_files = [PLUGIN_DIR / "rules" / "AGENTS.md"] + sorted(
+        (PLUGIN_DIR / "skills").rglob("*.md")
+    )
+    for md_file in md_files:
+        text = md_file.read_text(encoding="utf-8")
+        targets = _extract_local_links(text)
+        if md_file.name == "SKILL.md":
+            targets.extend(_BARE_REF_RE.findall(text))
+        for rel in targets:
+            resolved = (md_file.parent / rel).resolve()
+            assert resolved.is_relative_to(plugin_root), (md_file, rel)
+            assert resolved.is_file(), f"Broken link {rel!r} in {md_file}"
+
+
+@pytest.mark.parametrize("name", SKILL_NAMES)
+def test_all_skill_references_are_linked_with_read_guidance(name):
+    skill_dir = PLUGIN_DIR / "skills" / name
+    skill_text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    refs = sorted((skill_dir / "references").glob("*.md"))
+    assert refs, f"{name} must separate deep details into references/"
+    assert "reference" in skill_text.lower() or "read" in skill_text.lower()
+    for ref in refs:
+        rel = f"references/{ref.name}"
+        assert rel in skill_text, f"{name}/SKILL.md must route to {rel}"
+
+
+def test_always_on_and_skill_entrypoints_stay_within_budget():
+    agents_path = PLUGIN_DIR / "rules" / "AGENTS.md"
+    agents_text = agents_path.read_text(encoding="utf-8")
+    agents_bytes = len(agents_text.encode("utf-8"))
+    assert agents_bytes <= 3000, f"AGENTS.md grew to {agents_bytes} bytes"
+    for name in SKILL_NAMES:
+        assert name in agents_text, f"AGENTS.md must route to {name}"
+
+    total_fm_bytes = 0
+    total_skill_bytes = 0
+    for name in SKILL_NAMES:
+        text = (PLUGIN_DIR / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+        end = text.find("\n---", 4) + 4
+        total_fm_bytes += len(text[:end].encode("utf-8"))
+        skill_bytes = len(text.encode("utf-8"))
+        total_skill_bytes += skill_bytes
+        assert skill_bytes <= 5000, f"{name}/SKILL.md grew to {skill_bytes} bytes"
+
+    assert agents_bytes + total_fm_bytes <= 4600
+    assert total_skill_bytes <= 24000
+
+
+@pytest.mark.parametrize(
+    "rel_path,tokens",
+    [
+        (
+            "skills/gis-spatial-analysis/references/analysis-runner.md",
+            (
+                "gismap:analysis",
+                "execute=false",
+                "feature_index",
+                "UNUSED_INPUTS",
+                "analysis_audit.json",
+                "SHA-256",
+                "DELIVERY_*",
+            ),
+        ),
+        (
+            "skills/gis-spatial-analysis/references/advanced-pipelines.md",
+            (
+                "gdal:warpreproject",
+                "gdal:proximity",
+                "native:fillnodata",
+                "raster_calculator",
+                "gismap:batch",
+                "gismap:workflow",
+                "$step_id.output_path",
+                "persist=false",
+                "use_cache=true",
+            ),
+        ),
+        (
+            "skills/gis-journal-nature-science/references/specs-and-presets.md",
+            (
+                "science_57",
+                "/BaseFont",
+                "/FontFile",
+                "BT",
+                "GISMAP_PRESETS_DIR",
+                "palettes.json",
+            ),
+        ),
+        (
+            "skills/gis-journal-elsevier-agu/references/plates-and-presets.md",
+            (
+                "elsevier_compare_2x1",
+                "agu_compare_2x2",
+                "crameri_roma",
+                "pdf_vector_text",
+                "45%",
+                "palettes.json",
+            ),
+        ),
+        (
+            "skills/gis-china-standards/references/standards-and-compliance.md",
+            (
+                "EPSG:4513",
+                "EPSG:4491",
+                "analysis_audit.json",
+                "CHINA_MAP_COMPLIANCE",
+                "template_path",
+                "GISMAP_PRESETS_DIR",
+            ),
+        ),
+        (
+            "skills/gis-multimodal-critique/references/vision-workflows.md",
+            (
+                '"sampling"',
+                '"host"',
+                "quality_loop.patch",
+                "allowed_changes",
+                "visual_feedback",
+                "unmet_preferences",
+                "exports[].review",
+            ),
+        ),
+        (
+            "skills/gis-cartography-layout/references/recipes.md",
+            (
+                "field_semantics",
+                "style_prediction",
+                "warnings",
+                "ignored_fields",
+                "MAP_INPUT_REQUIRED",
+            ),
+        ),
+        (
+            "skills/gis-cartography-layout/references/layout-guide.md",
+            (
+                "field_profile",
+                "style_suggestions",
+                "sample_limit=0",
+            ),
+        ),
+    ],
+)
+def test_skill_references_preserve_detailed_contracts(rel_path, tokens):
+    path = PLUGIN_DIR / rel_path
+    assert path.is_file(), path
+    text = path.read_text(encoding="utf-8")
+    for token in tokens:
+        assert token in text, (rel_path, token)
+
+
+def test_plugin_docs_and_budget_guide_hygiene_and_links():
+    budget_doc = REPO_ROOT / "docs" / "guides" / "skill-budget.md"
+    assert budget_doc.is_file(), budget_doc
+    md_files = (
+        [PLUGIN_DIR / "rules" / "AGENTS.md", budget_doc]
+        + sorted((PLUGIN_DIR / "skills").rglob("*.md"))
+    )
+    for md_file in md_files:
+        raw = md_file.read_bytes()
+        assert not raw.startswith(b"\xef\xbb\xbf"), md_file
+        assert b"\r" not in raw, md_file
+        text = raw.decode("utf-8")
+        assert "geminiworkspace" not in text.casefold(), md_file
+        assert "F:\\AI\\Projects" not in text, md_file
+        assert "C:\\Users\\" not in text, md_file
+        if md_file == budget_doc:
+            for rel in _extract_local_links(text):
+                resolved = (md_file.parent / rel).resolve()
+                assert resolved.is_relative_to(REPO_ROOT.resolve()), (md_file, rel)
+                assert resolved.exists(), f"Broken link {rel!r} in {md_file}"

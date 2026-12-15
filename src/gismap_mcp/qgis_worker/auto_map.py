@@ -1,9 +1,28 @@
 """One-worker map routing. Keep raw records and rasters out of the model context."""
+from copy import deepcopy
 from pathlib import Path
 import re
 
 from gismap_mcp import approved_maps, recipes
 from .layout import LayoutError
+from .style_prediction import predict_styles
+
+_HIGH_CONFIDENCE = 0.76
+_AMBIGUITY_MARGIN = 0.08
+_MIN_COMPETITOR = 0.70
+_MAX_REPORT_CANDIDATES = 5
+_MAX_REPORT_IGNORED = 8
+_MAX_REPORT_WARNINGS = 6
+_VECTOR_STYLE_OPTS = frozenset({
+    "field", "count", "classes", "mode", "palette", "semantics", "center",
+    "number_format", "stroke_color", "stroke_width", "size", "width",
+    "radius", "radius_unit", "weight_field", "fields", "colors",
+    "marker_shape", "casing_mm", "casing_color", "label_field", "metric",
+})
+_BIV_RE = re.compile(
+    r"双变量|协同|关系|耦合|联合|bivariate|joint|correlation", re.I
+)
+_HM_RE = re.compile(r"热力图?|核密度|heatmap|kde", re.I)
 
 _GOALS = (
     ("detail", r"放大|局部|详图|zoom|detail|inset"),
@@ -53,9 +72,17 @@ def goal(request, opts, params):
     )
 
 
-def _vector(layer):
+def _profile_vector(layer):
+    from .field_semantics import profile_layer
+
+    return profile_layer(layer, mode="auto")
+
+
+def _vector(layer, role=None):
     from qgis.core import QgsWkbTypes
 
+    geom = QgsWkbTypes.geometryDisplayString(layer.geometryType()).lower()
+    count = layer.featureCount()
     numeric, strings = [], []
     for f in layer.fields():
         if _EXCLUDE.fullmatch(f.name()):
@@ -64,12 +91,10 @@ def _vector(layer):
             numeric.append(f.name())
         elif f.typeName().casefold() in ("string", "text", "varchar"):
             strings.append(f.name())
-    return dict(
-        geometry=QgsWkbTypes.geometryDisplayString(layer.geometryType()).lower(),
-        count=layer.featureCount(),
-        numeric=numeric,
-        strings=strings,
-    )
+    info = dict(geometry=geom, count=count, numeric=numeric, strings=strings)
+    if role not in ("boundary", "background") and count > 1:
+        info["profile"] = _profile_vector(layer)
+    return info
 
 
 def _verify_totals(path, components, total):
@@ -193,10 +218,329 @@ def inspect(spec, details=False):
                 metres=crs.mapUnits() == QgsUnitTypes.DistanceMeters,
                 stem=Path(path).stem, role=spec.get("role"))
     if loaded.layer_type == "vector":
-        info.update(_vector(layer))
+        info.update(_vector(layer, role=spec.get("role")))
     elif info["role"] != "background":
         info.update(_raster(path, details))
     return info
+
+
+def _style_summary(entry):
+    style = entry["style"]
+    summary = {
+        "renderer": style["renderer"],
+        "confidence": entry["confidence"],
+        "why": entry["why"],
+    }
+    if "field" in entry:
+        summary["field"] = entry["field"]
+    if "fields" in entry:
+        summary["fields"] = list(entry["fields"])
+    if "role" in entry:
+        summary["role"] = entry["role"]
+    return summary
+
+
+def _bounded_diagnostics(prediction):
+    styles = prediction.get("styles") or []
+    ignored = prediction.get("ignored_fields") or []
+    warnings = prediction.get("warnings") or []
+    return {
+        "candidates": [_style_summary(s) for s in styles[:_MAX_REPORT_CANDIDATES]],
+        "candidate_count": len(styles),
+        "ignored_fields": ignored[:_MAX_REPORT_IGNORED],
+        "ignored_field_count": len(ignored),
+        "warnings": warnings[:_MAX_REPORT_WARNINGS],
+        "warning_count": len(warnings),
+    }
+
+
+def _ranked_label_prefix(name, unit):
+    match = _UNIT.search(name)
+    if match:
+        return name[:match.start()]
+    suffix = "_" + unit
+    return name[:-len(suffix)] if name.lower().endswith(suffix.lower()) else name
+
+
+def _resolve_ranked_profile(info, profile, prediction, request, kind, opts, reasons):
+    ranked_group = prediction.get("ranked_group")
+    rec_fields = prediction.get("recommended_fields") or []
+    explicit_ranked = kind == "ranked" or "components" in opts or "top" in opts
+    comp_intent = bool(re.search("构成|结构|composition", request, re.I))
+    other_recs = (
+        [r for r in rec_fields if r["field"] not in ranked_group["components"]]
+        if ranked_group is not None
+        else rec_fields
+    )
+    auto_ranked = (
+        not request
+        and ranked_group is not None
+        and ranked_group.get("total_field")
+        and not other_recs
+    )
+    if not (
+        explicit_ranked
+        or (kind in (None, "statistics") and (comp_intent or auto_ranked))
+    ):
+        return False
+    if not info["metres"] or info["geometry"] != "polygon":
+        need("Ranked maps require projected polygon units in metres")
+    all_numeric = [f["name"] for f in profile.get("fields", []) if f.get("numeric")]
+    if "components" not in opts:
+        if ranked_group is None:
+            need(
+                "Specify three additive fields via components and unit",
+                numeric=info["numeric"],
+            )
+        comps = ranked_group["components"]
+        unit = ranked_group["unit"]
+        opts["components"] = {k: _ranked_label_prefix(k, unit) for k in comps}
+        if opts.setdefault("unit", unit) != unit:
+            need("Provided unit conflicts with component fields", inferred=unit)
+        total_field = ranked_group.get("total_field")
+        if total_field and "path" in info:
+            _verify_totals(info["path"], comps, total_field)
+            reasons.append("已逐行核对分项之和与合计字段")
+    if not isinstance(opts["components"], dict) or not (
+        set(opts["components"]) <= set(all_numeric)
+    ):
+        need("Choose numeric component fields", numeric=all_numeric)
+    names = info["strings"]
+    if "name_field" not in opts:
+        known = [
+            s
+            for s in names
+            if s.lower()
+            in ("name", "place", "village", "村名", "名称", "地名", "行政区名")
+        ]
+        if len(known or names) != 1:
+            need("Specify name_field for map-to-chart linkage", fields=names)
+        opts["name_field"] = (known or names)[0]
+    if opts["name_field"] not in names or not opts.get("unit"):
+        need("Confirm name_field and unit", fields=names)
+    reasons.append("按三项同单位数值之和排序，地图和条形图共享编号")
+    return True
+
+
+def _need_diag(msg, diag, reason):
+    need(msg, **diag, reasons=[reason])
+
+
+def _select_predicted_style(prediction, request, geom):
+    styles = prediction["styles"]
+    diag = _bounded_diagnostics(prediction)
+    if _BIV_RE.search(request):
+        pool = [s for s in styles if s["style"]["renderer"] == "bivariate"]
+        if geom != "polygon" or not pool or pool[0]["confidence"] < _HIGH_CONFIDENCE:
+            _need_diag(
+                "Bivariate mapping requires polygon geometry and 2 numeric fields",
+                diag,
+                "明确请求双变量设色（bivariate），但当前图层几何或可用数值字段"
+                "不支持双变量制图，禁止回退为普通单变量分级。",
+            )
+    elif _HM_RE.search(request):
+        pool = (
+            [s for s in styles if s["style"]["renderer"] == "heatmap"]
+            if geom == "point"
+            else []
+        )
+        if geom != "point" or not pool or pool[0]["confidence"] < _HIGH_CONFIDENCE:
+            _need_diag(
+                "Heatmap requires a point layer with an eligible weight field",
+                diag,
+                "明确请求热力图（heatmap），但当前图层不是点要素或缺少正值"
+                "权重依据，禁止回退为普通分级。",
+            )
+    else:
+        pool = [
+            s for s in styles if s["style"]["renderer"] in ("graduated", "categorized")
+        ]
+
+    top = pool[0] if pool else None
+    if top is None or top["confidence"] < _HIGH_CONFIDENCE:
+        reasons = diag["warnings"] or [
+            "未找到高置信且明确的专题字段，需人工指定字段或制图目标。"
+        ]
+        need(
+            "No unique high-confidence thematic field selected",
+            **diag,
+            reasons=reasons,
+        )
+    competitors = [
+        s for s in pool[1:]
+        if s.get("field") != top.get("field")
+        and top["confidence"] - s["confidence"] < _AMBIGUITY_MARGIN
+        and s["confidence"] >= _MIN_COMPETITOR
+    ]
+    if competitors:
+        names = ", ".join(
+            str(s.get("field") or s["style"]["renderer"]) for s in [top, *competitors]
+        )
+        _need_diag(
+            f"Multiple candidate fields have close scores ({names}); specify field",
+            diag,
+            f"候选字段（{names}）得分接近，存在制图歧义，请明确目标字段或制图意图。",
+        )
+    return top
+
+
+def _explicit_bivariate_style(profile, focused, finfo, field, geom, diag):
+    if geom != "polygon":
+        _need_diag(
+            "Bivariate mapping requires polygon geometry",
+            diag,
+            "明确请求双变量设色（bivariate），但当前图层不是多边形面图层，"
+            "禁止回退为普通分级。",
+        )
+    fmap = {f["name"]: f for f in profile.get("fields", []) if f.get("name")}
+    partner = next(
+        (
+            r["field"]
+            for r in focused.get("recommended_fields") or ()
+            if r["field"] != field
+            and fmap.get(r["field"], {}).get("numeric")
+            and fmap.get(r["field"], {}).get("eligible")
+            and r["role"] in ("density", "change", "ratio", "continuous")
+        ),
+        None,
+    )
+    if not (finfo.get("numeric") and finfo.get("eligible")) or partner is None:
+        _need_diag(
+            "Bivariate mapping requires two eligible numeric polygon fields",
+            diag,
+            f"明确请求双变量设色（bivariate），但字段 '{field}' 或图层"
+            "缺少第二个有效数值专题字段，禁止回退为普通分级。",
+        )
+    return {
+        "style": {"renderer": "bivariate", "fields": [field, partner]},
+        "why": f"按显式字段 '{field}' 与 '{partner}' 构造 3×3 双变量协同设色。",
+        "confidence": 0.92,
+        "fields": [field, partner],
+        "role": "bivariate",
+    }
+
+
+def _explicit_heatmap_style(finfo, field, geom, diag):
+    if geom != "point":
+        _need_diag(
+            "Heatmap requires point geometry",
+            diag,
+            "明确请求热力图（heatmap），但当前图层不是点要素图层，"
+            "禁止回退为普通分级。",
+        )
+    fmin = finfo.get("min")
+    valid = (
+        bool(finfo.get("numeric"))
+        and bool(finfo.get("eligible"))
+        and (fmin is None or fmin >= 0)
+    )
+    if not valid:
+        _need_diag(
+            f"Field '{field}' cannot be used as a positive heatmap weight",
+            diag,
+            f"明确请求热力图（heatmap），但字段 '{field}' 非正值可分级"
+            "数值列，不能作为核密度权重，禁止回退为普通分级。",
+        )
+    return {
+        "style": {
+            "renderer": "heatmap",
+            "palette": "inferno",
+            "radius": 12.0,
+            "radius_unit": "millimeters",
+            "weight_field": field,
+        },
+        "why": f"点要素图层按显式字段 '{field}' 加权生成核密度热力图。",
+        "confidence": 0.92,
+        "role": "heatmap",
+    }
+
+
+def _select_explicit_field_style(profile, focused, finfo, field, request, geom):
+    diag = _bounded_diagnostics(focused)
+    if _BIV_RE.search(request):
+        return _explicit_bivariate_style(profile, focused, finfo, field, geom, diag)
+    if _HM_RE.search(request):
+        return _explicit_heatmap_style(finfo, field, geom, diag)
+    chosen = next((s for s in focused["styles"] if s.get("field") == field), None)
+    if chosen is not None:
+        return chosen
+    return dict(
+        style=dict(
+            renderer="graduated", field=field, mode="jenks",
+            classes=5, palette="crameri_batlow",
+        ),
+        why=f"按显式指定字段 {field} 分级设色。",
+        confidence=0.95,
+        field=field,
+    )
+
+
+def _vector_job_profiled(info, request, kind, opts, reasons):
+    profile = info["profile"]
+    geom = info["geometry"]
+    prediction = predict_styles(profile, geom, request=request)
+    if _resolve_ranked_profile(info, profile, prediction, request, kind, opts, reasons):
+        return "ranked", prediction, None
+    share_vec = (
+        kind == "statistics"
+        and re.search(
+            r"占比|比重|份额|比例|百分比|share|pct|percent|proportion",
+            request,
+            re.I,
+        )
+        and not re.search(r"剖面|边缘分布|profile|marginal|donut", request, re.I)
+    )
+    if share_vec:
+        kind = None
+    if kind not in (None, "choropleth", "zoning"):
+        need(
+            "The requested workflow needs raster data or explicit ranked components",
+            requested=kind,
+        )
+    field_map = {f["name"]: f for f in profile.get("fields", []) if f.get("name")}
+    if "field" in opts:
+        field = opts["field"]
+        finfo = field_map.get(field)
+        bad_roles = (
+            "identifier", "code", "constant", "empty", "sequence", "numeric_text"
+        )
+        if (
+            not finfo
+            or (not finfo.get("numeric") and finfo.get("role") != "category")
+            or finfo.get("role") in bad_roles
+        ):
+            diag = _bounded_diagnostics(prediction)
+            need(
+                "Specify a valid thematic field",
+                numeric=info["numeric"],
+                ignored_fields=diag["ignored_fields"],
+                ignored_field_count=diag["ignored_field_count"],
+            )
+        focused = predict_styles(profile, geom, request=f"{request} {field}".strip())
+        chosen = _select_explicit_field_style(
+            profile, focused, finfo, field, request, geom
+        )
+        prediction = focused
+    else:
+        chosen = _select_predicted_style(prediction, request, geom)
+        if chosen.get("field"):
+            opts["field"] = chosen["field"]
+    if chosen.get("field"):
+        opts.setdefault("metric", chosen["field"])
+    reasons.append(chosen["why"])
+    if prediction["ignored_fields"]:
+        skipped = ", ".join(x["field"] for x in prediction["ignored_fields"][:4])
+        suffix = " 等" if len(prediction["ignored_fields"]) > 4 else ""
+        cnt = len(prediction["ignored_fields"])
+        reasons.append(f"已排除 {cnt} 个非专题字段（{skipped}{suffix}）")
+    non_single = [s for s in prediction["styles"] if s["style"]["renderer"] != "single"]
+    other_cnt = max(0, len(non_single) - 1)
+    if other_cnt:
+        reasons.append(f"另有 {other_cnt} 个候选样式可供显式切换")
+    renderer = chosen["style"]["renderer"]
+    is_poly_grad = geom == "polygon" and renderer == "graduated"
+    workflow = "choropleth" if is_poly_grad else renderer
+    return workflow, prediction, chosen
 
 
 def vector_job(info, request, kind, opts, reasons):
@@ -269,6 +613,35 @@ def vector_job(info, request, kind, opts, reasons):
     return "choropleth"
 
 
+def _choose_vector(layers, info, vectors, kind, request, opts, reasons):
+    mains = [
+        i for i in vectors if info[i]["count"] > 1 and info[i]["role"] != "boundary"
+    ]
+    if len(mains) != 1:
+        need("Identify one thematic vector layer. Tag outlines with role=boundary.")
+    first = mains[0]
+    if kind == "zoning" and "构成" in request:
+        kind = "ranked"
+    if "profile" in info[first]:
+        selected, prediction, chosen = _vector_job_profiled(
+            info[first], request, kind, opts, reasons
+        )
+        info[first]["_prediction"] = prediction
+        info[first]["_chosen_style"] = chosen
+    else:
+        if info[first]["geometry"] != "polygon":
+            need(
+                "Automatic map matching supports polygon, single-band raster "
+                "and DEM inputs"
+            )
+        selected = vector_job(info[first], request, kind, opts, reasons)
+    if selected == "ranked":
+        for layer in layers:
+            if layer.get("role") == "boundary":
+                layer.pop("role")
+    return selected, [first]
+
+
 def choose(params, info, kind, request, opts, reasons):
     layers = params["layers"]
     rasters = [
@@ -277,29 +650,22 @@ def choose(params, info, kind, request, opts, reasons):
         if m["kind"] == "raster" and m["role"] != "background"
     ]
     vectors = [i for i, m in enumerate(info) if m["kind"] == "vector"]
+    if not rasters:
+        geoms = ("polygon", "point", "line")
+        if any(info[i]["geometry"] not in geoms for i in vectors):
+            need(
+                "Automatic map matching supports polygon, point, line, "
+                "single-band raster and DEM inputs"
+            )
+        if len({m["crs"] for m in info}) != 1:
+            need("Align all automatic map layers to a shared CRS")
+        return _choose_vector(layers, info, vectors, kind, request, opts, reasons)
     if any(info[i]["geometry"] != "polygon" for i in vectors):
         need(
             "Automatic map matching supports polygon, single-band raster and DEM inputs"
         )
     if len({m["crs"] for m in info}) != 1:
         need("Align all automatic map layers to a shared CRS")
-    if not rasters:
-        mains = [
-            i for i in vectors if info[i]["count"] > 1 and info[i]["role"] != "boundary"
-        ]
-        if len(mains) != 1:
-            need(
-                "Identify one thematic polygon layer. Tag outlines with role=boundary."
-            )
-        first = mains[0]
-        if kind == "zoning" and "构成" in request:
-            kind = "ranked"
-        selected = vector_job(info[first], request, kind, opts, reasons)
-        if selected == "ranked":
-            for layer in layers:
-                if layer.get("role") == "boundary":
-                    layer.pop("role")
-        return selected, [first]
     if "line" in opts:
         candidates = [i for i in rasters if info[i]["codes"] is not None]
         if len(rasters) != 2 or len(candidates) != 1:
@@ -383,6 +749,182 @@ def choose(params, info, kind, request, opts, reasons):
     return kind or "zoning", rasters
 
 
+def _preferred_choropleth_palette(preferences):
+    from gismap_mcp import preferences as pref_mod
+
+    memory = preferences.get("memory", True)
+    override = preferences.get("design", {})
+    if type(memory) is not bool or not isinstance(override, dict):
+        return None
+    if "palette" in override:
+        return override["palette"], "request"
+    if not memory:
+        return None
+    state = pref_mod.show("choropleth").get("choropleth", {})
+    effective = state.get("effective") or {}
+    if "palette" in effective:
+        src = "pinned" if "palette" in state.get("pinned", {}) else "learned"
+        return effective["palette"], src
+    return None
+
+
+def _validate_predicted_style(style, main_info):
+    from gismap_mcp.utils.presets import load_presets
+    from .styling_breaks import StylingError
+    from .styling_validation import validate_style_spec
+
+    geom = main_info.get("geometry")
+    if geom != "polygon" and style.get("renderer") in ("bivariate", "significance"):
+        raise ValueError(f"{style.get('renderer')} requires polygon geometry")
+    if geom != "point" and (
+        style.get("renderer") == "heatmap" or style.get("marker_shape") is not None
+    ):
+        raise ValueError("heatmap and marker_shape require point geometry")
+    if geom != "line" and (
+        style.get("casing_mm") is not None or style.get("casing_color") is not None
+    ):
+        raise ValueError("casing_mm and casing_color require line geometry")
+    try:
+        validate_style_spec(style, library=load_presets(), allow_auto_palette=False)
+    except StylingError as exc:
+        raise LayoutError(str(exc), code=exc.code, details=exc.details) from exc
+
+
+def _expand_vector_prediction(params, opts, preferences, selected, info, first):
+    main_info = info[first[0]] if first else {}
+    chosen = main_info.get("_chosen_style")
+    prediction = main_info.get("_prediction")
+    if chosen is None:
+        recipe = dict(name=selected, **opts)
+        job = recipes.expand(params, {**recipe, **preferences})
+        return job, recipe, prediction, None
+    style = deepcopy(chosen["style"])
+    thematic_pos = sum(
+        1 for lr in params["layers"][1:] if lr.get("role", "boundary") == "boundary"
+    )
+    pref_pal = _preferred_choropleth_palette(preferences)
+    work_opts = dict(opts)
+    if selected == "choropleth":
+        if "classes" in work_opts and "count" not in work_opts:
+            work_opts["count"] = work_opts.pop("classes")
+        recipe = dict(
+            name="choropleth",
+            field=work_opts.pop("field", style["field"]),
+            count=work_opts.pop("count", style["classes"]),
+            mode=work_opts.pop("mode", style["mode"]),
+        )
+        allow_pref = pref_pal is not None and (
+            pref_pal[1] == "request"
+            or style.get("semantics") not in ("diverging", "ratio")
+        )
+        if "palette" in work_opts:
+            recipe["palette"] = work_opts.pop("palette")
+        elif not allow_pref:
+            recipe["palette"] = style["palette"]
+        for k in (
+            "semantics", "center", "number_format", "stroke_color", "stroke_width"
+        ):
+            if k in work_opts:
+                recipe[k] = work_opts.pop(k)
+            elif k in style:
+                recipe[k] = style[k]
+        recipe.update(work_opts)
+        job = recipes.expand(params, {**recipe, **preferences})
+        effective = deepcopy(job["layers"][thematic_pos]["style"])
+        _validate_predicted_style(effective, main_info)
+        recipe["palette"] = effective["palette"]
+        return job, recipe, prediction, effective
+
+    unknown = set(work_opts) - _VECTOR_STYLE_OPTS
+    if unknown:
+        raise ValueError(f"Unused recipe parameters: {sorted(unknown)}")
+    if "count" in work_opts and "classes" not in work_opts:
+        work_opts["classes"] = work_opts.pop("count")
+    metric = work_opts.pop("metric", None)
+    label_field = work_opts.pop("label_field", None)
+    if style.get("renderer") in ("bivariate", "heatmap"):
+        work_opts.pop("field", None)
+    if "palette" not in work_opts and pref_pal is not None:
+        if (
+            style.get("renderer") in ("graduated", "categorized")
+            and style.get("semantics") not in ("diverging", "ratio")
+        ):
+            work_opts["palette"] = pref_pal[0]
+    style.update(work_opts)
+    if label_field is not None:
+        style["labels"] = dict(
+            field=label_field, placement="horizontal", font_size=7.5, halo_size=0.48
+        )
+    _validate_predicted_style(style, main_info)
+    placeholder = {
+        "name": "choropleth",
+        "field": style.get("field") or main_info.get("stem") or "thematic",
+        "palette": "crameri_batlow",
+    }
+    job = recipes.expand(params, {**placeholder, **preferences})
+    job["layers"][thematic_pos]["style"] = deepcopy(style)
+    fb = (
+        ", ".join(style["fields"])
+        if "fields" in style
+        else main_info.get("stem", "thematic")
+    )
+    job["layers"][thematic_pos]["name"] = metric or style.get("field") or fb
+    res_recipe = dict(name=selected, style=deepcopy(style))
+    return job, res_recipe, prediction, deepcopy(style)
+
+
+def _apply_source_priors(layers, info, opts, kind, reasons):
+    rasters = [
+        i for i, m in enumerate(info)
+        if m["kind"] == "raster" and m["role"] != "background"
+    ]
+    polygons = [
+        i for i, m in enumerate(info)
+        if m.get("geometry") == "polygon" and m["count"] > 1
+    ]
+    if (not rasters and len(polygons) == 1 and kind in (None, "ranked")
+            and "components" not in opts):
+        prior = approved_maps.source_style(layers[polygons[0]]["path"], "ranked")
+        if prior:
+            opts, kind = {**prior, **opts}, "ranked"
+            reasons.append("沿用相同面数据已审核的字段与单位")
+    if (len(rasters) == 1 and info[rasters[0]]["codes"]
+            and kind in (None, "zoning", "statistics", "detail")
+            and "classes" not in opts):
+        prior = approved_maps.source_style(layers[rasters[0]]["path"], "statistics")
+        if prior:
+            opts = {**prior, **opts}
+            reasons.append("沿用相同栅格已审核的分类名称和配色")
+    return opts, kind
+
+
+def _build_report(
+    selected, recipe, order, reasons, evidence, exact, job, info, first,
+    prediction, chosen_style,
+):
+    report = dict(
+        workflow=selected, recipe=recipe, input_order=order, reasons=reasons,
+        evidence=evidence, approved=bool(exact),
+    )
+    if chosen_style is not None:
+        report["style"] = chosen_style
+    if prediction is not None:
+        report.update(_bounded_diagnostics(prediction))
+        prof = info[first[0]].get("profile") or {}
+        report["profile_summary"] = {
+            k: prof.get(k)
+            for k in ("scan", "rows_scanned", "feature_count")
+            if k in prof
+        }
+    if job.get("_preference_sources"):
+        report["preferences"] = job["_preference_sources"]
+    if not exact and selected == "detail":
+        report["panel_extents"] = job.get("panel_extents")
+    if selected == "statistics":
+        report["statistics"] = job["map_statistics"]
+    return report
+
+
 def resolve(params):
     params = dict(params, layers=[dict(x) for x in params["layers"]])
     opts = dict(params.pop("auto_recipe"))
@@ -409,67 +951,36 @@ def resolve(params):
     if number and kind == "ranked":
         opts.setdefault("top", int(number.group(1)))
     layers = params["layers"]
-    reasons = []
-    exact = None
-    if (
-        approved
-        and not opts
-        and all(set(s) == {"path"} for s in layers)
-        and not any(
-            k in params
-            for k in ("preset", "panel_extents", "panel_labels", "scale_adaptive")
-        )
-    ):
-        exact = approved_maps.lookup([s["path"] for s in layers], kind)
+    reasons, info, first, prediction, chosen_style = [], [], [], None, None
+    no_override = not any(
+        k in params
+        for k in ("preset", "panel_extents", "panel_labels", "scale_adaptive")
+    )
+    exact = (
+        approved_maps.lookup([s["path"] for s in layers], kind)
+        if approved and not opts and all(set(s) == {"path"} for s in layers)
+        and no_override
+        else None
+    )
     if exact:
         name, selected, order = exact
-        recipe = "@" + name
+        recipe, evidence = "@" + name, []
         reasons.append("输入文件内容与已审核模板一致，按模板槽位恢复图层顺序")
-        evidence = []
+        params["layers"] = [layers[i] for i in order]
+        job = recipes.expand(params, {**{"name": recipe}, **preferences})
     else:
-        info = [
-            dict(
-                inspect(s, kind == "detail" and not params.get("panel_extents")),
-                path=s["path"],
-            )
-            for s in layers
-        ]
-        rasters = [
-            i
-            for i, m in enumerate(info)
-            if m["kind"] == "raster" and m["role"] != "background"
-        ]
-        polygons = [
-            i
-            for i, m in enumerate(info)
-            if m.get("geometry") == "polygon" and m["count"] > 1
-        ]
-        if (approved and not rasters and len(polygons) == 1 and kind in (None, "ranked")
-                and "components" not in opts):
-            prior = approved_maps.source_style(layers[polygons[0]]["path"], "ranked")
-            if prior:
-                opts = {**prior, **opts}
-                kind = "ranked"
-                reasons.append("沿用相同面数据已审核的字段与单位")
-        if (
-            approved
-            and len(rasters) == 1
-            and info[rasters[0]]["codes"]
-            and kind in (None, "zoning", "statistics", "detail")
-            and "classes" not in opts
-        ):
-            prior = approved_maps.source_style(layers[rasters[0]]["path"], "statistics")
-            if prior:
-                opts = {**prior, **opts}
-                reasons.append("沿用相同栅格已审核的分类名称和配色")
+        want_det = kind == "detail" and not params.get("panel_extents")
+        info = [dict(inspect(s, want_det), path=s["path"]) for s in layers]
+        if approved:
+            opts, kind = _apply_source_priors(layers, info, opts, kind, reasons)
         selected, first = choose(params, info, kind, request, opts, reasons)
         order = first + [i for i in range(len(layers)) if i not in first]
-        recipe = dict(name=selected, **opts)
-        evidence = [{k: v for k, v in m.items() if k in (
-            "kind", "crs", "geometry", "count", "codes", "limits")} for m in info]
-    params["layers"] = [layers[i] for i in order]
-    spec = {"name": recipe} if isinstance(recipe, str) else recipe
-    job = recipes.expand(params, {**spec, **preferences})
+        ev_keys = ("kind", "crs", "geometry", "count", "codes", "limits")
+        evidence = [{k: v for k, v in m.items() if k in ev_keys} for m in info]
+        params["layers"] = [layers[i] for i in order]
+        job, recipe, prediction, chosen_style = _expand_vector_prediction(
+            params, opts, preferences, selected, info, first
+        )
     if selected == "statistics" and exact:
         stats = job["map_statistics"]
         classes = job["layers"][stats["layer"]]["style"]["classes"]
@@ -482,12 +993,8 @@ def resolve(params):
             stats.pop("label", None)
             reasons.append("未明确单一类别，仅展示各类别面积占比")
     job.setdefault("preset", "auto")
-    report = dict(workflow=selected, recipe=recipe, input_order=order, reasons=reasons,
-                  evidence=evidence, approved=bool(exact))
-    if job.get("_preference_sources"):
-        report["preferences"] = job["_preference_sources"]
-    if not exact and selected == "detail":
-        report["panel_extents"] = params["panel_extents"]
-    if selected == "statistics":
-        report["statistics"] = job["map_statistics"]
+    report = _build_report(
+        selected, recipe, order, reasons, evidence, exact, job, info, first,
+        prediction, chosen_style,
+    )
     return job, report, dry

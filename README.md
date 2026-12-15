@@ -1,15 +1,15 @@
 # GISMap
 
-**Version 0.8.1** | [简体中文](README_zh.md) | 17 MCP tools | Windows x64 · QGIS 3.44.15 (Verified) | MIT License
+**Version 0.9.0** | [简体中文](README_zh.md) | 17 MCP tools | Windows x64 · QGIS 3.44.15 | MIT License
 
 **Publication-grade spatial analysis and journal cartography for QGIS, exposed through the Model Context Protocol (MCP).**
 
 GISMap lets AI assistants (Codex CLI, Claude Code/Desktop, Cursor, Antigravity, DSH) drive a real local **QGIS / PyQGIS** engine over stdio MCP—running Processing algorithms, building editable `.qgz` projects and `.qpt` print templates, and exporting print-ready PNG, TIFF, PDF, and SVG figures at journal column widths and DPI.
 
-> **v0.8.1 Release Scope (Windows Verified)**
-> Version **0.8.1** has been verified end-to-end on **Windows 11 x64** (`CPython 3.12.14`) against **QGIS 3.44.15-Solothurn** (`GDAL 3.13.3`, `PROJ 9.8`) in **headless mode**. Support for macOS, Linux, additional QGIS versions, and live QGIS Desktop Bridge GUI integration is planned for follow-up updates.
+> **v0.9.0 Scope & Verified Baselines (`0.8.2` / `0.8.1`)**
+> Version **0.9.0** targets **Windows 11 x64** (`CPython 3.12.14`) against **QGIS 3.44.15-Solothurn** (`GDAL 3.13.3`, `PROJ 9.8`) in **headless mode**; see [0.9.0 Acceptance Record](docs/acceptance-0.9.0.md). Previous releases **0.8.2** ([0.8.2 Acceptance Record](docs/acceptance-0.8.2.md)) and **0.8.1** remain documented in the historical baseline records below. Support for macOS, Linux, additional QGIS versions, and live QGIS Desktop Bridge GUI integration is planned for follow-up updates.
 >
-> Release evidence: [Windows Acceptance Record](docs/phase125-acceptance.md) · [Install & Rollback Report](docs/phase125-install.md) · [Release Build Guide](docs/phase12-release.md) · [Chinese Operator Guide](docs/phase12-guide.md)
+> Release evidence: [0.9.0 Acceptance Record](docs/acceptance-0.9.0.md) · [0.8.2 Acceptance Record](docs/acceptance-0.8.2.md) · [0.8.1/0.8.0 Baseline](docs/phase125-acceptance.md) · [Install & Rollback Report](docs/phase125-install.md) · [Release Build Guide](docs/phase12-release.md) · [Chinese Operator Guide](docs/phase12-guide.md)
 
 ---
 
@@ -78,6 +78,19 @@ Pass `"execute": false` for a zero-disk plan preview, or run directly inside a f
 
 `gismap:analysis` verifies that `output_dir` exists, is absolute, and is empty; checks input immutability; enforces metric CRS; and writes `analysis_report.md`, `analysis_audit.json`, `quality.verdict`, and an optional editable `.qgz` map. Any China extent preserves the `CHINA_MAP_COMPLIANCE` notice and marks `review_required=true` for manual map compliance review.
 
+### What's New in 0.9.0
+
+- **Statistical vector field profiling (`field_semantics` / `field_semantics_rules`)**: Pure-statistics vector profiling across 15 semantic roles (`identifier`, `code`, `constant`, `empty`, `sequence`, `numeric_text`, `error`, `geographic_measure`, `total`, `density`, `ratio`, `change`, `continuous`, `category`, `text`) with unit grouping and zero-geometry scanning. Default `field_profile="auto"` switches to representative sampling on large layers (`feature_count > 5000`; pass `field_profile="full"` for exact full-table scans) ([Field Semantics Guide](docs/guides/field-semantics.md)).
+- **Smart `inspect_layer` (`field_profile`, `request`, `style_suggestions`)**: Optional `field_profile` (`"auto"` / `"none"` / `"sample"` / `"full"`) and cartographic intent `request` return structured `field_profile` summaries and executable `style_suggestions` (`recommended_fields`, `ignored_fields`, `warnings`, `styles`) while preserving read-only behavior. Setting `sample_limit=0` suppresses raw sample rows (`sample_rows=[]`), while aggregate summary values (`min`/`max`/counts) still appear in `field_profile` unless `field_profile="none"` ([Smart Inspect Guide](docs/guides/smart-inspect.md)).
+- **Confidence-gated `recipe="auto"` & native 3×3 bivariate legend (`style_prediction`, `bivariate_legend`)**: Automatic cartography consumes semantic profiles to select renderers/palettes, blocks unsafe coercion of IDs/codes/numeric text/unprojected measures, emits `warnings`, `ignored_fields`, and `MAP_INPUT_REQUIRED` diagnostics when confidence is low, and renders 9-rule bivariate themes as native vector 3×3 matrix legends (`bivariate_spec.py` / `bivariate_legend.py`). Because the matrix legend uses static layout shapes and labels, manually editing bivariate symbols or breaks in QGIS requires rebuilding the layout via `create_map_layout` ([Style Prediction Guide](docs/guides/style-prediction.md)).
+
+### Previous Highlights in 0.8.2
+
+- **Chinese & bilingual algorithm search (`search_qgis_algorithms`)**: Offline synonym index (`76` Chinese GIS intents) with live availability tiers (`direct`, `workflow`, `filtered_out`, `related_only`, `missing_provider`) and multi-step guidance ([Chinese Search Guide](docs/guides/chinese-search.md)).
+- **Unified smart styling validation & diverging/ratio checks**: Pre-render validation for `style_layer` and inline `create_map_layout` styles (`UNKNOWN_PARAMETER`, `UNKNOWN_FIELD`, `GEOMETRY_MISMATCH`), plus `semantics`/`center` checks (`PALETTE_SEMANTIC_CONFLICT`, `override_warnings`, `strict`) ([Smart Styling Guide](docs/guides/smart-styling.md)).
+- **Chinese legend scaling (`万`/`亿`) & tiny-polygon strokes**: `"number_format": "zh"` keeps uniform scale units and non-colliding break labels across vector and continuous legends, and optional `tiny_polygon_stroke` applies `@map_scale` physical-mm strokes without altering source geometry ([Smart Styling Guide](docs/guides/smart-styling.md)).
+- **Layered skill & rule context optimization**: `plugin/rules/AGENTS.md` and the six `plugin/skills/*/SKILL.md` entrypoints separate concise hard constraints/routing from on-demand `references/*.md` with automated link and budget checks ([Skill Budget Guide](docs/guides/skill-budget.md)).
+
 ---
 
 ## Quick Start (Windows x64)
@@ -88,11 +101,11 @@ Pass `"execute": false` for a zero-disk plan preview, or run directly inside a f
 
 ### 1. Install the MCP server
 
-**Option A — Install from the 0.8.1 release wheel (recommended for users):**
+**Option A — Install from the 0.9.0 release wheel (recommended for users):**
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install gismap_mcp-0.8.1-py3-none-any.whl
+.venv\Scripts\python.exe -m pip install gismap_mcp-0.9.0-py3-none-any.whl
 .venv\Scripts\python.exe -c "import importlib.metadata as m; print(m.version('gismap-mcp'))"
 ```
 
@@ -171,7 +184,7 @@ To render the journal demo gallery (`elsevier_double_dem_cities`, `elsevier_comp
 | # | Tool | Purpose |
 | ---: | :--- | :--- |
 | 1 | `check_qgis_environment` | QGIS/GDAL/PROJ versions, Processing providers, CJK fonts, runtime diagnostics (`16` checks). |
-| 2 | `inspect_layer` | Read-only vector/raster metadata: geometry/bands, fields, up to 5 sample rows, bbox, CRS, invalid geometry count, encoding, CGCS2000 zone hint. |
+| 2 | `inspect_layer` | Read-only vector/raster metadata: geometry/bands, fields, up to 5 sample rows, bbox, CRS, invalid count, encoding, CGCS2000 hint, plus optional `field_profile` (`auto`/`none`/`sample`/`full`), `request`, and `style_suggestions`. |
 | 3 | `reproject_layer` | Vector/raster reprojection; `auto_cgcs2000` selects the 3°/6° Gauss-Kruger zone. |
 | 4 | `fix_geometries` | Repair invalid geometries with `native:fixgeometries`; reports before/after counts. |
 | 5 | `buffer_layer` | Metric buffer with geographic CRS guard and `auto_reproject`; optional dissolve. |
@@ -291,8 +304,8 @@ Run static checks, source budgets, unit/contract tests, and real Windows PyQGIS 
 Build and validate reproducible release artifacts:
 
 ```powershell
-# Windows 0.8.1 3-artifact release set (wheel, sdist, client plugin ZIP)
-.venv\Scripts\python.exe scripts/phase125_release.py --out output_demo/phase125/release-0.8.1
+# Windows 0.9.0 3-artifact release set (wheel, sdist, client plugin ZIP)
+.venv\Scripts\python.exe scripts/phase125_release.py --out output_demo/0.9.0/release
 
 # Compatibility 4-artifact build (adds Desktop Bridge ZIP) + archive validation + clean-venv MCP stdio check
 .venv\Scripts\python.exe scripts/phase12_release.py build --out-dir output_demo/phase12/release
@@ -307,7 +320,8 @@ All runtime modules and templates entering the wheel/sdist are explicitly tracke
 ## Documentation Map
 
 - **Start & Operations**: [Chinese Phase 12 Operator Guide](docs/phase12-guide.md) · [Client Setup & Upgrade/Rollback](docs/client-setup.md) · [Runtime Diagnostics](docs/phase12-runtime.md) · [Synthetic Maps Tutorial](docs/synthetic-maps.md)
-- **Windows 0.8.1 Release & Evidence**: [Release Build & Verification](docs/phase12-release.md) · [Windows Acceptance Record](docs/phase125-acceptance.md) · [5-Stage Install/Rollback Log](docs/phase125-install.md) · [CZT Complex Maps Check](docs/phase125-maps.md) · [CZT Stress & Soak Report](docs/phase125-stress.md)
+- **0.9.0 & Historical Windows Release Evidence**: [0.9.0 Acceptance Record](docs/acceptance-0.9.0.md) · [0.8.2 Acceptance Record](docs/acceptance-0.8.2.md) · [Release Build & Verification](docs/phase12-release.md) · [0.8.1/0.8.0 Baseline Record](docs/phase125-acceptance.md) · [5-Stage Install/Rollback Log](docs/phase125-install.md) · [CZT Complex Maps Check](docs/phase125-maps.md) · [CZT Stress & Soak Report](docs/phase125-stress.md)
+- **0.9.0 & 0.8.2 Feature Guides**: [Field Semantics](docs/guides/field-semantics.md) · [Smart Inspect](docs/guides/smart-inspect.md) · [Style Prediction](docs/guides/style-prediction.md) · [Chinese Algorithm Search](docs/guides/chinese-search.md) · [Smart Styling, Chinese Legends & Tiny Strokes](docs/guides/smart-styling.md) · [Skill Layering & Context Budget](docs/guides/skill-budget.md)
 - **Feature Guides (Phases 7–11)**: [Spatial Analysis (`gismap:analysis`)](docs/guides/phase11-analysis.md) · [Analysis Delivery & QA](docs/guides/phase11-delivery.md) · [Multi-Page Batch Figures](docs/guides/phase10-batch.md) · [Multi-Panel Layouts](docs/guides/phase10-layout.md) · [Adaptive Layout (`auto`)](docs/guides/phase90-layout.md) · [Reference Measurement](docs/guides/phase95-reference.md) · [Layout Review (`8.5`)](docs/guides/phase85-review.md)
 - **Cartography & Compute References**: [Styling](docs/guides/phase7-styling.md) · [Compute](docs/guides/phase8-compute.md) · [Prepress](docs/guides/phase8-prepress.md) · [Reference Index](docs/guides/phase8-reference.md) · [Visual Review](docs/guides/phase8-review.md) · [Map Statistics](docs/map-statistics.md) · [Raster Parity](docs/raster-parity.md) · [Performance](docs/cartography-performance.md)
 - **Desktop Bridge & History**: [Desktop Bridge Protocol](docs/desktop-bridge.md) · [QGIS Plugin Guide](qgis_desktop_plugin/README.md) · [Engineering Issue Log (`ISSUE-001`–`072`)](docs/history/engineering-log.md) · [Original PRD (Archive)](docs/history/PRD.md)

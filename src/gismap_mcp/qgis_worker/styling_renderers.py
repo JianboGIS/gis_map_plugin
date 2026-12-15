@@ -8,6 +8,52 @@ from typing import Any, Mapping, Sequence
 from gismap_mcp.utils.presets import PresetLibrary
 
 
+def _apply_tiny_polygon_stroke(
+    layer,
+    symbol,
+    tiny_cfg: Mapping[str, Any],
+    *,
+    base_stroke: str | None,
+    base_stroke_width: float | None,
+) -> None:
+    """Apply scale-aware physical-mm stroke only to tiny polygons."""
+    from qgis.core import QgsProperty, QgsSymbolLayer, QgsUnitTypes
+
+    from .styling_validation import tiny_polygon_stroke_expressions
+
+    if not symbol.symbolLayerCount():
+        return
+    symbol_layer = symbol.symbolLayer(0)
+    setter = getattr(symbol_layer, "setStrokeWidthUnit", None)
+    if callable(setter):
+        setter(QgsUnitTypes.RenderMillimeters)
+
+    eff_stroke = base_stroke
+    if eff_stroke is None and hasattr(symbol_layer, "strokeColor"):
+        sc = symbol_layer.strokeColor()
+        eff_stroke = sc.name(sc.HexArgb) if sc.alpha() < 255 else sc.name()
+    eff_width = base_stroke_width
+    if eff_width is None and hasattr(symbol_layer, "strokeWidth"):
+        eff_width = float(symbol_layer.strokeWidth())
+
+    crs = layer.crs()
+    is_geo = bool(crs.isValid() and crs.isGeographic())
+    unit_scale = QgsUnitTypes.fromUnitToUnitFactor
+    factor = 1.0 if is_geo else unit_scale(crs.mapUnits(), QgsUnitTypes.DistanceMeters)
+    exprs = tiny_polygon_stroke_expressions(
+        tiny_cfg, is_geographic=is_geo, unit_factor_to_meters=float(factor),
+        base_stroke=eff_stroke, base_stroke_width=eff_width,
+    )
+    to_prop = QgsProperty.fromExpression
+    symbol_layer.setDataDefinedProperty(
+        QgsSymbolLayer.PropertyStrokeWidth, to_prop(exprs["width_expr"])
+    )
+    if exprs["color_expr"] is not None:
+        symbol_layer.setDataDefinedProperty(
+            QgsSymbolLayer.PropertyStrokeColor, to_prop(exprs["color_expr"])
+        )
+
+
 def _symbol_for(
     layer,
     color: str,
@@ -16,6 +62,7 @@ def _symbol_for(
     size: float | None = None,
     stroke_width: float | None = None,
     line_style: str | None = None,
+    tiny_polygon_stroke: Mapping[str, Any] | None = None,
 ):
     from qgis.core import QgsSymbol
 
@@ -59,6 +106,14 @@ def _symbol_for(
                 pass
         if line_style is not None:
             styling._apply_line_style(symbol, line_style)
+        if tiny_polygon_stroke and int(layer.geometryType()) == 2:
+            _apply_tiny_polygon_stroke(
+                layer,
+                symbol,
+                tiny_polygon_stroke,
+                base_stroke=stroke,
+                base_stroke_width=stroke_width,
+            )
     elif line_style is not None:
         # Validate the name even for symbols with no configurable layers.
         styling._qt_pen_style(line_style)
@@ -91,20 +146,29 @@ def _apply_line_style(symbol, line_style: str) -> None:
 
 def _field_values(layer, field: str) -> list[float]:
     from . import styling
+    from .styling_validation import _suggest
 
     index = layer.fields().indexOf(field)
     if index < 0:
+        available = [f.name() for f in layer.fields()]
+        suggestions = _suggest(field, available)
+        hint = f" Did you mean '{suggestions[0]}'?" if suggestions else ""
         raise styling.StylingError(
-            f"Field '{field}' does not exist in layer '{layer.name()}'",
+            f"Field '{field}' does not exist in layer '{layer.name()}'.{hint}",
             code="UNKNOWN_FIELD",
-            details={"available": [f.name() for f in layer.fields()]},
+            details={
+                "field": field,
+                "available": available,
+                "suggestions": suggestions,
+            },
         )
     values = styling._finite(feature[index] for feature in layer.getFeatures())
     if not values:
+        numeric_fields = [f.name() for f in layer.fields() if f.isNumeric()]
         raise styling.StylingError(
             f"Field '{field}' has no numeric values",
             code="EMPTY_CLASSIFICATION",
-            details={"field": field},
+            details={"field": field, "numeric_fields": numeric_fields},
         )
     return values
 
@@ -136,6 +200,9 @@ def _apply_single(
 
     from . import styling
 
+    validation = styling.validate_style_spec(
+        style, library=library, layer=layer, layer_type="vector"
+    )
     color = style.get("color")
     if not color:
         palette = styling.resolve_palette(
@@ -150,8 +217,13 @@ def _apply_single(
         size=style.get("size"),
         stroke_width=stroke_width,
         line_style=style.get("line_style"),
+        tiny_polygon_stroke=validation.tiny_polygon_stroke,
     )
-    report = {"renderer": "single", "color": str(color)}
+    report: dict[str, Any] = {"renderer": "single", "color": str(color)}
+    if validation.tiny_polygon_stroke is not None:
+        report["tiny_polygon_stroke"] = dict(validation.tiny_polygon_stroke)
+    if validation.warnings:
+        report["warnings"] = list(validation.warnings)
     labels = style.get("labels")
     shape = style.get("marker_shape")
     if (
@@ -202,6 +274,9 @@ def _apply_categorized(
 
     from . import styling
 
+    validation = styling.validate_style_spec(
+        style, library=library, layer=layer, layer_type="vector"
+    )
     field = str(style.get("field") or "").strip()
     if not field:
         raise styling.StylingError(
@@ -247,42 +322,34 @@ def _apply_categorized(
             size=style.get("size"),
             stroke_width=stroke_width,
             line_style=style.get("line_style"),
+            tiny_polygon_stroke=validation.tiny_polygon_stroke,
         )
         categories.append(QgsRendererCategory(value, symbol, value))
     layer.setRenderer(QgsCategorizedSymbolRenderer(field, categories))
-    return {
+    report: dict[str, Any] = {
         "renderer": "categorized",
         "field": field,
         "categories": [{"value": value, "color": color} for value, color in entries],
     }
+    if validation.tiny_polygon_stroke is not None:
+        report["tiny_polygon_stroke"] = dict(validation.tiny_polygon_stroke)
+    if validation.warnings:
+        report["warnings"] = list(validation.warnings)
+    return report
 
 
-def _apply_graduated(
-    layer, style: Mapping[str, Any], library: PresetLibrary
-) -> dict[str, Any]:
-    from qgis.core import QgsGraduatedSymbolRenderer, QgsRendererRange
+def _build_graduated_ranges(
+    layer,
+    breaks: Sequence[float],
+    colors: Sequence[str],
+    labels: Sequence[str],
+    style: Mapping[str, Any],
+    tiny_polygon_stroke: Mapping[str, Any] | None,
+) -> list[Any]:
+    from qgis.core import QgsRendererRange
 
     from . import styling
 
-    field = str(style.get("field") or "").strip()
-    if not field:
-        raise styling.StylingError(
-            "graduated styling requires a field", code="INVALID_PARAMETER"
-        )
-    values = styling._field_values(layer, field)
-    mode = str(style.get("mode") or "jenks").strip().lower()
-    classes = max(2, min(int(style.get("classes") or styling.DEFAULT_CLASSES), 32))
-    breaks = styling.compute_breaks(values, mode, classes, breaks=style.get("breaks"))
-    palette = styling.resolve_palette(
-        style.get("palette") or styling.DEFAULT_PALETTE, library
-    )
-    colors = styling._ordered_colors(
-        palette,
-        max(1, len(breaks) - 1),
-        space=str(style.get("color_space", "cielab")).lower(),
-        discrete=True,
-    )
-    labels = styling.break_labels(breaks)
     stroke_width = style.get("stroke_width", style.get("width"))
     ranges = []
     for index in range(len(breaks) - 1):
@@ -293,15 +360,77 @@ def _apply_graduated(
             size=style.get("size"),
             stroke_width=stroke_width,
             line_style=style.get("line_style"),
+            tiny_polygon_stroke=tiny_polygon_stroke,
         )
         ranges.append(
             QgsRendererRange(
                 float(breaks[index]), float(breaks[index + 1]), symbol, labels[index]
             )
         )
-    renderer = QgsGraduatedSymbolRenderer(field, ranges)
-    layer.setRenderer(renderer)
-    return {
+    return ranges
+
+
+def _apply_graduated(
+    layer, style: Mapping[str, Any], library: PresetLibrary
+) -> dict[str, Any]:
+    from qgis.core import QgsGraduatedSymbolRenderer
+
+    from . import styling
+
+    field = str(style.get("field") or "").strip()
+    if not field:
+        raise styling.StylingError(
+            "graduated styling requires a field", code="INVALID_PARAMETER"
+        )
+    values = styling._field_values(layer, field)
+    validation = styling.validate_style_spec(
+        style,
+        library=library,
+        layer=layer,
+        layer_type="vector",
+        data_range=(min(values), max(values)),
+    )
+    default_mode = "custom" if style.get("breaks") is not None else "jenks"
+    mode = str(style.get("mode") or default_mode).strip().lower()
+    classes = max(2, min(int(style.get("classes") or styling.DEFAULT_CLASSES), 32))
+    breaks = styling.compute_breaks(values, mode, classes, breaks=style.get("breaks"))
+    if (
+        validation.semantics in ("diverging", "ratio")
+        and validation.center is not None
+        and mode not in ("custom", "manual")
+    ):
+        breaks = styling.centered_breaks(breaks, validation.center)
+    pal_spec = style.get("palette")
+    if pal_spec in (None, "auto"):
+        pal_spec = (
+            "crameri_vik"
+            if validation.semantics in ("diverging", "ratio")
+            else styling.DEFAULT_PALETTE
+        )
+    palette = styling.resolve_palette(pal_spec, library)
+    space = str(style.get("color_space", "cielab")).lower()
+    if validation.semantics in ("diverging", "ratio") and validation.center is not None:
+        colors = styling.centered_palette_colors(
+            palette, breaks, validation.center, space=space
+        )
+    else:
+        colors = styling._ordered_colors(
+            palette, max(1, len(breaks) - 1), space=space, discrete=True
+        )
+    labels = styling.break_labels(
+        breaks,
+        number_format=validation.number_format,
+        precision=style.get("precision"),
+    )
+    ranges = _build_graduated_ranges(
+        layer, breaks, colors, labels, style, validation.tiny_polygon_stroke
+    )
+    layer.setRenderer(QgsGraduatedSymbolRenderer(field, ranges))
+    if validation.number_format != "default":
+        layer.setCustomProperty("gismap/number_format", validation.number_format)
+    if style.get("precision") is not None:
+        layer.setCustomProperty("gismap/number_precision", str(style["precision"]))
+    report: dict[str, Any] = {
         "renderer": "graduated",
         "field": field,
         "mode": mode,
@@ -312,6 +441,16 @@ def _apply_graduated(
         "colors": list(colors),
         "colorblind_friendly": bool(palette.colorblind_friendly),
     }
+    for key, val in (
+        ("number_format",
+         None if validation.number_format == "default" else validation.number_format),
+        ("semantics", validation.semantics), ("center", validation.center),
+        ("tiny_polygon_stroke", dict(validation.tiny_polygon_stroke or {}) or None),
+        ("warnings", list(validation.warnings) or None),
+    ):
+        if val is not None:
+            report[key] = val
+    return report
 
 
 def _apply_heatmap(
@@ -371,6 +510,103 @@ def _apply_heatmap(
     }
 
 
+def _pseudocolor_stops_and_colors(
+    palette,
+    classes: int,
+    discrete: bool,
+    stretch: str,
+    gamma: float | None,
+    minimum: float,
+    maximum: float,
+    space: str,
+    center: float | None,
+) -> tuple[list[float], list[str]]:
+    from . import styling
+
+    if (
+        center is not None
+        and minimum < center < maximum
+        and not discrete
+        and stretch != "log"
+        and gamma is None
+    ):
+        low_frac = (center - minimum) / (maximum - minimum)
+        low_steps = max(1, min(classes - 1, round(classes * low_frac)))
+        high_steps = classes - low_steps
+        k = max(8, classes)
+        full = styling.interpolate_palette(palette.colors, 2 * k + 1, space=space)
+        lower_ramp = full[: k + 1]
+        upper_ramp = full[k:]
+        low_vals = [
+            minimum + (center - minimum) * i / low_steps for i in range(low_steps)
+        ] + [float(center)]
+        high_vals = [
+            center + (maximum - center) * i / high_steps
+            for i in range(1, high_steps + 1)
+        ]
+        high_vals[-1] = float(maximum)
+        low_colors = styling.interpolate_palette(lower_ramp, low_steps + 1, space=space)
+        high_colors = styling.interpolate_palette(
+            upper_ramp, high_steps + 1, space=space
+        )[1:]
+        return [*low_vals, *high_vals], [*low_colors, *high_colors]
+
+    step = (maximum - minimum) / classes
+    vals: list[float] = []
+    count = classes if discrete else classes + 1
+    for index in range(count):
+        val = minimum + step * (index + int(discrete))
+        if stretch == "log" and 0 < index < classes:
+            val = math.exp(
+                math.log(minimum)
+                + (math.log(maximum) - math.log(minimum)) * index / classes
+            )
+        if gamma is not None:
+            val = minimum + (maximum - minimum) * (index / classes) ** (1 / gamma)
+        if index == count - 1:
+            val = maximum
+        vals.append(float(val))
+
+    if center is not None and discrete:
+        colors = styling.centered_palette_colors(
+            palette, [float(minimum), *vals], center, space=space
+        )
+    elif center is not None and (maximum <= center or minimum >= center):
+        k = max(8, classes)
+        full = styling.interpolate_palette(palette.colors, 2 * k + 1, space=space)
+        ramp = full[: k + 1] if maximum <= center else full[k:]
+        colors = styling.interpolate_palette(ramp, count, space=space)
+    else:
+        colors = styling._ordered_colors(palette, count, space, discrete=discrete)
+    return vals, colors
+
+
+def _build_pseudocolor_items(
+    vals: Sequence[float],
+    colors: Sequence[str],
+    formatted_texts: Sequence[str],
+    custom_labels: Any,
+) -> list[Any]:
+    from qgis.core import QgsColorRampShader
+
+    from . import styling
+
+    items = []
+    for index, (val, color, text) in enumerate(zip(vals, colors, formatted_texts)):
+        if isinstance(custom_labels, Mapping):
+            text = str(custom_labels.get(str(index), custom_labels.get(index, text)))
+        elif (
+            isinstance(custom_labels, Sequence)
+            and not isinstance(custom_labels, (str, bytes))
+            and index < len(custom_labels)
+        ):
+            text = str(custom_labels[index])
+        items.append(
+            QgsColorRampShader.ColorRampItem(val, styling._qcolor(color), text)
+        )
+    return items
+
+
 def _apply_raster_pseudocolor(
     layer, style: Mapping[str, Any], library: PresetLibrary
 ) -> dict[str, Any]:
@@ -383,67 +619,57 @@ def _apply_raster_pseudocolor(
     from . import styling
 
     band, stretch, minimum, maximum = _pseudocolor_range(layer, style)
-    palette = styling.resolve_palette(style.get("palette") or "terrain_dem", library)
+    validation = styling.validate_style_spec(
+        style,
+        library=library,
+        layer=layer,
+        layer_type="raster",
+        data_range=(minimum, maximum),
+    )
+    pal_spec = style.get("palette")
+    if pal_spec in (None, "auto"):
+        pal_spec = (
+            "crameri_vik"
+            if validation.semantics in ("diverging", "ratio")
+            else "terrain_dem"
+        )
+    palette = styling.resolve_palette(pal_spec, library)
     classes = max(2, min(int(style.get("classes") or 10), 32))
     discrete = bool(style.get("discrete", False))
     gamma = style.get("gamma")
-    if stretch == "log" and (discrete or gamma is not None):
-        raise styling.StylingError(
-            "Log stretch requires a continuous ramp without gamma",
-            code="INVALID_PARAMETER",
-        )
-    if gamma is not None and (
-        discrete
-        or isinstance(gamma, bool)
-        or not isinstance(gamma, (int, float))
-        or not math.isfinite(gamma)
-        or not 0.1 <= gamma <= 10
-    ):
-        raise styling.StylingError(
-            "gamma requires a continuous ramp and a number from 0.1 to 10",
-            code="INVALID_PARAMETER",
-        )
     space = str(style.get("color_space", "cielab")).lower()
-    # QGIS discrete items are upper bounds. Continuous items include both
-    # endpoints, so N intervals need N+1 distinct samples.
-    colors = styling._ordered_colors(
-        palette, classes if discrete else classes + 1, space, discrete=discrete
+    vals, colors = _pseudocolor_stops_and_colors(
+        palette, classes, discrete, stretch, gamma, minimum, maximum, space,
+        validation.center if validation.semantics in ("diverging", "ratio") else None,
+    )
+    formatted_texts = styling.format_numbers(
+        vals,
+        number_format=validation.number_format,
+        precision=style.get("precision"),
+        log_fallback=(stretch == "log"),
     )
     shader = QgsColorRampShader(float(minimum), float(maximum))
     shader.setColorRampType(
         QgsColorRampShader.Discrete if discrete else QgsColorRampShader.Interpolated
     )
-    step = (maximum - minimum) / classes
-    custom_labels = style.get("labels")
-    items = []
-    for index, color in enumerate(colors):
-        val = minimum + step * (index + int(discrete))
-        if stretch == "log" and 0 < index < classes:
-            val = math.exp(
-                math.log(minimum)
-                + (math.log(maximum) - math.log(minimum)) * index / classes
-            )
-        if gamma is not None:
-            # Invert the display transfer function to locate stops in source units.
-            val = minimum + (maximum - minimum) * (index / classes) ** (1 / gamma)
-        if index == len(colors) - 1:
-            val = maximum
-        text = f"{val:.6g}" if stretch == "log" else styling.format_number(val)
-        if isinstance(custom_labels, Mapping):
-            text = str(custom_labels.get(str(index), custom_labels.get(index, text)))
-        elif (
-            isinstance(custom_labels, Sequence)
-            and not isinstance(custom_labels, (str, bytes))
-            and index < len(custom_labels)
-        ):
-            text = str(custom_labels[index])
-        items.append(
-            QgsColorRampShader.ColorRampItem(val, styling._qcolor(color), text)
-        )
+    items = _build_pseudocolor_items(vals, colors, formatted_texts, style.get("labels"))
     shader.setColorRampItemList(items)
     extend, orientation = _configure_colorbar(
         style, stretch, discrete, items, shader, colors
     )
+    if (
+        orientation is None
+        and not discrete
+        and validation.number_format == "zh"
+        and len(items) >= 2
+        and hasattr(shader, "legendSettings")
+        and hasattr(shader, "setLegendSettings")
+    ):
+        sh_settings = shader.legendSettings()
+        if sh_settings is not None:
+            sh_settings.setMinimumLabel(items[0].label)
+            sh_settings.setMaximumLabel(items[-1].label)
+            shader.setLegendSettings(sh_settings)
     raster_shader = QgsRasterShader()
     raster_shader.setRasterShaderFunction(shader)
     renderer = QgsSingleBandPseudoColorRenderer(
@@ -452,20 +678,26 @@ def _apply_raster_pseudocolor(
     renderer.setClassificationMin(minimum)
     renderer.setClassificationMax(maximum)
     layer.setRenderer(renderer)
-    return {
-        "renderer": "singleband_pseudocolor",
-        "band": band,
-        "minimum": minimum,
-        "maximum": maximum,
-        "stretch": stretch,
-        "gamma": gamma,
-        "color_space": space,
-        "colorbar": orientation,
-        "extend": extend,
-        "palette": palette.name,
-        "classes": classes,
-        "discrete": discrete,
+    if validation.number_format != "default":
+        layer.setCustomProperty("gismap/number_format", validation.number_format)
+    if style.get("precision") is not None:
+        layer.setCustomProperty("gismap/number_precision", str(style["precision"]))
+    report: dict[str, Any] = {
+        "renderer": "singleband_pseudocolor", "band": band,
+        "minimum": minimum, "maximum": maximum, "stretch": stretch,
+        "gamma": gamma, "color_space": space, "colorbar": orientation,
+        "extend": extend, "palette": palette.name,
+        "classes": classes, "discrete": discrete,
     }
+    for key, val in (
+        ("number_format",
+         None if validation.number_format == "default" else validation.number_format),
+        ("semantics", validation.semantics), ("center", validation.center),
+        ("warnings", list(validation.warnings) or None),
+    ):
+        if val is not None:
+            report[key] = val
+    return report
 
 
 def _apply_raster_paletted(
@@ -580,6 +812,8 @@ def _apply_bivariate(layer, style: Mapping[str, Any]) -> dict[str, Any]:
         raise styling.StylingError(
             "colors must be a 3×3 matrix", code="INVALID_PARAMETER"
         )
+    from .bivariate_spec import format_cut_pair, save_bivariate_spec
+
     axes = []
     cuts = {}
     for key, name in zip(("x_cuts", "y_cuts"), fields):
@@ -596,10 +830,11 @@ def _apply_bivariate(layer, style: Mapping[str, Any]) -> dict[str, Any]:
         cuts[key] = list(pair)
         a, b = pair
         col = QgsExpression.quotedColumnRef(name)
+        sa, sb = format_cut_pair(float(a), float(b))
         axes.append([
-            (f"{col} <= {a}", f"{name} ≤ {a:g}"),
-            (f"{col} > {a} AND {col} <= {b}", f"{a:g} < {name} ≤ {b:g}"),
-            (f"{col} > {b}", f"{name} > {b:g}"),
+            (f"{col} <= {a}", f"{name} ≤ {sa}"),
+            (f"{col} > {a} AND {col} <= {b}", f"{sa} < {name} ≤ {sb}"),
+            (f"{col} > {b}", f"{name} > {sb}"),
         ])
     root = QgsRuleBasedRenderer.Rule(None)
     for row, (y_predicate, y_label) in enumerate(axes[1]):
@@ -614,6 +849,7 @@ def _apply_bivariate(layer, style: Mapping[str, Any]) -> dict[str, Any]:
             rule.setLabel(f"{x_label}, {y_label}")
             root.appendChild(rule)
     layer.setRenderer(QgsRuleBasedRenderer(root))
+    save_bivariate_spec(layer, fields, cuts)
     return {"renderer": "bivariate", "fields": list(fields), "colors": matrix, **cuts}
 
 

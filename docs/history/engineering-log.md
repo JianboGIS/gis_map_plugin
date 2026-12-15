@@ -580,3 +580,43 @@
 - **根因分析**：文档迁移仍留在暂存区，部分补充记录尚未暂存。工程日志中的绝对链接也依赖本机目录。
 - **解决方案**：一并提交迁移和补充记录，将源码链接改为相对路径。
 - **防复发规则**：发布前核对 git status 和提交中的文档清单，提交后再运行卫生检查与示例测试。
+
+### [ISSUE-074] 中文算法检索指导状态与工作流步骤脱离实装/过滤结果（2026-12-15）
+
+- **发生阶段**：空间分析 / 0.8.2 中文算法检索（`search_qgis_algorithms`）。
+- **问题现象**：1）内置 `direct` 词条在本机注册表为空或被 `provider` 过滤掉全部算法时，`_intent_guidance_entry` 仍返回 `availability="direct"` 且提示“已按本机可用算法优先级排序”；2）英文兜底 `english_terms` 仅按 `shortDescription` 子串命中即把无关算法（如 `坡度` 拖出 `native:aspect`）当作业务精确结果；3）`workflow_steps` 直接原样复制词表静态 `algorithm_id`，在 `provider` 过滤或缺少 `native:alignrasters` 等前置步骤时仍推荐不可运行步骤并暗示可完整执行；4）混合检索中长中文词条可能压过显式精确 ID（如 `gdal:slope 坡向`），且损坏的用户覆盖词表会抛出异常中断内置检索。
+- **根因分析**：`processing_synonyms._intent_guidance_entry` 与 `workflow_steps` 构造直接信任外部词表中的静态 `availability` 和静态 `algorithm_id` 字符串，未与实装 `QgsApplication.processingRegistry()` 及 `provider_filter` 交集联动；`processing_registry` 英文兜底未限制必须命中 `id`/`displayName` 且未区分精确业务结果与相关建议。
+- **解决方案**：在 [processing_synonyms.py](../../src/gismap_mcp/qgis_worker/processing_synonyms.py) 与 [processing_registry.py](../../src/gismap_mcp/qgis_worker/processing_registry.py) 中：1）以实装与过滤结果为唯一真源，区分 `direct`、`workflow`、`filtered_out`、`related_only`、`missing_provider` 五态；2）英文兜底要求 `en_score >= 8` 且独立记入 `related_algorithms`；3）新增 `_resolve_workflow_steps`，每步按 `filtered_live_ids` 校验并自动切换 `alternative_algorithms`，缺失或被过滤的步骤置 `algorithm_id=None`、`available=False` 并置 `workflow_complete=False` 与警告；4）显式精确 ID 赋予最高分阶（`100_000+`），并让 `_read_catalog_entries` 在覆盖词表损坏时告警回退内置词表。
+- **防复发规则**：任何检索指导字段（含意图状态与 `workflow_steps[*].algorithm_id`）均不得绕过实装注册表与 `provider` 过滤静态返回；`tests/test_chinese_search.py` 与 `tests/test_chinese_search_integration.py` 持续校验空注册表、`filtered_out`、`related_only`、工作流部分缺失/过滤、混合精确 ID 冲突与损坏覆盖词表五类回归。
+
+### [ISSUE-075] 极小面尺度描边样例因零留白预设与最左要素贴边被图框裁切（2026-12-15）
+
+- **发生阶段**：制图排版 / 0.8.2 智能样式首轮全量回归视觉核对。
+- **问题现象**：`test_tiny_polygon_stroke_enhances_only_tiny_polygons_without_modifying_input` 失败；实际核对测试产物 `tiny.png` 与演示图 `output_demo/smart_styling/exports/tiny_polygon_stroke.png` 可见，红色极小面在左图框边界被切得只剩半个边缘，右侧大面同样贴紧右边框，即使右移最左要素坐标仍充当图层最左边界时问题依旧。
+- **根因分析**：1）[layout_items.py](../../src/gismap_mcp/qgis_worker/layout_items.py) 按 `ISSUE-044` 使 `cn_journal_double` 等 `extent_padding: 0` 预设贴边满幅出图；当测试与样例仅传图层自身外接矩形而不设 `panel_extents` 留白时，最左端极小面与最右端大面均紧贴地图框边界；2）`_apply_tiny_polygon_stroke` 原先直接传入外层 `stroke_color`/`stroke_width` 而未读取符号层现有默认线色线宽兜底。
+- **解决方案**：1）保持默认未启用增强时的现有布局逻辑不变，并在 [smart-styling.md](../guides/smart-styling.md) 记录零留白预设边框裁切限制；2）在极小面集成测试与演示出图中显式传入四周带留白的 `panel_extents`（并将极小面置于图面内部安全留白区、远离图框边界与图例）；3）修改 [styling_renderers.py](../../src/gismap_mcp/qgis_worker/styling_renderers.py) 的 `_apply_tiny_polygon_stroke`，未显式指定基础描边时从 `symbol_layer.strokeColor()`/`strokeWidth()` 读取原默认值传入表达式，并新增无自设描边普通面线色线宽不变的回归验证。
+- **防复发规则**：含小尺寸专题要素或强调描边的回归用例与演示图在使用零留白预设时，必须显式传入带留白的 `panel_extents`（或范围控制图层）且在导出 PNG 上核对要素完整可见并避开图例区，不得仅移动最左要素却仍将其留在外接矩形边界上；同时校验无自设基础描边时普通面默认线色线宽不被改动。
+
+### [ISSUE-076] 字段画像大整数精度丢失与抽样尾行遗漏（2026-12-15）
+
+- **发生阶段**：数据探查与语义画像 / 0.9.0 `field_semantics` 复核。
+- **问题现象**：1）`_FieldAccumulator._update_numeric` 将原生 `int` 经 `float(num)` 与 `int(round(fval))` 中转，导致 `2**53` 与 `2**53 + 1`（及正负 64 位整数边界）被折叠为同一浮点值，破坏 `min`/`max`/`distinct` 与序列差值判定；2）`_scan_features` 以 `ceil(window / target)` 固定步长取模，当步长整除行数时最后一行被跳过且循环可能多取一条；显式 `mode="sample"` 扫描小表时错报“大表”提示，且抽样未识别从 `0`/`1` 起与行位置一致的无业务语义自增列。
+- **根因分析**：1）IEEE-754 双精度浮点只有 53 位有效尾数，对原生 `int` 统一走 `float()`/`round()` 会发生精度塌缩；2）基于 `idx % stride` 配合 `scanned < target` 的末行补采条件在计数恰好打满时失效，且累计器未接收游标行位置。
+- **解决方案**：在 [field_semantics.py](../../src/gismap_mcp/qgis_worker/field_semantics.py) 与 [field_semantics_rules.py](../../src/gismap_mcp/qgis_worker/field_semantics_rules.py) 中：1）原生 `int` 全程保留整数运算与字符串键哈希，不再经 `float`/`round` 中转；2）新增 `_endpoint_sample_indices` 按 `(i * (window - 1)) // (k - 1)` 生成含首尾行的有界确定性抽样索引（已知 `>= 2` 行时至少采 2 行），在 `sampling` 中分别记录 `rows_iterated`、`rows_sampled`、`truncated_by_budget` 并区分显式小表与大表警告；3）抽样模式下结合 `row_pos` 仅对无业务语义且从 `0`/`1` 起与行位置一一对应的整数字段保守降权为 `sequence`，保留递增业务指标。
+- **防复发规则**：数值统计不得把原生 `int` 强转为 `float`；代表性抽样必须显式校验首尾行入选、超 10 万行读取上限与迭代/采样计数分离；[test_field_semantics.py](../../tests/test_field_semantics.py) 持续覆盖正负 64 位边界、`2**53`/`2**53+1`、步长整除尾行、超 100k 截断及行位置自增列回归。
+
+### [ISSUE-077] 自动制图默认边界槽位错位与显式字段冲突回退（2026-12-15）
+
+- **发生阶段**：制图排版 / 0.9.0 `auto_map` 与 `style_prediction` 入口边界审查。
+- **问题现象**：1）当 `recipe="auto"` 附带 `count=1` 且未显式标注 `role="boundary"` 的面轮廓图层时，`recipes._builtin` 将额外图层默认归入前置 `context` 槽位，而 `auto_map._expand_vector_prediction` 只统计显式 `role == "boundary"` 的图层数，导致索引错读边界图层并抛出 `KeyError: 'palette'`（或在非分级样式上错误改写边界图层样式）；2）当同时指定显式 `field` 与互斥图式意图（如多边形上 `field="pop_density" + request="heatmap"`，或单数值字段面上 `field="pop_density" + request="bivariate"`）时，显式字段分支直接绕过 `_select_predicted_style` 并静默回退为 `graduated`。
+- **根因分析**：1）`_expand_vector_prediction` 的 `thematic_pos` 计算与 `recipes._builtin` 的 `layer.pop("role", "boundary")` 默认边界语义不一致；2）`_vector_job_profiled` 在 `"field" in opts` 时直接按单字段匹配，未执行图式与几何/字段兼容性门控。
+- **解决方案**：在 [auto_map.py](../../src/gismap_mcp/qgis_worker/auto_map.py) 中：1）统一用 `layer.get("role", "boundary") == "boundary"` 计算 `thematic_pos`，覆盖显式边界、默认无 `role` 边界与 `role="background"` 背景层，并在非 `choropleth` 分支弹出冲突的 `field` 键；2）新增 `_select_explicit_field_style`、`_explicit_bivariate_style` 与 `_explicit_heatmap_style`，在显式 `field` 下同样严格校验 `bivariate`/`heatmap` 与几何及字段兼容性，兼容真实可用组合并在冲突时返回带理由和有界诊断的 `MAP_INPUT_REQUIRED`。
+- **防复发规则**：任何对 `recipes.expand` 返回 `job["layers"]` 的回写定位必须严格复用 `role="boundary"` 默认前置逻辑；显式字段路径不得绕过请求图式兼容性校验；[test_style_prediction.py](../../tests/test_style_prediction.py) 持续回归未标 `role` 的 `count=1` 边界层、背景层与显式字段+`bivariate`/`heatmap` 冲突及兼容组合，且 [test_style_prediction_integration.py](../../tests/test_style_prediction_integration.py) 默认隔离至 `tmp_path` 保证连续可复跑。
+
+### [ISSUE-078] 双变量九条图例裁切、规则渲染器尺寸缺失与断点有效位数塌缩（2026-12-15）
+
+- **发生阶段**：制图排版 / 0.9.0 `polygon_bivariate` 实测出图与复核。
+- **问题现象**：1）`polygon_bivariate.png` 右侧 3 列规则图例将九条长规则标签与标题裁切到仅剩 `pop`、`968` 等碎片；2）`_apply_bivariate` 使用 `{a:g}` 6 位有效数字格式化规则标签且原图例解析仅依赖逗号分割的 `rule.label()`，导致如 `1000000` 与 `1000001` 的近邻大数在科学计数法下塌缩为同一 `1e+06`，且字段名含逗号时解析失败。
+- **根因分析**：1）[layout_legend.py](../../src/gismap_mcp/qgis_worker/layout_legend.py) 的 `_legend_entry_metrics` 与 [adaptive_metrics.py](../../src/gismap_mcp/qgis_worker/adaptive_metrics.py) 未处理 `QgsRuleBasedRenderer`（`rootRule().children()`）与 `bivariate` 占位估算，回退成 `entry_count=1` 且仅按图层名估算宽度，把 9 条长标签硬塞进窄右栏；2）[styling_renderers.py](../../src/gismap_mcp/qgis_worker/styling_renderers.py) 的 `_apply_bivariate` 未持久化精确轴元数据并截断规则标签精度。
+- **解决方案**：1）新增 [bivariate_spec.py](../../src/gismap_mcp/qgis_worker/bivariate_spec.py) 与 [bivariate_legend.py](../../src/gismap_mcp/qgis_worker/bivariate_legend.py)，并在 [layout_legend.py](../../src/gismap_mcp/qgis_worker/layout_legend.py)、[adaptive_metrics.py](../../src/gismap_mcp/qgis_worker/adaptive_metrics.py) 与 [layout_builder.py](../../src/gismap_mcp/qgis_worker/layout_builder.py) 中贯通通用 `QgsRuleBasedRenderer` 尺寸统计、双变量 3×3 原生矢量九宫格图例及联合左对齐/居中布局，同时保持 `_fit_inset` 与无图表底部图例页高自适应一致；2）在 [styling_renderers.py](../../src/gismap_mcp/qgis_worker/styling_renderers.py) 的 `_apply_bivariate` 写入 `gismap/bivariate_spec` 原生结构元数据，[bivariate_spec.py](../../src/gismap_mcp/qgis_worker/bivariate_spec.py) 优先对元数据与原始 `rule.filterExpression()` 交叉核验并支持转义引号与逗号字段名，保留对旧版仅含规则标签图层的兼容，并按可区分的最小精度格式化区间避免假精度。
+- **防复发规则**：图例尺寸估算必须支持 `QgsRuleBasedRenderer`（`rootRule()`）；双变量九宫格解析优先核验结构元数据与原始规则表达式而非依赖 `{a:g}` 规则标签；[test_bivariate_legend.py](../../tests/test_bivariate_legend.py) 与 [test_bivariate_legend_integration.py](../../tests/test_bivariate_legend_integration.py) 持续回归近邻断点、逗号字段名、PNG/PDF 矢量标签完整性、零碰撞审图评分与 `.qgz` 重开可编辑性。

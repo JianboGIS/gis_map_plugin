@@ -196,18 +196,9 @@ def _dispatch(
         return check_environment()
 
     if action == "inspect_layer":
-        path = params.get("path")
-        if not path:
-            raise ValueError("inspect_layer requires a 'path' parameter")
-        from gismap_mcp.qgis_worker.inspect import inspect_dataset
+        from gismap_mcp.qgis_worker.inspect import inspect_from_params
 
-        return inspect_dataset(
-            str(path),
-            sample_limit=int(params.get("sample_limit", 5)),
-            include_invalid_geometry_count=bool(
-                params.get("include_invalid_geometry_count", True)
-            ),
-        )
+        return inspect_from_params(params)
 
     if action in M2_ACTIONS:
         from gismap_mcp.qgis_worker import processing

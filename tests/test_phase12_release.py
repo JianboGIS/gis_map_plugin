@@ -12,15 +12,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_version_sources_and_allowlists_cover_workspace_runtime_files() -> None:
     versions = release.load_versions(ROOT)
+    expected_version = versions["project"]["version"]
 
-    assert versions["gismap_mcp"] == "0.8.1"
-    assert versions["client_plugin"] == "0.8.1"
+    assert expected_version == "0.9.0"
+    assert versions["gismap_mcp"] == expected_version
+    assert versions["client_plugin"] == expected_version
     assert versions["desktop_bridge"] == "0.1.0"
     assert release.check_allowlist(
         ROOT / "src", release.PACKAGE_MODULES + release.PACKAGE_DATA, "package"
     )
     assert "gismap_mcp/batch.py" in release.PACKAGE_MODULES
     assert "gismap_mcp/qgis_worker/analysis_planner.py" in release.PACKAGE_MODULES
+    assert "gismap_mcp/qgis_worker/field_semantics.py" in release.PACKAGE_MODULES
+    assert "gismap_mcp/qgis_worker/field_semantics_rules.py" in release.PACKAGE_MODULES
+    assert "gismap_mcp/qgis_worker/processing_synonyms.py" in release.PACKAGE_MODULES
+    assert "gismap_mcp/qgis_worker/style_prediction.py" in release.PACKAGE_MODULES
+    assert "gismap_mcp/qgis_worker/styling_validation.py" in release.PACKAGE_MODULES
+    assert "gismap_mcp/templates/algorithm_synonyms.json" in release.PACKAGE_DATA
     assert "gismap_mcp/templates/palettes.json" in release.PACKAGE_DATA
 
 

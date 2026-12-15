@@ -1,7 +1,7 @@
 {
   "name": "gismap",
   "displayName": "GISMap",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "Publication-grade GIS analysis and cartography for QGIS, driven from any MCP-capable AI client. Includes spatial-analysis, journal-layout, China-standards and visual-critique skills.",
   "logo": "assets/logo.svg",
   "author": "GISMap contributors",

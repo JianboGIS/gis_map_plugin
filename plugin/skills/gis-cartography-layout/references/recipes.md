@@ -8,10 +8,13 @@ page geometry. For an overview use the first layer CRS for all detail boxes.
 
 Use recipe="auto" or {"name":"auto","request":"村级面积排名"} with the
 original layers. Request text is a goal, separate from the printed title.
-The matcher uses bilingual keywords and schema rules. Inside recipe, set
-plan_only=true for read-only planning or approved=false to ignore local
-bindings. Inspect match.workflow, recipe, reasons, input_order (zero-based)
-and evidence. MAP_INPUT_REQUIRED means a substantive choice remains.
+The matcher uses bilingual keywords, `field_semantics` profiling, and
+`style_prediction` rules. Inside recipe, set plan_only=true for read-only
+planning or approved=false to ignore local bindings. Inspect match.workflow,
+recipe, reasons, input_order (zero-based), evidence, warnings, ignored_fields,
+and profile_summary. MAP_INPUT_REQUIRED means a substantive choice or low-
+confidence/ambiguous field warning remains (IDs, codes, constants, uncoerced
+numeric text, or unprojected geographic measures are excluded automatically).
 Use explicit recipes for manual control. A plan does not verify render quality.
 
 - A single thematic polygon layer can be accompanied by an outline. A

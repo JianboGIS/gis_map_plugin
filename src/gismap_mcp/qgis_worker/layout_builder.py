@@ -461,7 +461,10 @@ class LayoutBuilder:
                 lang=self.lang,
             )
             item = info.pop("_item", None)
+            extra_items = info.pop("_extra_items", None) or []
             if item is None:
+                for extra in extra_items:
+                    self.layout.removeLayoutItem(extra)
                 break
             width = (info.get("content_width_mm") or self.strip["width_mm"]) + 1
             height = info["height_mm"]
@@ -471,7 +474,10 @@ class LayoutBuilder:
                 or info["legend_pt"] < round(attempt.font("legend_pt", 8), 2)
             ):
                 self.layout.removeLayoutItem(item)
+                for extra in extra_items:
+                    self.layout.removeLayoutItem(extra)
                 item = None
+                extra_items = []
                 break
             opening = api._legend_opening(
                 mask, width, height, side,
@@ -481,7 +487,16 @@ class LayoutBuilder:
             if opening:
                 x = rect["x_mm"] + opening.pop("left")
                 y = rect["y_mm"] + opening.pop("top")
-                item.attemptMove(api._point(x, y))
+                dx = x - float(info.get("x_mm", 0.0))
+                dy = y - float(info.get("y_mm", 0.0))
+                if extra_items:
+                    for sub in (item, *extra_items):
+                        pos = sub.pagePositionWithUnits()
+                        sub.attemptMove(
+                            api._point(float(pos.x()) + dx, float(pos.y()) + dy)
+                        )
+                else:
+                    item.attemptMove(api._point(x, y))
                 info.update(placement="inside", x_mm=x, y_mm=y, **opening)
             placed = bool(opening)
             if placed:
@@ -489,17 +504,23 @@ class LayoutBuilder:
                     info["row_gap_mm"] = gap
                 break
             self.layout.removeLayoutItem(item)
+            for extra in extra_items:
+                self.layout.removeLayoutItem(extra)
             item = None
+            extra_items = []
         if item is None:
             return None
-        item.attemptResize(api._size(width, height))
+        if not extra_items:
+            item.attemptResize(api._size(width, height))
         info["width_mm"] = width
+        info["_extra_items"] = extra_items
         return item, info
 
     def _finish_legend(self):
         self.removed_height = 0
         if self.map_items and len(self.inset_legends) == self.inset_count:
             for report, (_, info) in zip(self.map_reports, self.inset_legends):
+                info.pop("_extra_items", None)
                 report["legend"] = info
             self.legend_report = self.inset_legends[0][1]
             map_bottom = max(
@@ -514,8 +535,10 @@ class LayoutBuilder:
             if self.trial_inset:
                 self.layout.deleteLater()
                 raise api._NoInsetSpace
-            for item, _ in self.inset_legends:
+            for item, info in self.inset_legends:
                 self.layout.removeLayoutItem(item)
+                for extra in info.pop("_extra_items", None) or []:
+                    self.layout.removeLayoutItem(extra)
             ext_preset = self.preset
             if (self.smart or self.preset.map.get("automatic")) and str(
                 self.preset.legend.get("position") or "bottom"
@@ -543,6 +566,7 @@ class LayoutBuilder:
                 label_overrides=shared_label_overrides,
             )
             self.legend_report.pop("_item", None)
+            self.legend_report.pop("_extra_items", None)
             if self.legend_title:
                 self.legend_report["title"] = self.legend_title
             # Trim dead vertical space below a compact multi-column bottom legend.
@@ -667,6 +691,13 @@ class LayoutBuilder:
                         large,
                     )
                     height += row
+            else:
+                bottom_margin = float((self.preset.margins_mm or {}).get("bottom", 5.0))
+                min_needed = (
+                    self.content_bottom_mm + self.footer_reserve + bottom_margin
+                )
+                if min_needed > height:
+                    height = round(min_needed, 2)
             self.preset = replace(
                 self.preset, page={**self.preset.page, "height_mm": height}
             )

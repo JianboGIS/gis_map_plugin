@@ -67,6 +67,133 @@ def _legend_font_family() -> str:
     return layout_family.get() or ensure_cjk_fonts().get("family") or ""
 
 
+def _apply_zh_colorbar_labels(
+    layer, settings, *, force: bool = False, precision: int | None = None
+) -> None:
+    """Populate continuous colorbar endpoints with unified ``万``/``亿`` labels."""
+    from .styling_breaks import format_chinese_numbers
+
+    if settings is None or layer is None:
+        return
+    try:
+        min_cur = str(settings.minimumLabel() or "").strip()
+        max_cur = str(settings.maximumLabel() or "").strip()
+    except Exception:
+        return
+    if not force and min_cur and max_cur:
+        return
+    renderer = layer.renderer() if hasattr(layer, "renderer") else None
+    if renderer is None or not hasattr(renderer, "shader"):
+        return
+    try:
+        shader = renderer.shader().rasterShaderFunction()
+        items = list(shader.colorRampItemList()) if shader is not None else []
+        if len(items) >= 2:
+            lo, hi = float(items[0].value), float(items[-1].value)
+        else:
+            lo = float(renderer.classificationMin())
+            hi = float(renderer.classificationMax())
+    except Exception:
+        return
+    formatted, _ = format_chinese_numbers([lo, hi], precision=precision)
+    if force or not min_cur:
+        settings.setMinimumLabel(formatted[0])
+    if force or not max_cur:
+        settings.setMaximumLabel(formatted[1])
+    try:
+        shader = renderer.shader().rasterShaderFunction()
+        if (
+            shader is not None
+            and hasattr(shader, "legendSettings")
+            and hasattr(shader, "setLegendSettings")
+        ):
+            sh_settings = shader.legendSettings()
+            if sh_settings is not None:
+                if force or not str(sh_settings.minimumLabel() or "").strip():
+                    sh_settings.setMinimumLabel(formatted[0])
+                if force or not str(sh_settings.maximumLabel() or "").strip():
+                    sh_settings.setMaximumLabel(formatted[1])
+                shader.setLegendSettings(sh_settings)
+    except Exception:
+        pass
+
+
+def _format_layer_legend_nodes_zh(
+    model, node, layer, *, precision: int | None = None
+) -> None:
+    """Apply Chinese ``万``/``亿`` legend labels without altering breakpoints."""
+    import math
+    from .styling_breaks import break_labels, format_chinese_numbers
+
+    if layer is None or not hasattr(model, "layerLegendNodes"):
+        return
+    renderer = layer.renderer() if hasattr(layer, "renderer") else None
+    if renderer is None:
+        return
+    try:
+        from qgis.core import QgsMapLayerLegendUtils
+    except Exception:
+        return
+
+    if hasattr(renderer, "ranges"):
+        try:
+            ranges = list(renderer.ranges())
+        except Exception:
+            return
+        if not ranges:
+            return
+        contiguous = all(
+            math.isclose(
+                float(a.upperValue()), float(b.lowerValue()), rel_tol=1e-9, abs_tol=1e-9
+            )
+            for a, b in zip(ranges, ranges[1:])
+        )
+        if contiguous:
+            bounds = [float(ranges[0].lowerValue())] + [
+                float(r.upperValue()) for r in ranges
+            ]
+            labels = break_labels(bounds, number_format="zh", precision=precision)
+        else:
+            flat = [
+                v for r in ranges
+                for v in (float(r.lowerValue()), float(r.upperValue()))
+            ]
+            fmt, _ = format_chinese_numbers(flat, precision=precision)
+            labels = [f"{fmt[2 * i]} - {fmt[2 * i + 1]}" for i in range(len(ranges))]
+        for idx, text in enumerate(labels):
+            try:
+                QgsMapLayerLegendUtils.setLegendNodeUserLabel(node, idx, text)
+            except Exception:
+                break
+        try:
+            model.refreshLayerLegend(node)
+        except Exception:
+            pass
+    elif hasattr(renderer, "shader"):
+        try:
+            shader = renderer.shader().rasterShaderFunction()
+            items = list(shader.colorRampItemList()) if shader is not None else []
+            lnodes = list(model.layerLegendNodes(node))
+        except Exception:
+            return
+        if not items or len(lnodes) != len(items):
+            return
+        if any(type(ln).__name__ == "QgsColorRampLegendNode" for ln in lnodes):
+            return
+        labels, _ = format_chinese_numbers(
+            [float(it.value) for it in items], precision=precision
+        )
+        for idx, text in enumerate(labels):
+            try:
+                QgsMapLayerLegendUtils.setLegendNodeUserLabel(node, idx, text)
+            except Exception:
+                break
+        try:
+            model.refreshLayerLegend(node)
+        except Exception:
+            pass
+
+
 def _polish_raster_legend_nodes(
     model,
     node,
@@ -74,10 +201,13 @@ def _polish_raster_legend_nodes(
     legend_pt: float = 7.5,
     colorbar_width_mm: float = 4.6,
     colorbar_height_mm: float = 15.0,
+    number_format: str | None = None,
+    precision: int | None = None,
 ) -> None:
     """Strip redundant 'Band 1 (Gray)' headers and refine continuous colorbars."""
 
     from . import layout as api
+    from .styling_validation import normalize_number_format
 
     if not hasattr(model, "layerLegendNodes"):
         return
@@ -88,22 +218,35 @@ def _polish_raster_legend_nodes(
     if not legend_nodes:
         return
 
-    keep_indices: list[int] = []
-    for index, lnode in enumerate(legend_nodes):
-        cls_name = type(lnode).__name__
+    layer = node.layer() if hasattr(node, "layer") else None
+    layer_fmt = ""
+    layer_prec = precision
+    if layer is not None and hasattr(layer, "customProperty"):
         try:
-            label_text = str(lnode.data(0) or "").strip()
+            layer_fmt = str(layer.customProperty("gismap/number_format", "") or "")
+            raw_prec = layer.customProperty("gismap/number_precision", "")
+            if layer_prec is None and str(raw_prec).isdigit():
+                layer_prec = int(raw_prec)
         except Exception:
-            label_text = ""
-        lowered = label_text.lower()
-        is_band_header = len(legend_nodes) > 1 and index == 0 and (
-            cls_name == "QgsSimpleLegendNode"
-            or lowered.startswith("band ")
-            or label_text.startswith("波段")
-        )
-        if not is_band_header:
-            keep_indices.append(index)
+            pass
+    eff_fmt = normalize_number_format(
+        number_format if number_format is not None else layer_fmt
+    )
+    explicit_layout_zh = number_format is not None and eff_fmt == "zh"
 
+    keep_indices = [
+        idx
+        for idx, lnode in enumerate(legend_nodes)
+        if not (
+            len(legend_nodes) > 1
+            and idx == 0
+            and (
+                type(lnode).__name__ == "QgsSimpleLegendNode"
+                or str(lnode.data(0) or "").strip().lower().startswith("band ")
+                or str(lnode.data(0) or "").strip().startswith("波段")
+            )
+        )
+    ]
     if len(keep_indices) < len(legend_nodes) and keep_indices:
         try:
             from qgis.core import QgsMapLayerLegendUtils
@@ -121,29 +264,31 @@ def _polish_raster_legend_nodes(
             from qgis.PyQt.QtCore import QSizeF, Qt
 
             if hasattr(lnode, "setUserPatchSize"):
-                horizontal = (
+                horiz = (
                     hasattr(lnode, "settings")
                     and lnode.settings().orientation() == Qt.Horizontal
                 )
-                dimensions = (float(colorbar_width_mm), float(colorbar_height_mm))
-                lnode.setUserPatchSize(
-                    QSizeF(*(dimensions[::-1] if horizontal else dimensions))
-                )
-            if hasattr(lnode, "settings") and hasattr(lnode, "setSettings"):
-                settings = lnode.settings()
-                if settings is not None:
-                    settings.setUseContinuousLegend(True)
-                    try:
-                        from qgis.core import QgsTextFormat
+                dims = (float(colorbar_width_mm), float(colorbar_height_mm))
+                lnode.setUserPatchSize(QSizeF(*(dims[::-1] if horiz else dims)))
+            settings = lnode.settings() if hasattr(lnode, "settings") else None
+            if settings is not None and hasattr(lnode, "setSettings"):
+                settings.setUseContinuousLegend(True)
+                if eff_fmt == "zh":
+                    _apply_zh_colorbar_labels(
+                        layer, settings,
+                        force=explicit_layout_zh, precision=layer_prec,
+                    )
+                try:
+                    from qgis.core import QgsTextFormat
 
-                        fmt = QgsTextFormat.fromQFont(
-                            api.cjk_font(max(6.0, float(legend_pt) - 0.5))
-                        )
-                        fmt.setSize(max(6.0, float(legend_pt) - 0.5))
-                        settings.setTextFormat(fmt)
-                    except Exception:
-                        pass
-                    lnode.setSettings(settings)
+                    fmt = QgsTextFormat.fromQFont(
+                        api.cjk_font(max(6.0, float(legend_pt) - 0.5))
+                    )
+                    fmt.setSize(max(6.0, float(legend_pt) - 0.5))
+                    settings.setTextFormat(fmt)
+                except Exception:
+                    pass
+                lnode.setSettings(settings)
         except Exception:
             pass
 
@@ -155,10 +300,13 @@ def filter_legend_nodes(
     legend_pt: float = 7.5,
     label_overrides: Mapping[str, str] | None = None,
     hide_layer_title: bool = False,
+    number_format: str | None = None,
+    precision: int | None = None,
 ) -> list[str]:
     """Remove hidden/excluded layers, duplicate groups, and raster 'Band 1' headers."""
 
     from . import layout as api
+    from .styling_validation import normalize_number_format
 
     removed: list[str] = []
     model = legend.model()
@@ -167,6 +315,7 @@ def filter_legend_nodes(
     root = model.rootGroup()
     if root is None:
         return removed
+    eff_fmt = normalize_number_format(number_format)
 
     def prune(group) -> None:
         for node in list(group.children()):
@@ -213,10 +362,56 @@ def filter_legend_nodes(
                 except Exception:
                     pass
             if is_raster:
-                api._polish_raster_legend_nodes(model, node, legend_pt=legend_pt)
+                api._polish_raster_legend_nodes(
+                    model,
+                    node,
+                    legend_pt=legend_pt,
+                    number_format=number_format,
+                    precision=precision,
+                )
+            if eff_fmt == "zh" and layer is not None:
+                _format_layer_legend_nodes_zh(model, node, layer, precision=precision)
 
     prune(root)
     return removed
+
+
+def _rule_based_labels(renderer) -> list[str]:
+    """Collect visible rule labels from a ``QgsRuleBasedRenderer`` recursively."""
+
+    labels: list[str] = []
+    try:
+        root = renderer.rootRule()
+    except Exception:
+        return labels
+    if root is None:
+        return labels
+
+    def _walk(rule) -> None:
+        try:
+            children = list(rule.children())
+        except Exception:
+            children = []
+        if not children:
+            try:
+                active = bool(rule.active()) if hasattr(rule, "active") else True
+            except Exception:
+                active = True
+            if active:
+                lbl = str(
+                    (rule.label() if hasattr(rule, "label") else "")
+                    or (rule.description() if hasattr(rule, "description") else "")
+                    or ""
+                ).strip()
+                if lbl:
+                    labels.append(lbl)
+            return
+        for child in children:
+            _walk(child)
+
+    for child in list(root.children() or []):
+        _walk(child)
+    return labels
 
 
 def _legend_entry_metrics(
@@ -246,6 +441,8 @@ def _legend_entry_metrics(
                     labels = [str(r.label() or "") for r in renderer.ranges()]
                 except Exception:
                     labels = []
+            elif hasattr(renderer, "rootRule"):
+                labels = _rule_based_labels(renderer)
             elif hasattr(renderer, "shader"):
                 try:
                     shader = renderer.shader().rasterShaderFunction()
@@ -273,6 +470,47 @@ def _build_legend_profile(
 ) -> LegendProfile:
     """Inspect loaded QGIS layers to build an accurate Phase 9.0 LegendProfile."""
     from . import layout as api
+    from .bivariate_legend import (
+        estimate_bivariate_legend_profile,
+        extract_bivariate_spec,
+    )
+
+    biv_specs: list[dict[str, Any]] = []
+    non_biv_layers: list[Any] = []
+    for layer in shown_layers:
+        spec = extract_bivariate_spec(layer)
+        if spec is not None:
+            biv_specs.append(spec)
+        else:
+            non_biv_layers.append(layer)
+
+    if biv_specs:
+        extra_count, extra_max_width = api._legend_entry_metrics(
+            non_biv_layers, legend_pt
+        )
+        for layer in non_biv_layers:
+            name = layer.name() if hasattr(layer, "name") else ""
+            if name:
+                extra_max_width = max(
+                    extra_max_width, api.estimate_text_width_mm(name, legend_pt)
+                )
+        biv_est = estimate_bivariate_legend_profile(
+            biv_specs,
+            extra_entries=extra_count,
+            extra_max_label_mm=extra_max_width,
+            legend_pt=float(legend_pt),
+            header_title=legend_title,
+        )
+        return api.LegendProfile(
+            entry_count=biv_est["entry_count"],
+            layer_count=len(shown_layers),
+            max_label_mm=biv_est["max_label_mm"],
+            has_continuous=False,
+            has_title=bool(legend_title is None or str(legend_title).strip()),
+            legend_pt=float(legend_pt),
+            min_height_mm=float(biv_est["matrix_height_mm"]),
+            non_wrapping=True,
+        )
 
     entry_count, max_width = api._legend_entry_metrics(shown_layers, legend_pt)
     has_continuous = False
@@ -460,6 +698,20 @@ def _place_legend(layout, legend, rect, preset, config):
     return fitted, rect, width, height
 
 
+def _resolve_legend_title(
+    config: Mapping[str, Any], title: str | None, lang: str | None
+) -> str:
+    effective_lang = str(lang or config.get("lang") or "zh").lower()
+    preset_title = str(config.get("title") or "").strip()
+    if title is not None and str(title).strip():
+        return str(title)
+    if effective_lang == "en" and (
+        not preset_title or preset_title == "\u56fe\u4f8b"
+    ):
+        return "Legend"
+    return preset_title or ("Legend" if effective_lang == "en" else "\u56fe\u4f8b")
+
+
 def _add_legend(
     layout,
     map_item,
@@ -473,7 +725,7 @@ def _add_legend(
     label_overrides: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     from . import layout as api
-
+    from .bivariate_legend import add_bivariate_legend_to_layout, extract_bivariate_spec
     from qgis.core import QgsLayoutItemLegend
 
     config = preset.legend if isinstance(preset.legend, Mapping) else {}
@@ -484,32 +736,29 @@ def _add_legend(
     )
     if legend_layers is not None and not shown_layers:
         return {"visible": False, "reason": "all layers excluded from legend"}
+    legend_title = _resolve_legend_title(config, title, lang)
+    biv_entries = [
+        (lyr, spec)
+        for lyr in shown_layers
+        if (spec := extract_bivariate_spec(lyr)) is not None
+    ]
+    if biv_entries:
+        return add_bivariate_legend_to_layout(
+            layout, map_item, preset, rect, config,
+            visible_layers=visible_layers, shown_layers=shown_layers,
+            biv_entries=biv_entries, legend_title=legend_title,
+            label_overrides=label_overrides,
+        )
+
     legend = QgsLayoutItemLegend(layout)
     legend.setLinkedMap(map_item)
     legend.setCustomProperty("gismap/role", "legend")
-    # Keep empty legend box transparent so it never paints over adjacent graticule
-    # ticks.
     try:
         legend.setBackgroundEnabled(bool(config.get("background", False)))
     except Exception:
         pass
-    # Multi-panel presets can disable map filtering so a shared legend keeps
-    # every class from every styled layer (otherwise a comparison legend
-    # collapses to the first class visible in map 1).
     legend.setLegendFilterByMapEnabled(bool(config.get("filter_by_map", True)))
     legend.setAutoUpdateModel(False)
-    effective_lang = str(lang or config.get("lang") or "zh").lower()
-    preset_title = str(config.get("title") or "").strip()
-    if title is not None and str(title).strip():
-        legend_title = str(title)
-    elif effective_lang == "en" and (
-        not preset_title or preset_title == "\u56fe\u4f8b"
-    ):
-        legend_title = "Legend"
-    else:
-        legend_title = preset_title or (
-            "Legend" if effective_lang == "en" else "\u56fe\u4f8b"
-        )
     legend.setTitle(legend_title)
     columns, split_layer = _configure_columns(
         layout, legend, preset, config, shown_layers, rect
@@ -536,29 +785,22 @@ def _add_legend(
             legend.setTitle(legend_title)
             hide_single_layer_title = True
     removed = api.filter_legend_nodes(
-        legend,
-        excluded_layer_ids=excluded_ids or None,
-        legend_pt=preset.font("legend_pt", 8.0),
-        label_overrides=label_overrides,
+        legend, excluded_layer_ids=excluded_ids or None,
+        legend_pt=preset.font("legend_pt", 8.0), label_overrides=label_overrides,
         hide_layer_title=hide_single_layer_title,
+        number_format=config.get("number_format"), precision=config.get("precision"),
     )
     fitted, rect, width, height = _place_legend(layout, legend, rect, preset, config)
     return {
-        "visible": True,
-        "title": legend_title,
+        "visible": True, "title": legend_title,
         "layers": [layer.name() for layer in shown_layers],
-        "removed_hidden": removed,
-        "_item": legend,
-        "x_mm": rect["x_mm"],
-        "y_mm": rect["y_mm"],
-        "width_mm": width,
-        "height_mm": height,
+        "removed_hidden": removed, "_item": legend,
+        "x_mm": rect["x_mm"], "y_mm": rect["y_mm"],
+        "width_mm": width, "height_mm": height,
         "content_height_mm": fitted.get("content_height_mm"),
         "content_width_mm": fitted.get("content_width_mm"),
-        "clamped": fitted.get("clamped", False),
-        "columns": columns,
-        "split_layer": split_layer,
-        "legend_pt": fitted.get("legend_pt"),
+        "clamped": fitted.get("clamped", False), "columns": columns,
+        "split_layer": split_layer, "legend_pt": fitted.get("legend_pt"),
     }
 
 

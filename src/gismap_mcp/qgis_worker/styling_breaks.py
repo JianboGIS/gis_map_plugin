@@ -389,10 +389,32 @@ def compute_breaks(
     )
 
 
-def format_number(value: float) -> str:
+def format_number(
+    value: float,
+    *,
+    number_format: str | None = None,
+    unit_scale: float | None = None,
+    unit_suffix: str = "",
+    precision: int | None = None,
+) -> str:
     if value is None or not math.isfinite(float(value)):
         return "-"
     number = float(value)
+    if abs(number) == 0.0:
+        number = 0.0
+    fmt = (number_format or "default").strip().lower()
+    if fmt in {"zh", "cn", "chinese", "wan_yi", "zh_cn", "zh-cn"}:
+        if unit_scale is None:
+            unit_scale, unit_suffix = choose_chinese_unit([number])
+        if number == 0.0:
+            return "0"
+        scaled = number / float(unit_scale)
+        dec = (
+            _default_chinese_decimals(abs(scaled), unit_suffix)
+            if precision is None
+            else int(precision)
+        )
+        return _render_scaled_number(scaled, unit_suffix, dec)
     if abs(number) >= 1000:
         return f"{number:,.0f}"
     if abs(number) >= 10:
@@ -400,11 +422,189 @@ def format_number(value: float) -> str:
     return f"{number:.2f}".rstrip("0").rstrip(".")
 
 
-def break_labels(breaks: Sequence[float]) -> list[str]:
-    return [
-        f"{format_number(lower)} - {format_number(upper)}"
-        for lower, upper in zip(breaks, breaks[1:])
+def choose_chinese_unit(values: Sequence[float]) -> tuple[float, str]:
+    """Select one unified scale factor and Chinese unit (``万`` or ``亿``)."""
+    finite = [
+        abs(float(v)) for v in values if v is not None and math.isfinite(float(v))
     ]
+    max_abs = max(finite, default=0.0)
+    if max_abs >= 1e8:
+        return 1e8, "亿"
+    if max_abs >= 1e4:
+        return 1e4, "万"
+    return 1.0, ""
+
+
+def _default_chinese_decimals(abs_scaled: float, unit_suffix: str) -> int:
+    if unit_suffix:
+        return 1 if abs_scaled >= 100 else 2
+    if abs_scaled >= 1000:
+        return 0
+    if abs_scaled >= 10:
+        return 1
+    return 2
+
+
+def _render_scaled_number(scaled: float, unit_suffix: str, decimals: int) -> str:
+    if abs(scaled) == 0.0:
+        return "0"
+    if decimals <= 0:
+        text = f"{scaled:,.0f}" if not unit_suffix else f"{scaled:.0f}"
+    else:
+        raw = f"{scaled:,.{decimals}f}" if not unit_suffix else f"{scaled:.{decimals}f}"
+        text = raw.rstrip("0").rstrip(".")
+    if text in ("-0", "-0.0"):
+        return "0"
+    return f"{text}{unit_suffix}"
+
+
+def format_chinese_numbers(
+    values: Sequence[float],
+    *,
+    precision: int | None = None,
+) -> tuple[list[str], dict[str, Any]]:
+    """Format a sequence of numbers with unified Chinese ``万``/``亿`` magnitude.
+
+    Precision is increased automatically when needed so distinct breakpoints do
+    not collapse to identical strings (avoiding duplicate legend labels) while
+    the caller's original numeric breaks remain unmodified.
+    """
+    unit_scale, unit_suffix = choose_chinese_unit(values)
+    finite_pairs = [
+        (i, float(v))
+        for i, v in enumerate(values)
+        if v is not None and math.isfinite(float(v))
+    ]
+    if not finite_pairs:
+        return ["-" for _ in values], {
+            "unit": unit_suffix,
+            "scale": unit_scale,
+            "precision": 0,
+        }
+
+    max_scaled = max(abs(v / unit_scale) for _, v in finite_pairs)
+    dec = (
+        _default_chinese_decimals(max_scaled, unit_suffix)
+        if precision is None
+        else max(0, int(precision))
+    )
+
+    distinct_vals = sorted({v for _, v in finite_pairs})
+    while dec < 10 and len(distinct_vals) > 1:
+        rendered_distinct: dict[str, float] = {}
+        collision = False
+        for v in distinct_vals:
+            txt = (
+                "0"
+                if v == 0.0
+                else _render_scaled_number(v / unit_scale, unit_suffix, dec)
+            )
+            prev = rendered_distinct.get(txt)
+            if prev is not None and abs(v - prev) > 1e-12:
+                collision = True
+                break
+            rendered_distinct[txt] = v
+        if not collision:
+            break
+        dec += 1
+
+    out: list[str] = []
+    seen_texts: dict[str, float] = {}
+    for val in values:
+        if val is None or not math.isfinite(float(val)):
+            out.append("-")
+            continue
+        num = 0.0 if float(val) == 0.0 else float(val)
+        if num == 0.0:
+            out.append("0")
+            continue
+        txt = _render_scaled_number(num / unit_scale, unit_suffix, dec)
+        prev = seen_texts.get(txt)
+        if prev is not None and abs(num - prev) > 1e-12:
+            txt = f"{num / unit_scale:.10g}{unit_suffix}"
+        seen_texts[txt] = num
+        out.append(txt)
+    return out, {"unit": unit_suffix, "scale": unit_scale, "precision": dec}
+
+
+def format_numbers(
+    values: Sequence[float],
+    *,
+    number_format: str | None = None,
+    precision: int | None = None,
+    log_fallback: bool = False,
+) -> list[str]:
+    """Format a sequence of legend numbers using default or Chinese rules."""
+    fmt = (number_format or "default").strip().lower()
+    if fmt in {"zh", "cn", "chinese", "wan_yi", "zh_cn", "zh-cn"}:
+        labels, _ = format_chinese_numbers(values, precision=precision)
+        return labels
+    if log_fallback:
+        return [
+            f"{float(v):.6g}" if v is not None and math.isfinite(float(v)) else "-"
+            for v in values
+        ]
+    return [format_number(v) for v in values]
+
+
+def break_labels(
+    breaks: Sequence[float],
+    *,
+    number_format: str | None = None,
+    precision: int | None = None,
+) -> list[str]:
+    formatted = format_numbers(breaks, number_format=number_format, precision=precision)
+    return [f"{lower} - {upper}" for lower, upper in zip(formatted, formatted[1:])]
+
+
+def centered_breaks(breaks: Sequence[float], center: float) -> list[float]:
+    """Align an existing break sequence so ``center`` is an exact class boundary."""
+    ordered = [float(b) for b in breaks]
+    if len(ordered) < 2 or not (ordered[0] < center < ordered[-1]):
+        return ordered
+    if any(math.isclose(b, center, rel_tol=1e-9, abs_tol=1e-9) for b in ordered):
+        return ordered
+    if len(ordered) == 2:
+        return [ordered[0], float(center), ordered[1]]
+    interior = ordered[1:-1]
+    closest_idx = min(range(len(interior)), key=lambda i: abs(interior[i] - center)) + 1
+    ordered[closest_idx] = float(center)
+    return _dedupe_breaks(ordered, ordered[-1])
+
+
+def centered_palette_colors(
+    palette,
+    breaks: Sequence[float],
+    center: float,
+    *,
+    space: str = "cielab",
+) -> list[str]:
+    """Sample a diverging palette around ``center`` across ``breaks`` intervals."""
+    kind = palette.kind.lower()
+    if kind in ("categorical", "qualitative", "nominal"):
+        raise StylingError(
+            "Use categorized or paletted for nominal colors", code="INVALID_PALETTE"
+        )
+    count = max(1, len(breaks) - 1)
+    k = max(8, count)
+    full = interpolate_palette(palette.colors, 2 * k + 1, space=space)
+    lower_ramp = full[: k + 1]
+    upper_ramp = full[k:]
+    low_count = sum(
+        1
+        for lo, hi in zip(breaks, breaks[1:])
+        if 0.5 * (float(lo) + float(hi)) < center
+    )
+    high_count = count - low_count
+    if low_count > 0 and high_count > 0:
+        low_colors = interpolate_palette(lower_ramp, low_count + 1, space=space)[
+            :low_count
+        ]
+        high_colors = interpolate_palette(upper_ramp, high_count + 1, space=space)[1:]
+        return [*low_colors, *high_colors]
+    if low_count == 0:
+        return interpolate_palette(upper_ramp, count, space=space)
+    return interpolate_palette(lower_ramp, count, space=space)
 
 
 def normalize_paletted_classes(

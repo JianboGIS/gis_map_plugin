@@ -5,11 +5,36 @@ from pathlib import Path
 from typing import Any
 
 from .backends.base import BackendError
+from .qgis_worker.styling_breaks import StylingError
+from .qgis_worker.styling_validation import validate_style_spec
 from .tool_inputs import (
     _error_payload,
     _output_overlaps_input,
     _require_layer,
 )
+from .utils.presets import load_presets
+
+
+def _validate_inline_style(
+    style: dict[str, Any],
+    *,
+    library=None,
+    allow_auto_palette: bool = False,
+    allow_empty: bool = False,
+    layer_index: int | None = None,
+) -> None:
+    try:
+        validate_style_spec(
+            style,
+            library=library or load_presets(),
+            allow_auto_palette=allow_auto_palette,
+            allow_empty=allow_empty,
+        )
+    except StylingError as exc:
+        details = dict(exc.details or {})
+        if layer_index is not None:
+            details["layer_index"] = layer_index
+        raise BackendError(str(exc), code=exc.code, details=details) from exc
 
 
 def _resolve_layout_inputs(layers, project_path, recipe):
@@ -17,6 +42,7 @@ def _resolve_layout_inputs(layers, project_path, recipe):
         raise BackendError("layers must be a non-empty list", code="INVALID_PARAMETER")
     resolved_layers: list[dict[str, Any]] = []
     input_paths: list[str] = []
+    library = None
     for index, entry in enumerate(layers):
         if isinstance(entry, str):
             path = _require_layer(entry, field=f"layers[{index}]")
@@ -44,7 +70,17 @@ def _resolve_layout_inputs(layers, project_path, recipe):
                         details={"path": str(qml)},
                     )
                 resolved["style"] = str(qml.resolve())
-            elif style is not None and not isinstance(style, dict):
+            elif isinstance(style, dict):
+                if style:
+                    library = library or load_presets()
+                    _validate_inline_style(
+                        style,
+                        library=library,
+                        allow_auto_palette=True,
+                        allow_empty=True,
+                        layer_index=index,
+                    )
+            elif style is not None:
                 raise BackendError(
                     f"layers[{index}].style must be an object or .qml path",
                     code="INVALID_PARAMETER",
@@ -125,6 +161,7 @@ def register_styles(server, _execute):
                 raise BackendError(
                     "style must be a non-empty object", code="INVALID_PARAMETER"
                 )
+            _validate_inline_style(style, allow_auto_palette=False)
             if style_path:
                 target = Path(style_path).expanduser()
                 if target.suffix.lower() != ".qml":

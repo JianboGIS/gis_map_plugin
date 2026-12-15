@@ -49,7 +49,7 @@ def test_candidate_build_and_extras(tmp_path):
     fallback = release.base._parse_pyproject_regex(
         (root / "pyproject.toml").read_text(encoding="utf8"), root / "pyproject.toml"
     )
-    assert project["version"] == "0.8.1"
+    assert project["version"] == "0.9.0"
     assert (
         project["extras"]
         == fallback["extras"]
@@ -81,8 +81,59 @@ def test_candidate_build_and_extras(tmp_path):
         assert info.partition("\n\n")[2].strip() == expected
     hashes = install.checksums(output, 3)
     manifest = json.loads((output / "manifest.json").read_bytes())
-    assert manifest["versions"] == {"gismap_mcp": "0.8.1", "client_plugin": "0.8.1"}
+    assert manifest["versions"] == {
+        "gismap_mcp": project["version"],
+        "client_plugin": project["version"],
+    }
     assert set(manifest["artifacts"]) == {"wheel", "sdist", "client_plugin"}
     assert {a["file"]: a["sha256"] for a in manifest["artifacts"].values()} == hashes
     with pytest.raises(FileExistsError):
         release.build(root, output)
+
+
+@pytest.mark.parametrize(
+    "previous,artifacts,expected_count",
+    [
+        ("0.7.0", {"a": 1, "b": 2, "c": 3, "d": 4}, 4),
+        ("0.8.0", {"a": 1, "b": 2, "c": 3}, 3),
+        ("0.8.1", {"a": 1, "b": 2, "c": 3}, 3),
+        ("0.8.2", {"a": 1, "b": 2, "c": 3}, 3),
+    ],
+)
+def test_previous_checksum_count_handles_legacy_and_current_releases(
+    previous, artifacts, expected_count
+):
+    manifest = {"versions": {"gismap_mcp": previous}, "artifacts": artifacts}
+    assert install.previous_checksum_count(manifest) == expected_count
+
+
+@pytest.mark.parametrize(
+    "prev_ver,curr_ver",
+    [
+        ("0.7.0", "0.8.0"),
+        ("0.8.0", "0.8.1"),
+        ("0.8.1", "0.8.2"),
+        ("0.8.2", "0.9.0"),
+    ],
+)
+def test_transition_versions_support_legacy_and_future_upgrades(prev_ver, curr_ver):
+    assert install.validate_transition_versions(
+        {"versions": {"gismap_mcp": prev_ver}}, curr_ver
+    ) == (prev_ver, curr_ver)
+
+
+@pytest.mark.parametrize(
+    "prev_ver,curr_ver",
+    [
+        ("0.8.1", "0.8.1"),
+        ("0.8.2", "0.8.1"),
+        ("0.9.0", "0.8.2"),
+        ("0.8", "0.8.2"),
+        ("0.8.1", "dev"),
+    ],
+)
+def test_transition_versions_reject_invalid_or_non_upgrade(prev_ver, curr_ver):
+    with pytest.raises(ValueError):
+        install.validate_transition_versions(
+            {"versions": {"gismap_mcp": prev_ver}}, curr_ver
+        )

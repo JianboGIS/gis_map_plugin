@@ -374,9 +374,12 @@ def _can_stay_in_memory(step: Mapping[str, Any], steps: list[dict[str, Any]]) ->
     if params.get("output_path"):
         return False
     action = str(step.get("action") or "")
-    if {"create_map_layout", "style_layer", "export_map"} & _step_has_output_consumers(
-        str(step.get("id") or ""), steps
-    ):
+    if {
+        "create_map_layout",
+        "style_layer",
+        "export_map",
+        "inspect_layer",
+    } & _step_has_output_consumers(str(step.get("id") or ""), steps):
         return False
     return action in {
         "reproject_layer",
@@ -392,19 +395,10 @@ def _can_stay_in_memory(step: Mapping[str, Any], steps: list[dict[str, Any]]) ->
 
 def _default_handler(action: str, params: dict[str, Any]) -> dict[str, Any]:
     from gismap_mcp.qgis_worker import layout, processing, styling
-    from gismap_mcp.qgis_worker.inspect import inspect_dataset
+    from gismap_mcp.qgis_worker.inspect import inspect_from_params
 
     if action == "inspect_layer":
-        path = params.get("path")
-        if not path:
-            raise ValueError("inspect_layer requires a 'path' parameter")
-        return inspect_dataset(
-            str(path),
-            sample_limit=int(params.get("sample_limit", 5)),
-            include_invalid_geometry_count=bool(
-                params.get("include_invalid_geometry_count", True)
-            ),
-        )
+        return inspect_from_params(params)
     if action == "list_cartography_presets":
         return layout.list_cartography_presets(params)
     if action == "style_layer":
@@ -504,6 +498,20 @@ def _validated_steps(raw_steps):
                 details={"supported_actions": sorted(_SUPPORTED_ACTIONS)},
             )
         step_params = dict(raw.get("params") or {})
+        if action == "inspect_layer":
+            from gismap_mcp.qgis_worker.inspect import (
+                normalize_field_profile,
+                normalize_inspect_request,
+            )
+
+            if "field_profile" in step_params:
+                raw_fp = step_params["field_profile"]
+                if not (isinstance(raw_fp, str) and raw_fp.strip().startswith("$")):
+                    normalize_field_profile(raw_fp)
+            if "request" in step_params:
+                raw_req = step_params["request"]
+                if not (isinstance(raw_req, str) and raw_req.strip().startswith("$")):
+                    normalize_inspect_request(raw_req)
         out_path = step_params.get("output_path")
         if (
             isinstance(out_path, str)

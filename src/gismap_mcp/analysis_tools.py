@@ -454,12 +454,16 @@ def register_raster(server, _execute):
     @server.tool(
         name="search_qgis_algorithms",
         description=(
-            "Search the local QGIS Processing registry by keyword and/or "
-            "provider (including the GISMap synthetic runners 'gismap:analysis' "
-            "goal-based spatial analysis with plan-only execute=false, "
-            "'gismap:workflow' parallel DAG and 'gismap:batch'). Pass algorithm_id "
-            "(or include_parameters=True) to return the full parameter schema "
-            "before calling run_qgis_algorithm."
+            "Search the local QGIS Processing registry by Chinese or English "
+            "keyword/intent and/or provider (including the GISMap synthetic "
+            "runners 'gismap:analysis' goal-based spatial analysis with plan-only "
+            "execute=false, 'gismap:workflow' parallel DAG and 'gismap:batch'). "
+            "Chinese queries use an offline synonym index and return "
+            "search_guidance distinguishing locally direct algorithms, "
+            "multi-step workflows (e.g. NDVI, transition matrix) and missing "
+            "providers without fabricating unavailable algorithms. Pass "
+            "algorithm_id (or include_parameters=True) to return the full "
+            "parameter schema before calling run_qgis_algorithm."
         ),
     )
     def search_qgis_algorithms(

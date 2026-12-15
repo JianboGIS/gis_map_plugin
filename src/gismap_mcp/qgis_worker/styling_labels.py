@@ -481,6 +481,8 @@ def _label_visibility(labels, settings):
 def _label_source(layer, style):
     from . import styling
 
+    if not style.get("renderer") and not style.get("type"):
+        styling.validate_style_spec(style, layer=layer, layer_type="vector")
     labels = style.get("labels")
     if not isinstance(labels, Mapping):
         labels = {}

@@ -99,10 +99,23 @@ def test_run_directory_and_case_selection_are_deterministic(tmp_path):
 # ---------------------------------------------------------------------------
 def test_readme_links_the_phase12_guide_and_case_library():
     text = read("README.md")
-    assert "0.8.1" in text
-    assert "17 MCP tools" in text
-    assert "docs/phase12-guide.md" in text
-    assert "scripts/phase12_examples.py" in text
+    for token in (
+        "0.9.0",
+        "0.8.2",
+        "0.8.1",
+        "17 MCP tools",
+        "docs/phase12-guide.md",
+        "scripts/phase12_examples.py",
+        "docs/acceptance-0.9.0.md",
+        "docs/acceptance-0.8.2.md",
+        "docs/guides/field-semantics.md",
+        "docs/guides/smart-inspect.md",
+        "docs/guides/style-prediction.md",
+        "field_profile",
+        "style_suggestions",
+        'recipe="auto"',
+    ):
+        assert token in text, token
     assert "Phase 8.5" in text and "Phase 11" in text
     assert "layout_review" in text
 

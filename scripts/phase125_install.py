@@ -1,9 +1,10 @@
-"""Offline Windows installation acceptance for the 0.8.1 candidate."""
+"""Offline Windows installation acceptance for GISMap release candidates."""
 
 import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -143,6 +144,29 @@ def probe(exe, cwd, env, out, label, source):
     )
 
 
+def parse_semver(version):
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", str(version))
+    require(match is not None, f"Invalid release version: {version!r}")
+    return tuple(int(part) for part in match.groups())
+
+
+def previous_checksum_count(previous_manifest):
+    previous = previous_manifest["versions"]["gismap_mcp"]
+    require(parse_semver(previous) >= (0, 7, 0), previous)
+    if previous == "0.7.0":
+        return 4
+    artifacts = previous_manifest.get("artifacts")
+    if isinstance(artifacts, dict) and len(artifacts) in (3, 4):
+        return len(artifacts)
+    return 3
+
+
+def validate_transition_versions(previous_manifest, current):
+    previous = previous_manifest["versions"]["gismap_mcp"]
+    require(parse_semver(current) > parse_semver(previous), (previous, current))
+    return previous, current
+
+
 def main():
     parser = argparse.ArgumentParser()
     for key in ("release", "previous", "source", "wheels", "out", "qgis"):
@@ -156,11 +180,10 @@ def main():
     out = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=args.out))
     print(out, flush=True)
     hashes = checksums(args.release, 3)
-    previous = json.loads((args.previous / "manifest.json").read_bytes())["versions"][
-        "gismap_mcp"
-    ]
-    require(previous in ("0.7.0", "0.8.0"), previous)
-    old = checksums(args.previous, 4 if previous == "0.7.0" else 3)
+    previous_manifest = json.loads((args.previous / "manifest.json").read_bytes())
+    current = rpc.load_versions(repo)["gismap_mcp"]
+    previous, current = validate_transition_versions(previous_manifest, current)
+    old = checksums(args.previous, previous_checksum_count(previous_manifest))
     source = args.source / "processed/vectors/czt_cities_proj.gpkg"
     report = {
         "release": hashes,
@@ -196,8 +219,6 @@ def main():
                 cwd,
             )
             report["cwd"] = str(cwd)
-            current = rpc._parse_pyproject(repo / "pyproject.toml")["version"]
-            require(current == "0.8.1", current)
 
             def copy_package(folder, name, expected):
                 package = shutil.copyfile(folder / name, cwd / name)

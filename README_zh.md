@@ -1,15 +1,15 @@
 # GISMap
 
-**版本 0.8.1** | [English](README.md) | 17 个 MCP 工具 | Windows x64 · QGIS 3.44.15（已实测验收） | MIT 协议
+**版本 0.9.0** | [English](README.md) | 17 个 MCP 工具 | Windows x64 · QGIS 3.44.15 | MIT 协议
 
 **面向 QGIS 的出版级空间分析与期刊专题制图工具，通过 Model Context Protocol（MCP）向 AI 客户端开放。**
 
 GISMap 让主流 AI 编程与对话客户端（Codex CLI、Claude Code/Desktop、Cursor、Antigravity、DSH）通过标准 stdio MCP 协议直接驱动本地真实的 **QGIS / PyQGIS 引擎**：执行空间分析、生成可继续在 QGIS 中打开编辑的 `.qgz` 工程与 `.qpt` 排版模板，并导出符合学术期刊栏宽和 DPI 要求的 PNG、TIFF、PDF 与 SVG 成图。
 
-> **v0.8.1 当前支持范围（Windows 实测通过）**
-> **0.8.1** 版本已针对 **Windows 11 x64**（`CPython 3.12.14`）和本机 **QGIS 3.44.15-Solothurn**（`GDAL 3.13.3`、`PROJ 9.8`）**无头工作模式**完成全量测试、五阶段安装/升级/回退以及压力与复杂制图验收。macOS、Linux、其他 QGIS 版本以及 QGIS Desktop Bridge 桌面实时联动 GUI 将在后续版本逐步适配。
+> **v0.9.0 范围与已验收历史基线（`0.8.2` / `0.8.1`）**
+> **0.9.0** 版本面向 **Windows 11 x64**（`CPython 3.12.14`）与本机 **QGIS 3.44.15-Solothurn**（`GDAL 3.13.3`、`PROJ 9.8`）**无头工作模式**，验收记录见 [0.9.0 验收文档](docs/acceptance-0.9.0.md)。此前 **0.8.2**（见 [0.8.2 验收文档](docs/acceptance-0.8.2.md)）与 **0.8.1** 的实测基线保留在下述历史文档中。macOS、Linux、其他 QGIS 版本以及 QGIS Desktop Bridge 桌面实时联动 GUI 将在后续版本逐步适配。
 >
-> 验收与构建文档：[Windows 验收记录](docs/phase125-acceptance.md) · [安装与回退记录](docs/phase125-install.md) · [发布构建说明](docs/phase12-release.md) · [Phase 12 操作手册](docs/phase12-guide.md)
+> 验收与构建文档：[0.9.0 验收文档](docs/acceptance-0.9.0.md) · [0.8.2 验收文档](docs/acceptance-0.8.2.md) · [0.8.1/0.8.0 历史验收基线](docs/phase125-acceptance.md) · [安装与回退记录](docs/phase125-install.md) · [发布构建说明](docs/phase12-release.md) · [Phase 12 操作手册](docs/phase12-guide.md)
 
 ---
 
@@ -77,6 +77,19 @@ GISMap 让主流 AI 编程与对话客户端（Codex CLI、Claude Code/Desktop�
 
 `gismap:analysis` 会校验输入不可变性、强制米制投影，并在 `output_dir` 内输出量化质检结论 `quality.verdict`、中文报告 `analysis_report.md`、完整指纹审计 `analysis_audit.json` 与可选 `.qgz` 成图。涉及中国范围时自动保留 `CHINA_MAP_COMPLIANCE` 提示并置 `review_required=true` 提醒人工审图。
 
+### 0.9.0 新增能力
+
+- **纯统计矢量字段语义画像（`field_semantics` / `field_semantics_rules`）**：支持 15 类语义角色（`identifier`、`code`、`constant`、`empty`、`sequence`、`numeric_text`、`error`、`geographic_measure`、`total`、`density`、`ratio`、`change`、`continuous`、`category`、`text`）及单位分组，零几何扫描。默认 `field_profile="auto"` 对大图层（`feature_count > 5000`）自动采用代表性抽样，需精确全量统计时可显式传入 `field_profile="full"`（见 [字段语义画像指南](docs/guides/field-semantics.md)）。
+- **智能图层探查 `inspect_layer`（`field_profile`、`request`、`style_suggestions`）**：新增可选 `field_profile`（`"auto"` / `"none"` / `"sample"` / `"full"`）与制图意图 `request`，输出结构化 `field_profile` 与可直接传入 `style_layer` 的 `style_suggestions`（含 `recommended_fields`、`ignored_fields`、`warnings`、`styles`）。当传入 `sample_limit=0` 时，不回传任何原始样例行（`sample_rows=[]`），但 `field_profile` 仍保留聚合汇总值（如极值与计数），若需跳过统计画像可设 `field_profile="none"`（见 [智能图层探查指南](docs/guides/smart-inspect.md)）。
+- **`recipe="auto"` 语义选型、风险提示与原生 3×3 双变量图例（`style_prediction`、`bivariate_legend`）**：自动制图按置信度门控与安全降权规则筛选字段，拒绝强转编码、标识、数字文本或未投影地理面积，低置信/歧义时返回 `warnings`、`ignored_fields` 与 `MAP_INPUT_REQUIRED`；9 规则双变量专题自动渲染为原生矢量 3×3 矩阵图例（`bivariate_spec.py` / `bivariate_legend.py`）。由于矩阵图例为静态布局图元，在 QGIS 中手工更改双变量符号颜色或分级断点后须通过 `create_map_layout` 重建布局（见 [智能样式预测指南](docs/guides/style-prediction.md)）。
+
+### 0.8.2 已上线能力
+
+- **中文与中英混合算法检索（`search_qgis_algorithms`）**：提供 76 条中文 GIS 意图的离线同义词索引与按实装实时判定的可用性分级（`direct` / `workflow` / `filtered_out` / `related_only` / `missing_provider`），缺失能力不捏造推荐（见 [中文检索指南](docs/guides/chinese-search.md)）。
+- **统一样式校验与发散/比值色带约束**：`style_layer` 与 `create_map_layout` 内嵌 `style` 共用参数校验（`UNKNOWN_PARAMETER`、`UNKNOWN_FIELD`、`GEOMETRY_MISMATCH`），支持 `semantics`/`center` 语义锚定、`PALETTE_SEMANTIC_CONFLICT` 拦截与 `override_warnings`/`strict` 控制（见 [智能样式指南](docs/guides/smart-styling.md)）。
+- **中文图例数值格式（万/亿）与极小面尺度描边**：`"number_format": "zh"` 在分级与连续色标图例中统一量级并防止相邻断点文本重复；可选 `tiny_polygon_stroke` 基于 `@map_scale` 与物理毫米表达式增强极小面边界而不改动源几何（见 [智能样式指南](docs/guides/smart-styling.md)）。
+- **Skill 三层按需加载与上下文预算管理**：精简 `plugin/rules/AGENTS.md` 与六个 `SKILL.md` 入口，将长参数与案例下沉至 `references/*.md` 并补充链接可达性与预算回归测试（见 [Skill 预算指南](docs/guides/skill-budget.md)）。
+
 ---
 
 ## 快速开始（Windows x64）
@@ -87,11 +100,11 @@ GISMap 让主流 AI 编程与对话客户端（Codex CLI、Claude Code/Desktop�
 
 ### 1. 安装 MCP Server
 
-**方式 A — 从 0.8.1 发布包安装（推荐最终用户）：**
+**方式 A — 从 0.9.0 发布包安装（推荐最终用户）：**
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install gismap_mcp-0.8.1-py3-none-any.whl
+.venv\Scripts\python.exe -m pip install gismap_mcp-0.9.0-py3-none-any.whl
 .venv\Scripts\python.exe -c "import importlib.metadata as m; print(m.version('gismap-mcp'))"
 ```
 
@@ -170,7 +183,7 @@ GISMap 会自动探测标准 Windows QGIS 与 OSGeo4W 安装目录；如安装�
 | # | 工具名 | 功能说明 |
 | ---: | :--- | :--- |
 | 1 | `check_qgis_environment` | 返回 QGIS/GDAL/PROJ 版本、Processing 算法数、中文字体及 16 项运行时诊断。 |
-| 2 | `inspect_layer` | 只读探查矢量/栅格元数据：几何/波段、字段、前 5 行抽样、范围、CRS、无效几何数、编码及 CGCS2000 分带建议。 |
+| 2 | `inspect_layer` | 只读探查矢量/栅格元数据：几何/波段、字段、前 5 行抽样、范围、CRS、无效几何数、编码及 CGCS2000 建议，并支持矢量 `field_profile`（`auto`/`none`/`sample`/`full`）、`request` 与 `style_suggestions`。 |
 | 3 | `reproject_layer` | 矢量/栅格重投影；`auto_cgcs2000` 自动计算 3°/6° 高斯-克吕格分带。 |
 | 4 | `fix_geometries` | 调用 `native:fixgeometries` 修复无效几何并报告修复前后数量。 |
 | 5 | `buffer_layer` | 米级缓冲区（内置地理坐标系拦截与 `auto_reproject` 保护，支持融合）。 |
@@ -282,8 +295,8 @@ create_map_layout(
 可复现发布包构建与核验：
 
 ```powershell
-# Windows 0.8.1 三件套发布构建（wheel、sdist、客户端插件 ZIP）
-.venv\Scripts\python.exe scripts/phase125_release.py --out output_demo/phase125/release-0.8.1
+# Windows 0.9.0 三件套发布构建（wheel、sdist、客户端插件 ZIP）
+.venv\Scripts\python.exe scripts/phase125_release.py --out output_demo/0.9.0/release
 
 # 四件套兼容构建 + 归档校验 + 仓库外干净虚拟环境 MCP stdio 实测
 .venv\Scripts\python.exe scripts/phase12_release.py build --out-dir output_demo/phase12/release
@@ -298,7 +311,8 @@ create_map_layout(
 ## 文档导航
 
 - **入门与运维**：[Phase 12 中文操作手册](docs/phase12-guide.md) · [客户端配置与升级回退](docs/client-setup.md) · [运行时诊断说明](docs/phase12-runtime.md) · [合成图示例清单](docs/synthetic-maps.md)
-- **Windows 0.8.1 发布与验收证据**：[本地构建与验收说明](docs/phase12-release.md) · [Windows 验收总览](docs/phase125-acceptance.md) · [五阶段安装与回退记录](docs/phase125-install.md) · [长株潭复杂成图验收](docs/phase125-maps.md) · [长株潭稳定性压测](docs/phase125-stress.md)
+- **0.9.0 与 Windows 历史验收证据**：[0.9.0 验收文档](docs/acceptance-0.9.0.md) · [0.8.2 验收文档](docs/acceptance-0.8.2.md) · [本地构建与验收说明](docs/phase12-release.md) · [0.8.1/0.8.0 历史基线](docs/phase125-acceptance.md) · [五阶段安装与回退记录](docs/phase125-install.md) · [长株潭复杂成图验收](docs/phase125-maps.md) · [长株潭稳定性压测](docs/phase125-stress.md)
+- **0.9.0 与 0.8.2 特性指南**：[字段语义画像](docs/guides/field-semantics.md) · [智能图层探查](docs/guides/smart-inspect.md) · [智能样式预测](docs/guides/style-prediction.md) · [中文算法检索](docs/guides/chinese-search.md) · [智能样式、中文图例与极小面描边](docs/guides/smart-styling.md) · [Skill 分层与上下文预算](docs/guides/skill-budget.md)
 - **Phase 7–11 能力指南**：[空间分析（`gismap:analysis`）](docs/guides/phase11-analysis.md) · [分析交付与 QA](docs/guides/phase11-delivery.md) · [多页批量成图](docs/guides/phase10-batch.md) · [多面板排版](docs/guides/phase10-layout.md) · [自适应布局（`auto`）](docs/guides/phase90-layout.md) · [参考图测量](docs/guides/phase95-reference.md) · [自动审图（`8.5`）](docs/guides/phase85-review.md)
 - **制图与计算专题**：[符号化](docs/guides/phase7-styling.md) · [计算引擎](docs/guides/phase8-compute.md) · [印前检查](docs/guides/phase8-prepress.md) · [参考索引](docs/guides/phase8-reference.md) · [视觉复核](docs/guides/phase8-review.md) · [地图统计](docs/map-statistics.md) · [栅格一致性](docs/raster-parity.md) · [性能基准](docs/cartography-performance.md)
 - **桌面桥接与历史归档**：[Desktop Bridge 协议](docs/desktop-bridge.md) · [QGIS 桌面插件说明](qgis_desktop_plugin/README.md) · [工程踩坑记录（`ISSUE-001`–`072`）](docs/history/engineering-log.md) · [早期 PRD（归档）](docs/history/PRD.md)

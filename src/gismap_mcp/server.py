@@ -27,6 +27,8 @@ from gismap_mcp.backends.headless import (
 )
 
 from . import analysis_tools, cartography_tools
+from .qgis_worker.inspect import normalize_field_profile, normalize_inspect_request
+from .qgis_worker.processing_inputs import ProcessingError
 from .tool_inputs import _error_payload, _validate_layer_path
 
 LOGGER = logging.getLogger("gismap_mcp.server")
@@ -154,30 +156,44 @@ def _register_inspection(server: FastMCP, manager: BackendManager) -> None:
         name="inspect_layer",
         description=(
             "Inspect a vector or raster layer read-only. Returns layer type, "
-            "geometry/band metadata, fields, up to 5 sample rows, bbox, CRS and "
-            "a CGCS2000 projection recommendation for geographic data in China."
+            "geometry/band metadata, fields, up to 5 sample rows, bbox, CRS, "
+            "a CGCS2000 projection recommendation for geographic data in China, "
+            "and for vector layers (unless field_profile='none') semantic field "
+            "profiling (field_profile: auto/none/sample/full) and style_layer "
+            "suggestions (style_suggestions)."
         ),
     )
     def inspect_layer(
         path: str,
         sample_limit: int = 5,
         include_invalid_geometry_count: bool = True,
+        field_profile: str = "auto",
+        request: str | None = None,
     ) -> dict[str, Any]:
         try:
             validated = _validate_layer_path(path)
-            result = manager.get().execute(
-                "inspect_layer",
-                {
-                    "path": validated,
-                    "sample_limit": max(0, min(int(sample_limit), 5)),
-                    "include_invalid_geometry_count": bool(
-                        include_invalid_geometry_count
-                    ),
-                },
-            )
+            profile_mode = normalize_field_profile(field_profile)
+            normalized_request = normalize_inspect_request(request)
+            params: dict[str, Any] = {
+                "path": validated,
+                "sample_limit": max(0, min(int(sample_limit), 5)),
+                "include_invalid_geometry_count": bool(
+                    include_invalid_geometry_count
+                ),
+            }
+            if profile_mode != "auto":
+                params["field_profile"] = profile_mode
+            if normalized_request:
+                params["request"] = normalized_request
+            result = manager.get().execute("inspect_layer", params)
         except BackendError as exc:
             LOGGER.warning("inspect_layer failed: %s", exc)
             return _error_payload(exc)
+        except ProcessingError as exc:
+            LOGGER.warning("inspect_layer validation failed: %s", exc)
+            return _error_payload(
+                BackendError(str(exc), code=exc.code, details=exc.details)
+            )
         except Exception as exc:
             LOGGER.warning("inspect_layer failed: %s", exc)
             return _error_payload(

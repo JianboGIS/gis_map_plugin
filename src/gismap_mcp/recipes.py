@@ -490,11 +490,14 @@ def _thematic_style(name, opts):
             renderer="graduated",
             field=field,
             classes=count,
-            mode="jenks",
+            mode=opts.pop("mode", "jenks"),
             palette=opts.pop("palette", RAMP),
-            stroke_width=0.12,
-            stroke_color="#617881",
+            stroke_width=opts.pop("stroke_width", 0.12),
+            stroke_color=opts.pop("stroke_color", "#617881"),
         )
+        for key in ("semantics", "center", "number_format"):
+            if key in opts:
+                style[key] = opts.pop(key)
         if "label_field" in opts:
             style["labels"] = dict(
                 field=opts.pop("label_field"),

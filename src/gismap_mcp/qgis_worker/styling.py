@@ -66,10 +66,15 @@ from .styling_breaks import (
     _segment_cost as _segment_cost,
     break_labels as break_labels,
     categorical_colors as categorical_colors,
+    centered_breaks as centered_breaks,
+    centered_palette_colors as centered_palette_colors,
+    choose_chinese_unit as choose_chinese_unit,
     compute_breaks as compute_breaks,
     custom_breaks as custom_breaks,
     equal_interval_breaks as equal_interval_breaks,
+    format_chinese_numbers as format_chinese_numbers,
     format_number as format_number,
+    format_numbers as format_numbers,
     hex_to_rgb as hex_to_rgb,
     interpolate_palette as interpolate_palette,
     jenks_breaks as jenks_breaks,
@@ -77,6 +82,13 @@ from .styling_breaks import (
     pretty_breaks as pretty_breaks,
     quantile_breaks as quantile_breaks,
     rgb_to_hex as rgb_to_hex,
+)
+from .styling_validation import (
+    ValidationResult as ValidationResult,
+    normalize_number_format as normalize_number_format,
+    normalize_tiny_polygon_stroke as normalize_tiny_polygon_stroke,
+    tiny_polygon_stroke_expressions as tiny_polygon_stroke_expressions,
+    validate_style_spec as validate_style_spec,
 )
 from contextvars import ContextVar
 
@@ -564,7 +576,18 @@ def resolve_palette(spec: Any, library: PresetLibrary) -> Palette:
     try:
         return library.palette(name)
     except PresetError as exc:
-        raise StylingError(str(exc), code=exc.code, details=exc.details) from exc
+        from .styling_validation import _suggest
+
+        suggestions = _suggest(name, library.palettes.keys())
+        hint = f" Did you mean '{suggestions[0]}'?" if suggestions else ""
+        details = dict(exc.details or {})
+        if suggestions:
+            details["suggestions"] = suggestions
+        raise StylingError(
+            f"{exc}.{hint}" if hint else str(exc),
+            code=exc.code,
+            details=details,
+        ) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -754,8 +777,11 @@ def apply_layer_compositing(layer, style: Mapping[str, Any]) -> dict[str, Any]:
 def apply_raster_style(
     layer, style: Mapping[str, Any], library: PresetLibrary
 ) -> dict[str, Any]:
+    validate_style_spec(style, library=library, layer=layer, layer_type="raster")
     renderer_type = (
-        str(style.get("renderer") or "singleband_pseudocolor").strip().lower()
+        str(style.get("renderer") or style.get("type") or "singleband_pseudocolor")
+        .strip()
+        .lower()
     )
     if renderer_type in {"singleband_pseudocolor", "pseudocolor", "single"}:
         result = _apply_raster_pseudocolor(layer, style, library)
@@ -777,6 +803,7 @@ def apply_raster_style(
 def apply_vector_style(
     layer, style: Mapping[str, Any], library: PresetLibrary
 ) -> dict[str, Any]:
+    validate_style_spec(style, library=library, layer=layer, layer_type="vector")
     renderer_type = (
         str(style.get("renderer") or style.get("type") or "single").strip().lower()
     )
@@ -853,6 +880,7 @@ def style_layer(params: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(style_spec, Mapping):
         raise StylingError("style must be an object", code="INVALID_PARAMETER")
     library = load_presets()
+    validate_style_spec(style_spec, library=library, allow_empty=False)
     loaded = load_layer(str(input_path), layer_name=params.get("layer_name"))
     layer = loaded.layer
     font_report = ensure_cjk_fonts()
@@ -869,11 +897,16 @@ def style_layer(params: Mapping[str, Any]) -> dict[str, Any]:
         )
     )
     if labeling_only:
+        validation = validate_style_spec(
+            style_spec, library=library, layer=layer, layer_type=loaded.layer_type
+        )
         result: dict[str, Any] = {
             "renderer": "unchanged",
             "labeling": apply_labeling(layer, style_spec),
         }
         result.update(apply_layer_compositing(layer, style_spec))
+        if validation.warnings:
+            result["warnings"] = list(validation.warnings)
         layer.triggerRepaint()
     elif loaded.layer_type == "raster":
         result = apply_raster_style(layer, style_spec, library)
@@ -894,7 +927,7 @@ def style_layer(params: Mapping[str, Any]) -> dict[str, Any]:
                 details={"path": str(target)},
             )
         qml_path = str(target.resolve())
-    return {
+    payload: dict[str, Any] = {
         "input_path": str(loaded.path),
         "layer_name": layer.name(),
         "layer_type": loaded.layer_type,
@@ -906,3 +939,6 @@ def style_layer(params: Mapping[str, Any]) -> dict[str, Any]:
             "registered_fonts": font_report["registered_fonts"],
         },
     }
+    if result.get("warnings"):
+        payload["warnings"] = list(result["warnings"])
+    return payload

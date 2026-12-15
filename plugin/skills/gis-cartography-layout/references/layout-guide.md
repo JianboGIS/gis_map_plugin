@@ -74,8 +74,12 @@ in a GISMap environment to rebuild without the original reference images.
 ## 1. Prepare the data and style
 
 1. `check_qgis_environment()`.
-2. `inspect_layer(path=...)` for every layer; note geometry types, CRS, fields
-   and bbox. Reproject geographic data before any metric analysis.
+2. `inspect_layer(path=..., field_profile="auto", request="...")` for every layer;
+   note geometry types, CRS, fields, bbox, `field_profile`, and executable
+   `style_suggestions` (`recommended_fields`, `ignored_fields`, `warnings`,
+   `styles[i].style`). Pass `field_profile="none"` to skip profiling or
+   `sample_limit=0` when no attribute examples may leave the worker. Reproject
+   geographic data before any metric analysis.
 3. `list_cartography_presets()` to discover palettes, layouts and `.qpt`
    templates, including user overrides.
 4. `style_layer(input_path=..., style={...}, style_path="outputs/styles/x.qml")`

@@ -106,12 +106,70 @@ def _match_score(algorithm, keyword: str) -> int:
     return score
 
 
+def _synthetic_match_score(entry: Mapping[str, Any], keyword: str) -> int:
+    terms = [t for t in keyword.lower().split() if t]
+    hay = " ".join(
+        [
+            entry["id"],
+            entry["display_name"],
+            entry["short_description"],
+            entry["group"],
+        ]
+    ).lower()
+    if not terms or all(t in hay for t in terms):
+        return 200 if keyword and keyword.lower() in entry["id"].lower() else 5
+    return 0
+
+
+def _collect_direct_matches(
+    registry,
+    synthetic: list[dict[str, Any]],
+    keyword: str,
+    provider_filter: str,
+) -> tuple[
+    list[tuple[int, dict[str, Any] | None, Any | None, str]],
+    set[str],
+    dict[str, tuple[dict[str, Any] | None, Any | None, str]],
+]:
+    from . import processing
+
+    matches: list[tuple[int, dict[str, Any] | None, Any | None, str]] = []
+    all_live_ids: set[str] = set()
+    filtered_live_map: dict[str, tuple[dict[str, Any] | None, Any | None, str]] = {}
+
+    allow_gismap = not provider_filter or provider_filter in {"gismap", "gismap turbo"}
+    for entry in synthetic:
+        eid = entry["id"]
+        all_live_ids.add(eid.lower())
+        if not allow_gismap:
+            continue
+        filtered_live_map[eid.lower()] = (entry, None, eid)
+        score = _synthetic_match_score(entry, keyword)
+        if score:
+            matches.append((score, entry, None, eid))
+
+    for algorithm in registry.algorithms():
+        aid = algorithm.id()
+        all_live_ids.add(aid.lower())
+        provider = algorithm.provider()
+        provider_id = provider.id().lower() if provider is not None else ""
+        provider_name = provider.name().lower() if provider is not None else ""
+        if provider_filter and provider_filter not in {provider_id, provider_name}:
+            continue
+        filtered_live_map[aid.lower()] = (None, algorithm, aid)
+        score = processing._match_score(algorithm, keyword)
+        if score:
+            matches.append((score, None, algorithm, aid))
+
+    return matches, all_live_ids, filtered_live_map
+
+
 def search_qgis_algorithms(params: Mapping[str, Any]) -> dict[str, Any]:
     from qgis.core import QgsApplication
 
     from gismap_mcp.qgis_worker import workflow
 
-    from . import processing
+    from . import processing, processing_synonyms
 
     registry = QgsApplication.processingRegistry()
     if registry is None:
@@ -129,46 +187,40 @@ def search_qgis_algorithms(params: Mapping[str, Any]) -> dict[str, Any]:
         ) from exc
     limit = max(1, min(limit, 200))
 
+    if algorithm_id:
+        synthetic_full = {
+            entry["id"]: entry
+            for entry in workflow.synthetic_algorithm_summaries(
+                include_parameters=True
+            )
+        }
+        return _algorithm_by_id(registry, synthetic_full, algorithm_id)
+
     synthetic = workflow.synthetic_algorithm_summaries(
         include_parameters=include_parameters
     )
-    synthetic_by_id = {entry["id"]: entry for entry in synthetic}
-
-    if algorithm_id:
-        return _algorithm_by_id(registry, synthetic_by_id, algorithm_id)
 
     keyword = str(params.get("keyword") or "").strip()
     provider_filter = str(params.get("provider") or "").strip().lower()
-    matches: list[tuple[int, dict[str, Any] | None, Any | None, str]] = []
+    matches, all_live_ids, filtered_live_map = _collect_direct_matches(
+        registry, synthetic, keyword, provider_filter
+    )
 
-    if not provider_filter or provider_filter in {"gismap", "gismap turbo"}:
-        terms = [t for t in keyword.lower().split() if t]
-        for entry in synthetic:
-            hay = " ".join(
-                [
-                    entry["id"],
-                    entry["display_name"],
-                    entry["short_description"],
-                    entry["group"],
-                ]
-            ).lower()
-            if not terms or all(t in hay for t in terms):
-                score = 200 if keyword and keyword.lower() in entry["id"] else 5
-                matches.append((score, entry, None, entry["id"]))
-
-    for algorithm in registry.algorithms():
-        provider = algorithm.provider()
-        provider_id = provider.id().lower() if provider is not None else ""
-        provider_name = provider.name().lower() if provider is not None else ""
-        if provider_filter and provider_filter not in {provider_id, provider_name}:
-            continue
-        score = processing._match_score(algorithm, keyword)
-        if score:
-            matches.append((score, None, algorithm, algorithm.id()))
+    guidance: dict[str, Any] | None = None
+    if keyword and (processing_synonyms.has_cjk(keyword) or not matches):
+        matches, guidance = processing_synonyms.apply_synonym_search(
+            keyword,
+            provider_filter,
+            matches,
+            all_live_ids,
+            filtered_live_map,
+            synthetic_score_fn=_synthetic_match_score,
+            algo_score_fn=processing._match_score,
+        )
 
     matches.sort(key=lambda item: (-item[0], item[3]))
     selected = matches[:limit]
-    return {
+    payload: dict[str, Any] = {
         "query": {
             "keyword": keyword,
             "provider": provider_filter or None,
@@ -185,6 +237,9 @@ def search_qgis_algorithms(params: Mapping[str, Any]) -> dict[str, Any]:
             for _, premade, algo, _ in selected
         ],
     }
+    if guidance is not None:
+        payload["search_guidance"] = guidance
+    return payload
 
 
 def _destination_suffix(parameter) -> str:

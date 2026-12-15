@@ -81,6 +81,8 @@ class LegendProfile:
     has_continuous: bool = False
     has_title: bool = True
     legend_pt: float = 7.5
+    min_height_mm: float = 0.0
+    non_wrapping: bool = False
 
     @property
     def is_dense(self) -> bool:
@@ -110,6 +112,8 @@ def estimate_legend_profile_from_specs(
     layer_count = 0
     max_label_mm = 10.0
     has_continuous = False
+    min_height_mm = 0.0
+    non_wrapping = False
 
     for spec in layer_specs:
         if isinstance(spec, Mapping):
@@ -154,6 +158,25 @@ def estimate_legend_profile_from_specs(
                 entry_count += len(breaks) - 1
             elif isinstance(classes, int) and classes > 0:
                 entry_count += classes
+            elif renderer == "bivariate":
+                biv_fields = style.get("fields") or []
+                entry_count += 7
+                max_label_mm = max(max_label_mm, 34.0)
+                non_wrapping = True
+                min_height_mm = max(min_height_mm, 38.0)
+                if isinstance(biv_fields, (list, tuple)):
+                    for fname in biv_fields[:2]:
+                        max_label_mm = max(
+                            max_label_mm,
+                            estimate_text_width_mm(f"{fname} →", legend_pt) + 4.0,
+                        )
+            elif renderer == "significance":
+                entry_count += 1
+                sig_lbl = str(style.get("label") or "")
+                if sig_lbl:
+                    max_label_mm = max(
+                        max_label_mm, estimate_text_width_mm(sig_lbl, legend_pt)
+                    )
             elif renderer in (
                 "singleband_pseudocolor",
                 "pseudocolor",
@@ -173,6 +196,8 @@ def estimate_legend_profile_from_specs(
         has_continuous=has_continuous,
         has_title=bool(legend_title is None or str(legend_title).strip()),
         legend_pt=float(legend_pt),
+        min_height_mm=round(min_height_mm, 2),
+        non_wrapping=non_wrapping,
     )
 
 
@@ -198,7 +223,8 @@ def estimate_legend_box_mm(
     title_h = config.legend_title_height_mm if profile.has_title else 0.0
     extra_layer_headers = layers if (layers > 1 or profile.entry_count > 1) else 0
 
-    rows_per_col = math.ceil((entries + extra_layer_headers * 0.85) / cols)
+    eff_cols = 1 if getattr(profile, "non_wrapping", False) else cols
+    rows_per_col = math.ceil((entries + extra_layer_headers * 0.85) / eff_cols)
     if profile.has_continuous and cols == 1:
         rows_per_col = max(rows_per_col, 4)
 
@@ -208,6 +234,7 @@ def estimate_legend_box_mm(
         + rows_per_col * row_h
         + 1.6
     )
+    est_height = max(est_height, float(getattr(profile, "min_height_mm", 0.0) or 0.0))
     entry_w = float(symbol_width_mm) + max(8.0, float(profile.max_label_mm)) + 3.2
     est_width = (
         float(box_space_mm) * 2.0
