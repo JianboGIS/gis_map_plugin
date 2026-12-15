@@ -1,0 +1,60 @@
+name: Bug report
+description: Report a reproducible problem with GISMap
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve GISMap. Please remove credentials, private data,
+        and absolute personal paths before posting logs.
+  - type: input
+    id: version
+    attributes:
+      label: GISMap version
+      placeholder: "0.8.1"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, Python version, QGIS version, and MCP client.
+      placeholder: "Windows 11 x64 · Python 3.12.14 · QGIS 3.44.15 · Codex CLI"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include structured error codes or the relevant part of the log.
+    validations:
+      required: true
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Related issues, screenshots, or sample data that can be shared.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I removed secrets and private data from the report.
+          required: true

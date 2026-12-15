@@ -74,8 +74,9 @@ def test_client_config_audit_reads_locations_without_leaking_values(tmp_path):
     audit = phase12.audit_client_configs(home=home, repo=repo)
     assert {"DSH", "Codex CLI"} <= set(audit["configured"])
     entries = {entry["client"]: entry for entry in audit["entries"]}
-    assert entries["DSH"]["command"] == "<repo>\\.venv\\Scripts\\gismap-mcp.exe"
-    assert entries["Codex CLI"]["command"] == "<repo>\\.venv\\Scripts\\gismap-mcp.exe"
+    expected_command = str(Path("<repo>") / ".venv" / "Scripts" / "gismap-mcp.exe")
+    assert entries["DSH"]["command"] == expected_command
+    assert entries["Codex CLI"]["command"] == expected_command
     assert entries["DSH"]["env_keys"] == ["GISMAP_BACKEND", "PYTHONUTF8"]
     dumped = json.dumps(audit, ensure_ascii=False)
     assert '"auto"' not in dumped
