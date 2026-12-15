@@ -20,5 +20,11 @@ output_demo/
 /debug.log
 /symbology-style.db
 
-# Local nested Git worktree, managed independently.
+# Local nested Git worktrees, managed independently.
 /cetacean/
+/bluegill/
+/clam/
+/langostino/
+/release-0100/
+/rice-cartography/
+/rice-intent/
