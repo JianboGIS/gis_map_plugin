@@ -269,6 +269,9 @@ def apply_style_spec(
         )
     )
     if not has_renderer_spec:
+        from .style_contract import validate
+
+        validate(spec, library, "default")
         report = {"renderer": "default"}
         compositor = getattr(styling, "apply_layer_compositing", None)
         if compositor is not None and (

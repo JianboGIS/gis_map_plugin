@@ -97,7 +97,10 @@ def _field_values(layer, field: str) -> list[float]:
         raise styling.StylingError(
             f"Field '{field}' does not exist in layer '{layer.name()}'",
             code="UNKNOWN_FIELD",
-            details={"available": [f.name() for f in layer.fields()]},
+            details={
+                "path": "style.field",
+                "available": [f.name() for f in layer.fields()],
+            },
         )
     values = styling._finite(feature[index] for feature in layer.getFeatures())
     if not values:
@@ -283,6 +286,10 @@ def _apply_graduated(
         discrete=True,
     )
     labels = styling.break_labels(breaks)
+    if style.get("legend_format") == "zh":
+        from .styling_breaks import chinese_labels
+
+        labels = chinese_labels(breaks, str(style.get("unit_suffix", "")))
     stroke_width = style.get("stroke_width", style.get("width"))
     ranges = []
     for index in range(len(breaks) - 1):
@@ -325,7 +332,11 @@ def _apply_heatmap(
         raise styling.StylingError(
             "heatmap renderer requires a point layer",
             code="WRONG_LAYER_TYPE",
-            details={"geometry_type": int(layer.geometryType())},
+            details={
+                "path": "style.renderer",
+                "geometry_type": int(layer.geometryType()),
+                "suggestion": "Use heatmap with point features only.",
+            },
         )
     renderer = QgsHeatmapRenderer()
     palette = styling.resolve_palette(style.get("palette") or "inferno", library)
@@ -565,7 +576,8 @@ def _apply_bivariate(layer, style: Mapping[str, Any]) -> dict[str, Any]:
             or any(not isinstance(name, str) or layer.fields().indexFromName(name) < 0
                    or not layer.fields().field(name).isNumeric() for name in fields)):
         raise styling.StylingError(
-            "bivariate requires two numeric polygon fields", code="INVALID_PARAMETER"
+            "bivariate requires two numeric polygon fields", code="INVALID_PARAMETER",
+            details={"path":"style.fields","suggestion":"Choose two polygon metrics."},
         )
     matrix = style.get("colors", [
         ["#E8E8E8", "#ACD6CF", "#5AC8B7"],
@@ -614,7 +626,24 @@ def _apply_bivariate(layer, style: Mapping[str, Any]) -> dict[str, Any]:
             rule.setLabel(f"{x_label}, {y_label}")
             root.appendChild(rule)
     layer.setRenderer(QgsRuleBasedRenderer(root))
-    return {"renderer": "bivariate", "fields": list(fields), "colors": matrix, **cuts}
+    result = {"renderer": "bivariate", "fields": list(fields), "colors": matrix, **cuts}
+    legend = style.get("matrix_legend", False)
+    if legend is not False:
+        import json
+        from .style_contract import fail
+
+        cfg = {} if legend is True else legend
+        keys = {"x_label", "y_label", "x_unit", "y_unit", "missing"}
+        if (
+            not isinstance(cfg, Mapping)
+            or set(cfg) - keys
+            or any(not isinstance(val, str) or not val.strip() for val in cfg.values())
+        ):
+            fail(
+                "matrix_legend", "use true or text options: " + ", ".join(sorted(keys))
+            )
+        layer.setCustomProperty("gismap/matrix", json.dumps({**result, **cfg}))
+    return result
 
 
 def _apply_significance(layer, style: Mapping[str, Any]) -> dict[str, Any]:

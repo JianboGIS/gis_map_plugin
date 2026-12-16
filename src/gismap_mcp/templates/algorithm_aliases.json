@@ -1,0 +1,444 @@
+{
+  "aliases": {
+    "坡度": [
+      "native:slope",
+      "gdal:slope"
+    ],
+    "坡角": [
+      "native:slope",
+      "gdal:slope"
+    ],
+    "坡向": [
+      "native:aspect",
+      "gdal:aspect"
+    ],
+    "山体阴影": [
+      "native:hillshade",
+      "gdal:hillshade"
+    ],
+    "晕渲": [
+      "native:hillshade",
+      "gdal:hillshade"
+    ],
+    "粗糙度": [
+      "native:ruggednessindex",
+      "gdal:roughness"
+    ],
+    "起伏度": [
+      "native:ruggednessindex",
+      "gdal:roughness"
+    ],
+    "等高线": [
+      "gdal:contour"
+    ],
+    "等值线": [
+      "gdal:contour"
+    ],
+    "栅格计算": [
+      "native:rastercalc",
+      "gdal:rastercalculator"
+    ],
+    "波段代数": [
+      "native:rastercalc",
+      "gdal:rastercalculator"
+    ],
+    "栅格代数": [
+      "native:rastercalc",
+      "gdal:rastercalculator"
+    ],
+    "分区统计": [
+      "native:zonalstatisticsfb"
+    ],
+    "分区均值": [
+      "native:zonalstatisticsfb"
+    ],
+    "分区直方图": [
+      "native:zonalhistogram"
+    ],
+    "类别像元数": [
+      "native:zonalhistogram"
+    ],
+    "重分类": [
+      "native:reclassifybytable"
+    ],
+    "提取栅格值": [
+      "native:rastersampling"
+    ],
+    "采样栅格": [
+      "native:rastersampling"
+    ],
+    "像元值": [
+      "native:rastersampling"
+    ],
+    "类别像元数量": [
+      "native:rasterlayeruniquevaluesreport"
+    ],
+    "唯一值报告": [
+      "native:rasterlayeruniquevaluesreport"
+    ],
+    "均值统计": [
+      "native:rasterlayerstatistics"
+    ],
+    "栅格统计": [
+      "native:rasterlayerstatistics"
+    ],
+    "欧氏距离": [
+      "gdal:proximity"
+    ],
+    "距离栅格": [
+      "gdal:proximity"
+    ],
+    "填补": [
+      "gdal:fillnodata"
+    ],
+    "填充空值": [
+      "gdal:fillnodata"
+    ],
+    "栅格重投影": [
+      "gdal:warpreproject"
+    ],
+    "重采样": [
+      "gdal:warpreproject"
+    ],
+    "掩膜裁剪": [
+      "gdal:cliprasterbymasklayer"
+    ],
+    "掩膜提取": [
+      "gdal:cliprasterbymasklayer"
+    ],
+    "范围裁剪栅格": [
+      "gdal:cliprasterbyextent"
+    ],
+    "镶嵌": [
+      "gdal:merge",
+      "gdal:buildvirtualraster"
+    ],
+    "拼接": [
+      "gdal:merge",
+      "gdal:buildvirtualraster"
+    ],
+    "栅格化": [
+      "gdal:rasterize"
+    ],
+    "矢量转栅格": [
+      "gdal:rasterize"
+    ],
+    "栅格矢量化": [
+      "gdal:polygonize"
+    ],
+    "栅格转面": [
+      "gdal:polygonize"
+    ],
+    "细碎图斑": [
+      "gdal:sieve"
+    ],
+    "去碎斑": [
+      "gdal:sieve"
+    ],
+    "栅格格式": [
+      "gdal:translate"
+    ],
+    "影像格式": [
+      "gdal:translate"
+    ],
+    "缓冲": [
+      "native:buffer"
+    ],
+    "多环": [
+      "native:multiringconstantbuffer"
+    ],
+    "环形缓冲": [
+      "native:multiringconstantbuffer"
+    ],
+    "裁剪": [
+      "native:clip",
+      "gdal:clipvectorbypolygon"
+    ],
+    "矢量裁切": [
+      "native:clip",
+      "gdal:clipvectorbypolygon"
+    ],
+    "范围裁剪矢量": [
+      "native:extractbyextent",
+      "gdal:clipvectorbyextent"
+    ],
+    "交集": [
+      "native:intersection"
+    ],
+    "相交": [
+      "native:intersection"
+    ],
+    "最短路径": [
+      "native:shortestpathpointtopoint"
+    ],
+    "并集": [
+      "native:union"
+    ],
+    "联合叠加": [
+      "native:union"
+    ],
+    "擦除": [
+      "native:difference"
+    ],
+    "差集": [
+      "native:difference"
+    ],
+    "对称差": [
+      "native:symmetricaldifference"
+    ],
+    "融合": [
+      "native:dissolve"
+    ],
+    "溶解": [
+      "native:dissolve"
+    ],
+    "修复": [
+      "native:fixgeometries"
+    ],
+    "修复几何": [
+      "native:fixgeometries"
+    ],
+    "字段计算": [
+      "native:fieldcalculator"
+    ],
+    "计算字段": [
+      "native:fieldcalculator"
+    ],
+    "重投影": [
+      "native:reprojectlayer"
+    ],
+    "投影坐标": [
+      "native:reprojectlayer"
+    ],
+    "质心": [
+      "native:centroids"
+    ],
+    "几何中心": [
+      "native:centroids"
+    ],
+    "代表点": [
+      "native:pointonsurface"
+    ],
+    "面内点": [
+      "native:pointonsurface"
+    ],
+    "边界框": [
+      "native:boundingboxes",
+      "native:orientedminimumboundingbox"
+    ],
+    "外包矩形": [
+      "native:boundingboxes",
+      "native:orientedminimumboundingbox"
+    ],
+    "外接矩形": [
+      "native:boundingboxes",
+      "native:orientedminimumboundingbox"
+    ],
+    "凸包": [
+      "native:convexhull"
+    ],
+    "简化": [
+      "native:simplifygeometries"
+    ],
+    "抽稀": [
+      "native:simplifygeometries"
+    ],
+    "平滑": [
+      "native:smoothgeometry"
+    ],
+    "单部件": [
+      "native:multiparttosingleparts"
+    ],
+    "多部件拆分": [
+      "native:multiparttosingleparts"
+    ],
+    "合并": [
+      "native:mergevectorlayers"
+    ],
+    "图层合并": [
+      "native:mergevectorlayers"
+    ],
+    "构面": [
+      "native:polygonize"
+    ],
+    "线转面": [
+      "native:polygonize"
+    ],
+    "面转线": [
+      "native:polygonstolines"
+    ],
+    "边界转为线": [
+      "native:polygonstolines"
+    ],
+    "折点": [
+      "native:extractvertices"
+    ],
+    "提取节点": [
+      "native:extractvertices"
+    ],
+    "切割": [
+      "native:splitwithlines"
+    ],
+    "线分割": [
+      "native:splitwithlines"
+    ],
+    "拆分图层": [
+      "native:splitvectorlayer"
+    ],
+    "字段拆分": [
+      "native:splitvectorlayer"
+    ],
+    "重复几何": [
+      "native:deleteduplicategeometries"
+    ],
+    "重复的要素": [
+      "native:deleteduplicategeometries"
+    ],
+    "孔洞": [
+      "native:deleteholes"
+    ],
+    "删孔": [
+      "native:deleteholes"
+    ],
+    "聚合": [
+      "native:aggregate"
+    ],
+    "空间连接": [
+      "native:joinattributesbylocation"
+    ],
+    "按位置连接": [
+      "native:joinattributesbylocation"
+    ],
+    "汇总统计": [
+      "native:joinbylocationsummary"
+    ],
+    "按位置汇总": [
+      "native:joinbylocationsummary"
+    ],
+    "最近邻": [
+      "native:joinbynearest"
+    ],
+    "最近的": [
+      "native:joinbynearest"
+    ],
+    "关联属性": [
+      "native:joinattributestable"
+    ],
+    "字段连接": [
+      "native:joinattributestable"
+    ],
+    "按属性": [
+      "native:extractbyattribute"
+    ],
+    "属性字段值": [
+      "native:extractbyattribute"
+    ],
+    "表达式筛选": [
+      "native:extractbyexpression"
+    ],
+    "按位置提取": [
+      "native:extractbylocation"
+    ],
+    "提取位于": [
+      "native:extractbylocation"
+    ],
+    "渔网": [
+      "native:creategrid"
+    ],
+    "创建网格": [
+      "native:creategrid"
+    ],
+    "随机采样点": [
+      "native:randompointsinpolygons"
+    ],
+    "面内随机": [
+      "native:randompointsinpolygons"
+    ],
+    "沿线点": [
+      "native:pointsalonglines"
+    ],
+    "生成采样点": [
+      "native:pointsalonglines"
+    ],
+    "dbscan": [
+      "native:dbscanclustering"
+    ],
+    "密度聚类": [
+      "native:dbscanclustering"
+    ],
+    "点数量": [
+      "native:countpointsinpolygon"
+    ],
+    "面内点计数": [
+      "native:countpointsinpolygon"
+    ],
+    "总长度": [
+      "native:sumlinelengths"
+    ],
+    "线长汇总": [
+      "native:sumlinelengths"
+    ],
+    "核密度": [
+      "qgis:heatmapkerneldensityestimation"
+    ],
+    "边界线": [
+      "native:boundary"
+    ],
+    "叠置分析": [
+      "native:intersection"
+    ],
+    "按范围提取": [
+      "native:extractbyextent"
+    ]
+  },
+  "recipes": [
+    [
+      "ndvi 植被指数",
+      "确认红光与近红外波段及缩放，计算 (NIR−Red)/(NIR+Red)，零分母设为 NoData，多期先对齐网格。"
+    ],
+    [
+      "ndwi 水体指数",
+      "确认绿光和近红外，计算归一化差值，核实阈值后统计面积。"
+    ],
+    [
+      "ndbi 建筑指数",
+      "核对短波红外及近红外波段，分期计算归一化差值并比较。"
+    ],
+    [
+      "转移矩阵",
+      "两期分类栅格用最近邻对齐，按类别对交叉计数并核对面积。"
+    ],
+    [
+      "适宜性 多因子 易发性 选址",
+      "统一网格与指标方向，核实权重和掩膜，标准化后加权叠加。"
+    ],
+    [
+      "人口覆盖 覆盖人口 受影响人口",
+      "确认路网时间或直线距离口径，融合服务范围，叠加人口并检查重复计数。"
+    ],
+    [
+      "坡度等级 坡耕地",
+      "计算坡度，按阈值分级，与地类叠加后按分区统计面积。"
+    ],
+    [
+      "地形湿度 twi 汇流累积",
+      "核实水文工具可用性，填洼后计算流向与汇流面积，核实坡度单位和零坡度处理。"
+    ],
+    [
+      "质心迁移",
+      "统一投影和年份范围，分别计算质心、迁移距离和面积变化。"
+    ],
+    [
+      "洪水淹没",
+      "核对高程基准及水动力模型，按水位与连通性提取范围，汇总面积。"
+    ],
+    [
+      "植被覆盖 fvc",
+      "确定植被端元、裸土端元与云掩膜，统一网格后比较多期覆盖度。"
+    ],
+    [
+      "地表温度",
+      "对齐温度和地类，分区统计后选择关联检验方法。"
+    ]
+  ]
+}

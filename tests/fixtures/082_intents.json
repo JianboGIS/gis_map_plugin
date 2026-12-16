@@ -1,0 +1,653 @@
+[
+  {
+    "q": "坡度",
+    "kind": "direct",
+    "ids": [
+      "native:slope",
+      "gdal:slope"
+    ]
+  },
+  {
+    "q": "根据DEM高程计算地形坡度",
+    "kind": "direct",
+    "ids": [
+      "native:slope",
+      "gdal:slope"
+    ]
+  },
+  {
+    "q": "计算地形坡向",
+    "kind": "direct",
+    "ids": [
+      "native:aspect",
+      "gdal:aspect"
+    ]
+  },
+  {
+    "q": "生成山体阴影地形晕渲图",
+    "kind": "direct",
+    "ids": [
+      "native:hillshade",
+      "gdal:hillshade"
+    ]
+  },
+  {
+    "q": "计算地表地形起伏度与粗糙度",
+    "kind": "direct",
+    "ids": [
+      "native:ruggednessindex",
+      "gdal:roughness"
+    ]
+  },
+  {
+    "q": "从DEM提取等高线",
+    "kind": "direct",
+    "ids": [
+      "gdal:contour"
+    ]
+  },
+  {
+    "q": "栅格波段代数计算器",
+    "kind": "direct",
+    "ids": [
+      "native:rastercalc",
+      "gdal:rastercalculator"
+    ]
+  },
+  {
+    "q": "按多边形分区统计栅格均值与总和",
+    "kind": "direct",
+    "ids": [
+      "native:zonalstatisticsfb"
+    ]
+  },
+  {
+    "q": "分区统计各区县DEM平均高程",
+    "kind": "direct",
+    "ids": [
+      "native:zonalstatisticsfb"
+    ]
+  },
+  {
+    "q": "统计每个分区内各土地利用类别像元数",
+    "kind": "direct",
+    "ids": [
+      "native:zonalhistogram"
+    ]
+  },
+  {
+    "q": "按数值区间表重分类栅格数据",
+    "kind": "direct",
+    "ids": [
+      "native:reclassifybytable"
+    ]
+  },
+  {
+    "q": "提取栅格像元值到采样点属性表",
+    "kind": "direct",
+    "ids": [
+      "native:rastersampling"
+    ]
+  },
+  {
+    "q": "统计分类栅格各类别像元数量与面积",
+    "kind": "direct",
+    "ids": [
+      "native:rasterlayeruniquevaluesreport"
+    ]
+  },
+  {
+    "q": "查看单波段栅格的最大最小与均值统计",
+    "kind": "direct",
+    "ids": [
+      "native:rasterlayerstatistics"
+    ]
+  },
+  {
+    "q": "计算到水体或道路的栅格欧氏距离",
+    "kind": "direct",
+    "ids": [
+      "gdal:proximity"
+    ]
+  },
+  {
+    "q": "插值填补栅格影像空值NoData",
+    "kind": "direct",
+    "ids": [
+      "gdal:fillnodata"
+    ]
+  },
+  {
+    "q": "栅格重投影并重采样像元分辨率",
+    "kind": "direct",
+    "ids": [
+      "gdal:warpreproject"
+    ]
+  },
+  {
+    "q": "用行政边界掩膜裁剪遥感影像或DEM",
+    "kind": "direct",
+    "ids": [
+      "gdal:cliprasterbymasklayer"
+    ]
+  },
+  {
+    "q": "按矩形坐标范围裁剪栅格图层",
+    "kind": "direct",
+    "ids": [
+      "gdal:cliprasterbyextent"
+    ]
+  },
+  {
+    "q": "多幅相邻DEM栅格拼接镶嵌",
+    "kind": "direct",
+    "ids": [
+      "gdal:merge",
+      "gdal:buildvirtualraster"
+    ]
+  },
+  {
+    "q": "将土地利用矢量面按编码栅格化",
+    "kind": "direct",
+    "ids": [
+      "gdal:rasterize"
+    ]
+  },
+  {
+    "q": "将分类栅格矢量化转为多边形面",
+    "kind": "direct",
+    "ids": [
+      "gdal:polygonize"
+    ]
+  },
+  {
+    "q": "去除分类栅格中的孤立细碎图斑",
+    "kind": "direct",
+    "ids": [
+      "gdal:sieve"
+    ]
+  },
+  {
+    "q": "栅格影像格式转换并导出GeoTIFF",
+    "kind": "direct",
+    "ids": [
+      "gdal:translate"
+    ]
+  },
+  {
+    "q": "缓冲区分析",
+    "kind": "direct",
+    "ids": [
+      "native:buffer"
+    ]
+  },
+  {
+    "q": "对道路线要素做500米缓冲",
+    "kind": "direct",
+    "ids": [
+      "native:buffer"
+    ]
+  },
+  {
+    "q": "生成多环等距缓冲区",
+    "kind": "direct",
+    "ids": [
+      "native:multiringconstantbuffer"
+    ]
+  },
+  {
+    "q": "按行政区边界裁剪矢量图层",
+    "kind": "direct",
+    "ids": [
+      "native:clip",
+      "gdal:clipvectorbypolygon"
+    ]
+  },
+  {
+    "q": "用研究区范围面裁剪路网数据",
+    "kind": "direct",
+    "ids": [
+      "native:clip",
+      "gdal:clipvectorbypolygon"
+    ]
+  },
+  {
+    "q": "按矩形经纬度范围裁剪矢量",
+    "kind": "direct",
+    "ids": [
+      "native:extractbyextent",
+      "gdal:clipvectorbyextent"
+    ]
+  },
+  {
+    "q": "两个多边形图层求交集叠加",
+    "kind": "direct",
+    "ids": [
+      "native:intersection"
+    ]
+  },
+  {
+    "q": "沿道路网计算两点间的最短路径",
+    "kind": "direct",
+    "ids": [
+      "native:shortestpathpointtopoint"
+    ]
+  },
+  {
+    "q": "两个面图层做并集联合叠加",
+    "kind": "direct",
+    "ids": [
+      "native:union"
+    ]
+  },
+  {
+    "q": "从研究区中擦除水域多边形",
+    "kind": "direct",
+    "ids": [
+      "native:difference"
+    ]
+  },
+  {
+    "q": "计算两期边界图层的对称差",
+    "kind": "direct",
+    "ids": [
+      "native:symmetricaldifference"
+    ]
+  },
+  {
+    "q": "按属性字段融合合并多边形",
+    "kind": "direct",
+    "ids": [
+      "native:dissolve"
+    ]
+  },
+  {
+    "q": "将乡镇边界融合为区县行政区",
+    "kind": "direct",
+    "ids": [
+      "native:dissolve"
+    ]
+  },
+  {
+    "q": "修复自相交等无效矢量几何",
+    "kind": "direct",
+    "ids": [
+      "native:fixgeometries"
+    ]
+  },
+  {
+    "q": "用字段计算器计算多边形面积并写入新字段",
+    "kind": "direct",
+    "ids": [
+      "native:fieldcalculator"
+    ]
+  },
+  {
+    "q": "矢量图层坐标系重投影转换",
+    "kind": "direct",
+    "ids": [
+      "native:reprojectlayer"
+    ]
+  },
+  {
+    "q": "把WGS84经纬度矢量转为CGCS2000投影坐标",
+    "kind": "direct",
+    "ids": [
+      "native:reprojectlayer"
+    ]
+  },
+  {
+    "q": "提取多边形面要素的几何质心",
+    "kind": "direct",
+    "ids": [
+      "native:centroids"
+    ]
+  },
+  {
+    "q": "生成保证落在面内部的代表点",
+    "kind": "direct",
+    "ids": [
+      "native:pointonsurface"
+    ]
+  },
+  {
+    "q": "计算要素的最小外包矩形边界框",
+    "kind": "direct",
+    "ids": [
+      "native:boundingboxes",
+      "native:orientedminimumboundingbox"
+    ]
+  },
+  {
+    "q": "生成点集的最小凸包边界",
+    "kind": "direct",
+    "ids": [
+      "native:convexhull"
+    ]
+  },
+  {
+    "q": "矢量多边形边界简化抽稀",
+    "kind": "direct",
+    "ids": [
+      "native:simplifygeometries"
+    ]
+  },
+  {
+    "q": "对折线或面边界做平滑处理",
+    "kind": "direct",
+    "ids": [
+      "native:smoothgeometry"
+    ]
+  },
+  {
+    "q": "将多部件要素拆分为独立单部件",
+    "kind": "direct",
+    "ids": [
+      "native:multiparttosingleparts"
+    ]
+  },
+  {
+    "q": "合并多个同字段结构的矢量图层",
+    "kind": "direct",
+    "ids": [
+      "native:mergevectorlayers"
+    ]
+  },
+  {
+    "q": "闭合线要素自动构面",
+    "kind": "direct",
+    "ids": [
+      "native:polygonize"
+    ]
+  },
+  {
+    "q": "提取多边形外边界转为线要素",
+    "kind": "direct",
+    "ids": [
+      "native:polygonstolines"
+    ]
+  },
+  {
+    "q": "提取线或面要素的节点折点为点",
+    "kind": "direct",
+    "ids": [
+      "native:extractvertices"
+    ]
+  },
+  {
+    "q": "用河流或道路线切割多边形面",
+    "kind": "direct",
+    "ids": [
+      "native:splitwithlines"
+    ]
+  },
+  {
+    "q": "按省份字段拆分矢量图层为多个文件",
+    "kind": "direct",
+    "ids": [
+      "native:splitvectorlayer"
+    ]
+  },
+  {
+    "q": "删除矢量图层中重复的要素几何",
+    "kind": "direct",
+    "ids": [
+      "native:deleteduplicategeometries"
+    ]
+  },
+  {
+    "q": "清除多边形内部的镂空孔洞",
+    "kind": "direct",
+    "ids": [
+      "native:deleteholes"
+    ]
+  },
+  {
+    "q": "按分类字段聚合要素并汇总属性",
+    "kind": "direct",
+    "ids": [
+      "native:aggregate"
+    ]
+  },
+  {
+    "q": "空间连接将行政区属性赋给内部点",
+    "kind": "direct",
+    "ids": [
+      "native:joinattributesbylocation"
+    ]
+  },
+  {
+    "q": "按空间相交关系汇总统计关联属性",
+    "kind": "direct",
+    "ids": [
+      "native:joinbylocationsummary"
+    ]
+  },
+  {
+    "q": "查找每个居民点最近的医院并连接属性",
+    "kind": "direct",
+    "ids": [
+      "native:joinbynearest"
+    ]
+  },
+  {
+    "q": "通过行政区编码字段关联属性表",
+    "kind": "direct",
+    "ids": [
+      "native:joinattributestable"
+    ]
+  },
+  {
+    "q": "按属性字段值筛选提取要素",
+    "kind": "direct",
+    "ids": [
+      "native:extractbyattribute"
+    ]
+  },
+  {
+    "q": "按条件表达式筛选提取矢量要素",
+    "kind": "direct",
+    "ids": [
+      "native:extractbyexpression"
+    ]
+  },
+  {
+    "q": "提取位于保护区范围内的要素",
+    "kind": "direct",
+    "ids": [
+      "native:extractbylocation"
+    ]
+  },
+  {
+    "q": "生成1公里正方形渔网规则网格",
+    "kind": "direct",
+    "ids": [
+      "native:creategrid"
+    ]
+  },
+  {
+    "q": "在各面要素内部生成随机采样点",
+    "kind": "direct",
+    "ids": [
+      "native:randompointsinpolygons"
+    ]
+  },
+  {
+    "q": "沿道路线每隔100米生成采样点",
+    "kind": "direct",
+    "ids": [
+      "native:pointsalonglines"
+    ]
+  },
+  {
+    "q": "使用DBSCAN对POI点做空间密度聚类",
+    "kind": "direct",
+    "ids": [
+      "native:dbscanclustering"
+    ]
+  },
+  {
+    "q": "统计每个行政区面内包含的学校点数量",
+    "kind": "direct",
+    "ids": [
+      "native:countpointsinpolygon"
+    ]
+  },
+  {
+    "q": "统计每个网格内道路线的总长度",
+    "kind": "direct",
+    "ids": [
+      "native:sumlinelengths"
+    ]
+  },
+  {
+    "q": "计算遥感影像归一化植被指数NDVI",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "计算两期Landsat影像的NDVI植被变化差值",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "统计两期土地利用变化转移矩阵",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "多因子加权叠加城市建设用地适宜性评价",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "结合坡度高程与距道路距离做农业种植适宜性分析",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "提取水体指数NDWI并统计各区县水域面积",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "计算建筑指数NDBI评估城市建成区扩张",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "对医院点做500米缓冲并裁剪到研究区统计覆盖人口比例",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "结合DEM坡度坡向与土地利用评估滑坡灾害易发性",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "统计各行政区不同坡度等级下的耕地面积分布",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "计算地形湿度指数TWI识别潜在汇水区",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "多期建设用地扩张质心迁移与扩展强度分析",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "基于生态敏感性多因子叠加划定生态保护优先区",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "道路两侧噪声缓冲区与居民区重叠受影响人口统计",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "结合高程与河道距离模拟不同水位洪水淹没范围及受灾面积",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "公共绿地公园15分钟步行服务区与小区人口覆盖率评价",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "矿区周边多时相植被覆盖度FVC变化检测分析",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "利用核密度与路网距离加权评估商业选址潜力",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "地表温度反演结果与不同土地覆被类型的空间关联分析",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "退耕还林工程前后坡耕地空间分布与面积变化汇总",
+    "kind": "recipe",
+    "ids": []
+  },
+  {
+    "q": "普通克里金空间插值与半变异函数拟合",
+    "kind": "unavailable",
+    "ids": []
+  },
+  {
+    "q": "基于Getis-Ord Gi*的犯罪点冷热点分析",
+    "kind": "unavailable",
+    "ids": []
+  },
+  {
+    "q": "计算全局莫兰指数Moran's I和LISA空间自相关聚类",
+    "kind": "unavailable",
+    "ids": []
+  },
+  {
+    "q": "建立地理加权回归GWR模型分析房价空间异质性",
+    "kind": "unavailable",
+    "ids": []
+  },
+  {
+    "q": "拟合空间滞后模型SLM与空间误差模型SEM",
+    "kind": "unavailable",
+    "ids": []
+  },
+  {
+    "q": "使用随机森林算法对高分影像进行监督分类",
+    "kind": "unavailable",
+    "ids": []
+  },
+  {
+    "q": "基于建筑轮廓拉伸三维白模并计算冬至日照阴影时长",
+    "kind": "unavailable",
+    "ids": []
+  },
+  {
+    "q": "无人机倾斜摄影照片空三解算生成三维实景网格",
+    "kind": "unavailable",
+    "ids": []
+  },
+  {
+    "q": "查询明天北京市的实时天气预报和空气质量",
+    "kind": "unavailable",
+    "ids": []
+  },
+  {
+    "q": "帮我生成一份季度财务收支平衡Excel报表",
+    "kind": "unavailable",
+    "ids": []
+  }
+]

@@ -506,3 +506,17 @@ def normalize_paletted_classes(
             }
         )
     return normalized
+
+
+def chinese_labels(breaks, unit=""):
+    def text(v):
+        if unit.startswith(("%", "％", "万", "亿")) or abs(v) < 10000:
+            return format_number(v)+unit
+        if abs(v) >= 1e8:
+            return f"{v/1e8:,.2f} 亿{unit}"
+        return f"{v/1e4:,.0f} 万{unit}"
+
+    labels = [text(v) for v in breaks]
+    if len(set(labels)) < len(labels):
+        labels = [f"{v:,}"+unit for v in breaks]
+    return [f"{a} – {b}" for a,b in zip(labels,labels[1:])]

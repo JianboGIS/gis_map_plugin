@@ -5,6 +5,37 @@ import pytest
 from scripts import phase125_install as install
 
 
+def test_release_pair(tmp_path):
+    import json
+
+    def stage(tag):
+        path = tmp_path / tag
+        path.mkdir()
+        names = [f"gismap_mcp-{tag}-py3-none-any.whl", f"gismap-mcp-{tag}.tar.gz",
+                 f"gismap-client-plugin-{tag}.zip"]
+        if tag == "0.7.0":
+            names.append("bridge.zip")
+        files = {}
+        for name in names:
+            (path / name).write_bytes(b"fixture")
+            files[name] = {"file": name, "sha256": install.digest(path / name)}
+        (path / "SHA256SUMS").write_text(
+            "".join(f"{a['sha256']}  {k}\n" for k, a in files.items()))
+        (path / "manifest.json").write_text(json.dumps(dict(
+            versions=dict(gismap_mcp=tag, client_plugin=tag), artifacts=files)))
+        return path
+
+    a, b, c = map(stage, ["0.7.0", "0.8.1", "0.8.2"])
+    for old in [a, b]:
+        assert install.release_pair(c, old, "0.8.2")[1] == old.name
+    for old, expected in [(c, "0.8.2"), (b, "0.8.3")]:
+        with pytest.raises(ValueError):
+            install.release_pair(c, old, expected)
+    next(c.glob("*.zip")).unlink()
+    with pytest.raises(FileNotFoundError):
+        install.release_pair(c, b, "0.8.2")
+
+
 def test_release_integrity(tmp_path):
     lines = []
     for name in ("wheel", "source", "client", "bridge"):
@@ -49,7 +80,7 @@ def test_candidate_build_and_extras(tmp_path):
     fallback = release.base._parse_pyproject_regex(
         (root / "pyproject.toml").read_text(encoding="utf8"), root / "pyproject.toml"
     )
-    assert project["version"] == "0.8.1"
+    assert project["version"] == "0.8.2"
     assert (
         project["extras"]
         == fallback["extras"]
@@ -81,7 +112,7 @@ def test_candidate_build_and_extras(tmp_path):
         assert info.partition("\n\n")[2].strip() == expected
     hashes = install.checksums(output, 3)
     manifest = json.loads((output / "manifest.json").read_bytes())
-    assert manifest["versions"] == {"gismap_mcp": "0.8.1", "client_plugin": "0.8.1"}
+    assert manifest["versions"] == {"gismap_mcp": "0.8.2", "client_plugin": "0.8.2"}
     assert set(manifest["artifacts"]) == {"wheel", "sdist", "client_plugin"}
     assert {a["file"]: a["sha256"] for a in manifest["artifacts"].values()} == hashes
     with pytest.raises(FileExistsError):

@@ -424,9 +424,11 @@ def test_e2e_wrong_token_rejected_with_bridge_unauthorized(live_bridge_env):
         token="definitely-wrong-token",
         auto_discover=False,
     ) as client:
-        with pytest.raises(BackendError) as exc_info:
-            client.execute("ping", {})
-        assert exc_info.value.code == "BRIDGE_UNAUTHORIZED"
+        for _ in range(20):
+            with pytest.raises(BackendError) as exc_info:
+                client.execute("ping", {})
+            assert exc_info.value.code == "BRIDGE_UNAUTHORIZED"
+        assert not live_bridge_env["invoker_calls"]
 
 
 def test_e2e_hybrid_auto_uses_desktop_then_falls_back_when_stopped(live_bridge_env):

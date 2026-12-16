@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+import json
 import os
 from pathlib import Path
 from typing import Any, Mapping
@@ -69,6 +71,29 @@ def _algorithm_summary(algorithm, *, include_parameters: bool) -> dict[str, Any]
             for output in algorithm.outputDefinitions()
         ]
     return summary
+
+
+@lru_cache(maxsize=1)
+def _intent_index():
+    path = Path(__file__).resolve().parents[1] / "templates/algorithm_aliases.json"
+    return json.loads(path.read_bytes())
+
+
+def _intent(query):
+    query = query.strip().casefold()
+    if not query:
+        return {}, None
+    index = _intent_index()
+    for words, advice in index["recipes"]:
+        if any(term in query for term in words.split()):
+            return {}, advice
+    scores = {}
+    for term, ids in index["aliases"].items():
+        if term in query:
+            for rank, aid in enumerate(ids):
+                score = 300 + len(term)*10 - rank + (100 if term == query else 0)
+                scores[aid] = max(scores.get(aid, 0), score)
+    return scores, None
 
 
 def _match_score(algorithm, keyword: str) -> int:
@@ -139,6 +164,7 @@ def search_qgis_algorithms(params: Mapping[str, Any]) -> dict[str, Any]:
 
     keyword = str(params.get("keyword") or "").strip()
     provider_filter = str(params.get("provider") or "").strip().lower()
+    aliases, advice = _intent(keyword)
     matches: list[tuple[int, dict[str, Any] | None, Any | None, str]] = []
 
     if not provider_filter or provider_filter in {"gismap", "gismap turbo"}:
@@ -162,13 +188,28 @@ def search_qgis_algorithms(params: Mapping[str, Any]) -> dict[str, Any]:
         provider_name = provider.name().lower() if provider is not None else ""
         if provider_filter and provider_filter not in {provider_id, provider_name}:
             continue
-        score = processing._match_score(algorithm, keyword)
+        score = max(
+            aliases.get(algorithm.id(), 0), processing._match_score(algorithm, keyword)
+        )
         if score:
             matches.append((score, None, algorithm, algorithm.id()))
 
     matches.sort(key=lambda item: (-item[0], item[3]))
     selected = matches[:limit]
+    discovery = {}
+    if advice and not provider_filter:
+        discovery = {"kind": "recipe", "guidance": advice}
+    elif (
+        keyword
+        and not matches
+        and (advice or aliases or any(ord(c) > 127 for c in keyword))
+    ):
+        discovery = {"kind": "unavailable",
+                     "guidance": "未命中，请检查 provider 或更换关键词。"}
+    elif aliases and matches:
+        discovery = {"kind": "direct"}
     return {
+        **discovery,
         "query": {
             "keyword": keyword,
             "provider": provider_filter or None,

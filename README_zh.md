@@ -1,12 +1,14 @@
 # GISMap
 
-**版本 0.8.1** | [English](README.md) | 17 个 MCP 工具 | Windows x64 · QGIS 3.44.15（已实测验收） | MIT 协议
+**版本 0.8.2** | [English](README.md) | 17 个 MCP 工具 | Windows x64 · QGIS 3.44.15（候选版） | MIT 协议
+
+[0.8.2 开发与验收记录](docs/acceptance/0.8.2.md)
 
 **面向 QGIS 的出版级空间分析与期刊专题制图工具，通过 Model Context Protocol（MCP）向 AI 客户端开放。**
 
 GISMap 让主流 AI 编程与对话客户端（Codex CLI、Claude Code/Desktop、Cursor、Antigravity、DSH）通过标准 stdio MCP 协议直接驱动本地真实的 **QGIS / PyQGIS 引擎**：执行空间分析、生成可继续在 QGIS 中打开编辑的 `.qgz` 工程与 `.qpt` 排版模板，并导出符合学术期刊栏宽和 DPI 要求的 PNG、TIFF、PDF 与 SVG 成图。
 
-> **v0.8.1 当前支持范围（Windows 实测通过）**
+> **v0.8.1 历史支持范围（Windows 实测通过）**
 > **0.8.1** 版本已针对 **Windows 11 x64**（`CPython 3.12.14`）和本机 **QGIS 3.44.15-Solothurn**（`GDAL 3.13.3`、`PROJ 9.8`）**无头工作模式**完成全量测试、五阶段安装/升级/回退以及压力与复杂制图验收。macOS、Linux、其他 QGIS 版本以及 QGIS Desktop Bridge 桌面实时联动 GUI 将在后续版本逐步适配。
 >
 > 验收与构建文档：[Windows 验收记录](docs/phase125-acceptance.md) · [安装与回退记录](docs/phase125-install.md) · [发布构建说明](docs/phase12-release.md) · [Phase 12 操作手册](docs/phase12-guide.md)
@@ -87,11 +89,11 @@ GISMap 让主流 AI 编程与对话客户端（Codex CLI、Claude Code/Desktop�
 
 ### 1. 安装 MCP Server
 
-**方式 A — 从 0.8.1 发布包安装（推荐最终用户）：**
+**方式 A — 从 0.8.2 候选包安装（推荐最终用户）：**
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install gismap_mcp-0.8.1-py3-none-any.whl
+.venv\Scripts\python.exe -m pip install gismap_mcp-0.8.2-py3-none-any.whl
 .venv\Scripts\python.exe -c "import importlib.metadata as m; print(m.version('gismap-mcp'))"
 ```
 
@@ -283,7 +285,7 @@ create_map_layout(
 
 ```powershell
 # Windows 0.8.1 三件套发布构建（wheel、sdist、客户端插件 ZIP）
-.venv\Scripts\python.exe scripts/phase125_release.py --out output_demo/phase125/release-0.8.1
+.venv\Scripts\python.exe scripts/phase125_release.py --out output_demo/phase125/release-0.8.2
 
 # 四件套兼容构建 + 归档校验 + 仓库外干净虚拟环境 MCP stdio 实测
 .venv\Scripts\python.exe scripts/phase12_release.py build --out-dir output_demo/phase12/release
@@ -297,6 +299,7 @@ create_map_layout(
 
 ## 文档导航
 
+- **版本规划**：[0.8.2 至 1.0.0 开发计划](docs/development-plan.md) · [分版本验收标准与记录模板](docs/acceptance-criteria.md)
 - **入门与运维**：[Phase 12 中文操作手册](docs/phase12-guide.md) · [客户端配置与升级回退](docs/client-setup.md) · [运行时诊断说明](docs/phase12-runtime.md) · [合成图示例清单](docs/synthetic-maps.md)
 - **Windows 0.8.1 发布与验收证据**：[本地构建与验收说明](docs/phase12-release.md) · [Windows 验收总览](docs/phase125-acceptance.md) · [五阶段安装与回退记录](docs/phase125-install.md) · [长株潭复杂成图验收](docs/phase125-maps.md) · [长株潭稳定性压测](docs/phase125-stress.md)
 - **Phase 7–11 能力指南**：[空间分析（`gismap:analysis`）](docs/guides/phase11-analysis.md) · [分析交付与 QA](docs/guides/phase11-delivery.md) · [多页批量成图](docs/guides/phase10-batch.md) · [多面板排版](docs/guides/phase10-layout.md) · [自适应布局（`auto`）](docs/guides/phase90-layout.md) · [参考图测量](docs/guides/phase95-reference.md) · [自动审图（`8.5`）](docs/guides/phase85-review.md)

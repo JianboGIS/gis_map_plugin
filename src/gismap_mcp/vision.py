@@ -376,6 +376,13 @@ class VisionServer(PublicationRouter, FastMCP):
 
     async def call_tool(self, name, arguments):
         if needs_host(name, arguments):
+            if arguments.get("max_response_bytes") is not None:
+                message = "Budget requires a single layout without host review"
+                result = {
+                    "ok": False,
+                    "error": {"code": "INVALID_PARAMETER", "message": message},
+                }
+                return [types.TextContent(type="text", text=json.dumps(result))], result
             return await self.publish_map(name, arguments)
         return await super().call_tool(name, arguments)
 

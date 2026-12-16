@@ -1,6 +1,8 @@
 # GISMap
 
-**Version 0.8.1** | [简体中文](README_zh.md) | 17 MCP tools | Windows x64 · QGIS 3.44.15 (Verified) | MIT License
+**Version 0.8.2** | [简体中文](README_zh.md) | 17 MCP tools | Windows x64 · QGIS 3.44.15 (candidate) | MIT License
+
+[0.8.2 features and verification (Chinese)](docs/acceptance/0.8.2.md)
 
 **Publication-grade spatial analysis and journal cartography for QGIS, exposed through the Model Context Protocol (MCP).**
 
@@ -88,11 +90,11 @@ Pass `"execute": false` for a zero-disk plan preview, or run directly inside a f
 
 ### 1. Install the MCP server
 
-**Option A — Install from the 0.8.1 release wheel (recommended for users):**
+**Option A — Install the 0.8.2 candidate wheel:**
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install gismap_mcp-0.8.1-py3-none-any.whl
+.venv\Scripts\python.exe -m pip install gismap_mcp-0.8.2-py3-none-any.whl
 .venv\Scripts\python.exe -c "import importlib.metadata as m; print(m.version('gismap-mcp'))"
 ```
 
@@ -291,8 +293,8 @@ Run static checks, source budgets, unit/contract tests, and real Windows PyQGIS 
 Build and validate reproducible release artifacts:
 
 ```powershell
-# Windows 0.8.1 3-artifact release set (wheel, sdist, client plugin ZIP)
-.venv\Scripts\python.exe scripts/phase125_release.py --out output_demo/phase125/release-0.8.1
+# Windows 0.8.2 3-artifact release set (wheel, sdist, client plugin ZIP)
+.venv\Scripts\python.exe scripts/phase125_release.py --out output_demo/phase125/release-0.8.2
 
 # Compatibility 4-artifact build (adds Desktop Bridge ZIP) + archive validation + clean-venv MCP stdio check
 .venv\Scripts\python.exe scripts/phase12_release.py build --out-dir output_demo/phase12/release

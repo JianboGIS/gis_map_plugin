@@ -1,0 +1,521 @@
+[
+  {
+    "name": "OBJECTID",
+    "role": "identifier",
+    "values": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  {
+    "name": "adcode",
+    "role": "identifier",
+    "values": [
+      "110101",
+      "110102",
+      "110105",
+      "110106"
+    ]
+  },
+  {
+    "name": "编号",
+    "role": "identifier",
+    "values": [
+      "F001",
+      "F002",
+      "F003",
+      "F004"
+    ]
+  },
+  {
+    "name": "地块编号",
+    "role": "identifier",
+    "values": [
+      "P-101",
+      "P-102",
+      "P-103",
+      "P-104"
+    ]
+  },
+  {
+    "name": "land_use",
+    "role": "category",
+    "values": [
+      "forest",
+      "cropland",
+      "urban",
+      "water"
+    ]
+  },
+  {
+    "name": "soil_type",
+    "role": "category",
+    "values": [
+      "loam",
+      "clay",
+      "sand",
+      "silt"
+    ]
+  },
+  {
+    "name": "土地利用类型",
+    "role": "category",
+    "values": [
+      "耕地",
+      "林地",
+      "草地",
+      "建设用地"
+    ]
+  },
+  {
+    "name": "行政区级别",
+    "role": "category",
+    "values": [
+      "省级",
+      "地级",
+      "县级",
+      "乡级"
+    ]
+  },
+  {
+    "name": "total_pop",
+    "role": "total",
+    "values": [
+      125400,
+      348200,
+      89100,
+      512000
+    ]
+  },
+  {
+    "name": "GDP_total",
+    "role": "total",
+    "values": [
+      4520.5,
+      8910.2,
+      1230.8,
+      6780.0
+    ]
+  },
+  {
+    "name": "总人口",
+    "role": "total",
+    "values": [
+      452000,
+      618000,
+      293000,
+      804000
+    ]
+  },
+  {
+    "name": "粮食总产量",
+    "role": "total",
+    "values": [
+      18500,
+      24200,
+      11900,
+      31600
+    ]
+  },
+  {
+    "name": "pop_density",
+    "role": "density",
+    "values": [
+      342.5,
+      1280.4,
+      85.2,
+      610.8
+    ]
+  },
+  {
+    "name": "road_density",
+    "role": "density",
+    "values": [
+      1.85,
+      4.32,
+      0.96,
+      3.14
+    ]
+  },
+  {
+    "name": "人口密度",
+    "role": "density",
+    "values": [
+      412.6,
+      1520.3,
+      98.4,
+      735.0
+    ]
+  },
+  {
+    "name": "路网密度",
+    "role": "density",
+    "values": [
+      2.15,
+      5.4,
+      1.12,
+      3.68
+    ]
+  },
+  {
+    "name": "unemployment_rate",
+    "role": "rate",
+    "values": [
+      4.2,
+      5.1,
+      3.8,
+      6.0
+    ]
+  },
+  {
+    "name": "urbanization_rate",
+    "role": "rate",
+    "values": [
+      65.4,
+      78.2,
+      52.1,
+      89.3
+    ]
+  },
+  {
+    "name": "城镇化率",
+    "role": "rate",
+    "values": [
+      62.5,
+      74.8,
+      49.3,
+      86.1
+    ]
+  },
+  {
+    "name": "森林覆盖率",
+    "role": "rate",
+    "values": [
+      34.8,
+      58.2,
+      19.4,
+      45.6
+    ]
+  },
+  {
+    "name": "pop_growth_rate",
+    "role": "change",
+    "values": [
+      1.25,
+      -0.45,
+      2.8,
+      -1.15
+    ]
+  },
+  {
+    "name": "ndvi_change",
+    "role": "change",
+    "values": [
+      0.12,
+      -0.08,
+      0.05,
+      -0.15
+    ]
+  },
+  {
+    "name": "人口增长率",
+    "role": "change",
+    "values": [
+      0.85,
+      -0.62,
+      1.94,
+      -0.35
+    ]
+  },
+  {
+    "name": "GDP增速",
+    "role": "change",
+    "values": [
+      5.4,
+      6.8,
+      -1.2,
+      4.9
+    ]
+  },
+  {
+    "name": "GDP_PC",
+    "role": "measurement",
+    "values": [
+      68500.0,
+      92400.5,
+      43100.2,
+      115800.0
+    ]
+  },
+  {
+    "name": "sex_ratio",
+    "role": "ratio",
+    "values": [
+      104.2,
+      101.8,
+      106.5,
+      99.4
+    ]
+  },
+  {
+    "name": "城乡收入比",
+    "role": "ratio",
+    "values": [
+      2.45,
+      1.98,
+      2.81,
+      2.15
+    ]
+  },
+  {
+    "name": "抚养比",
+    "role": "ratio",
+    "values": [
+      38.5,
+      42.1,
+      35.0,
+      46.2
+    ]
+  },
+  {
+    "name": "std_error",
+    "role": "error",
+    "values": [
+      1.24,
+      0.85,
+      2.1,
+      1.56
+    ]
+  },
+  {
+    "name": "margin_of_error",
+    "role": "error",
+    "values": [
+      3.2,
+      2.5,
+      4.1,
+      1.9
+    ]
+  },
+  {
+    "name": "标准误",
+    "role": "error",
+    "values": [
+      0.42,
+      0.68,
+      0.35,
+      0.91
+    ]
+  },
+  {
+    "name": "估算误差",
+    "role": "error",
+    "values": [
+      12.5,
+      8.4,
+      15.2,
+      6.7
+    ]
+  },
+  {
+    "name": "area_m2",
+    "role": "measurement",
+    "values": [
+      12500.5,
+      48200.0,
+      9340.2,
+      31050.8
+    ]
+  },
+  {
+    "name": "elevation_m",
+    "role": "measurement",
+    "values": [
+      452.3,
+      1280.6,
+      85.4,
+      2140.0
+    ]
+  },
+  {
+    "name": "人均收入",
+    "role": "measurement",
+    "values": [
+      38500,
+      54200,
+      29800,
+      67400
+    ]
+  },
+  {
+    "name": "年均降水量",
+    "role": "measurement",
+    "values": [
+      820.5,
+      1340.2,
+      465.8,
+      1120.0
+    ]
+  },
+  {
+    "name": "zip_code",
+    "role": "identifier",
+    "values": [
+      "01001",
+      "02138",
+      "10001",
+      "94105"
+    ]
+  },
+  {
+    "name": "code_padded",
+    "role": "identifier",
+    "values": [
+      "0012",
+      "0045",
+      "0108",
+      "0256"
+    ]
+  },
+  {
+    "name": "邮政编码",
+    "role": "identifier",
+    "values": [
+      "010000",
+      "050000",
+      "100000",
+      "200000"
+    ]
+  },
+  {
+    "name": "电话区号",
+    "role": "identifier",
+    "values": [
+      "010",
+      "021",
+      "020",
+      "0755"
+    ]
+  },
+  {
+    "name": "const_year",
+    "role": "constant",
+    "values": [
+      2024,
+      2024,
+      2024,
+      2024
+    ]
+  },
+  {
+    "name": "const_region",
+    "role": "constant",
+    "values": [
+      "China",
+      "China",
+      "China",
+      "China"
+    ]
+  },
+  {
+    "name": "常量年份",
+    "role": "constant",
+    "values": [
+      2023,
+      2023,
+      2023,
+      2023
+    ]
+  },
+  {
+    "name": "固定状态",
+    "role": "constant",
+    "values": [
+      "有效",
+      "有效",
+      "有效",
+      "有效"
+    ]
+  },
+  {
+    "name": "empty_notes",
+    "role": "empty",
+    "values": [
+      "",
+      "",
+      "",
+      ""
+    ]
+  },
+  {
+    "name": "unused_field",
+    "role": "empty",
+    "values": [
+      "",
+      "",
+      ""
+    ]
+  },
+  {
+    "name": "空备注列",
+    "role": "empty",
+    "values": [
+      "",
+      "",
+      "",
+      ""
+    ]
+  },
+  {
+    "name": "空白字段",
+    "role": "empty",
+    "values": [
+      "",
+      "",
+      ""
+    ]
+  },
+  {
+    "name": "收入文本",
+    "role": "numeric_text",
+    "values": [
+      "10.2",
+      "-3.2",
+      "0",
+      null
+    ]
+  },
+  {
+    "name": "amount_txt",
+    "role": "numeric_text",
+    "values": [
+      "10.2",
+      "-3.2",
+      "0",
+      null
+    ]
+  },
+  {
+    "name": "yield_txt",
+    "role": "numeric_text",
+    "values": [
+      "10.2",
+      "-3.2",
+      "0",
+      null
+    ]
+  },
+  {
+    "name": "年降水文本",
+    "role": "numeric_text",
+    "values": [
+      "10.2",
+      "-3.2",
+      "0",
+      null
+    ]
+  }
+]

@@ -11,6 +11,40 @@ from .layout_geometry import (
 )
 
 
+def _exact_pdf_size(path, layout):
+    """Qt rounds page boxes to integral points. Preserve vectors and map scale."""
+    try:
+        from pypdf import PdfReader, PdfWriter
+        from pypdf.generic import RectangleObject
+    except ImportError:
+        return "unavailable"
+    import io
+    import tempfile
+
+    reader = PdfReader(io.BytesIO(path.read_bytes()))
+    if len(reader.pages) != 1:
+        return "multi_page"
+    width, height = (mm * 72 / 25.4 for mm in _project_page_size(layout))
+    page = reader.pages[0]
+    dw = abs(float(page.mediabox.width) - width)
+    dh = abs(float(page.mediabox.height) - height)
+    if max(dw, dh) < .01 or max(dw, dh) > .51:
+        return "unchanged"
+    writer = PdfWriter(clone_from=reader)
+    page = writer.pages[0]
+    page.mediabox = RectangleObject([0, 0, width, height])
+    if "/CropBox" in page:
+        page.cropbox = page.mediabox
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        temp = Path(tmp.name)
+    try:
+        writer.write(str(temp))
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+    return "adjusted"
+
+
 def _export_one(
     layout, fmt: str, path: Path, dpi: int, *, pdf_vector_text: bool = True
 ) -> dict[str, Any]:
@@ -77,7 +111,9 @@ def _export_one(
             code="EXPORT_EMPTY_FILE",
             details={"path": str(path), "format": fmt},
         )
+    correction = _exact_pdf_size(path, layout) if fmt == "pdf" else None
     return {
+        **({"page_box": correction} if correction else {}),
         "format": fmt,
         "path": str(path.resolve()),
         "size_bytes": path.stat().st_size,

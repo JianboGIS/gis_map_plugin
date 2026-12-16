@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .backends.base import BackendError
+from . import response_budget
 from .tool_inputs import (
     _error_payload,
     _output_overlaps_input,
@@ -162,6 +163,7 @@ LAYOUT_DESCRIPTION = (
     "inspection). "
     "preset='auto' plans adaptive page geometry, legend placement and title wrapping "
     "from the real data aspect; explicit design/reference_layout/template locks win. "
+    "Optional max_response_bytes: 2048-32768 for ordinary single layouts. "
     "Multi-panel presets render 2/3/4/6 panels; quality_loop.paper turns any longer "
     "series into ordered, deterministic pages with continuous letters, shared scales "
     "per comparable group and a batch manifest.json/consistency.json. "
@@ -173,6 +175,18 @@ LAYOUT_DESCRIPTION = (
     "and review_required; check them together with compliance_notice. "
     "Deliver project_path/archive with exports."
 )
+
+
+def _panel_options(params, panel_layers, panel_extents):
+    if panel_extents is not None:
+        params["panel_extents"] = panel_extents
+    if panel_layers is not None:
+        if not isinstance(panel_layers, (list, tuple)):
+            raise BackendError(
+                "panel_layers must be a list of per-panel layer lists",
+                code="INVALID_PARAMETER",
+            )
+        params["panel_layers"] = [list(entry) for entry in panel_layers]
 
 
 def register_layout(server, _execute):
@@ -199,7 +213,10 @@ def register_layout(server, _execute):
         recipe: str | dict[str, Any] | None = None,
         lang: str | None = None,
         locator: dict[str, Any] | None = None,
+        max_response_bytes: int | None = None,
     ) -> dict[str, Any]:
+        if error := response_budget.invalid(max_response_bytes):
+            return error
         try:
             resolved_layers, target = _resolve_layout_inputs(
                 layers, project_path, recipe
@@ -255,15 +272,7 @@ def register_layout(server, _execute):
                 params["scale_adaptive"] = True
             if map_statistics is not None:
                 params["map_statistics"] = map_statistics
-            if panel_extents is not None:
-                params["panel_extents"] = panel_extents
-            if panel_layers is not None:
-                if not isinstance(panel_layers, (list, tuple)):
-                    raise BackendError(
-                        "panel_layers must be a list of per-panel layer lists",
-                        code="INVALID_PARAMETER",
-                    )
-                params["panel_layers"] = [list(entry) for entry in panel_layers]
+            _panel_options(params, panel_layers, panel_extents)
             if recipe is not None:
                 from .recipes import prepare_layout
                 if not preset:
@@ -273,8 +282,12 @@ def register_layout(server, _execute):
                 except (ValueError, TypeError) as exc:
                     raise BackendError(str(exc), code="INVALID_PARAMETER") from exc
         except BackendError as exc:
-            return _error_payload(exc)
-        return _execute("create_map_layout", params)
+            return response_budget.bounded(
+                _error_payload(exc), max_response_bytes, "layout"
+            )
+        return response_budget.bounded(
+            _execute("create_map_layout", params), max_response_bytes, "layout"
+        )
 
     return create_map_layout
 

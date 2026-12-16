@@ -665,3 +665,79 @@ def _fit_legend_height(
         "symbol_height_mm": round(symbol_height, 2),
         "symbol_width_mm": round(symbol_width, 2),
     }
+
+
+def matrix_config(layers, visible):
+    import json
+    from . import layout as api
+
+    if not visible:
+        return None
+    specs = [getattr(layer, "customProperty", lambda *args: "")("gismap/matrix", "")
+             for layer in layers]
+    if not any(specs):
+        return None
+    if len(set(specs)) != 1:
+        raise api.LayoutError(
+            "Use identical matrices. Set legend=false on background layers.",
+            code="INVALID_PARAMETER",
+        )
+    return json.loads(specs[0])
+
+
+def draw_matrix(layout, rect, spec, lang):
+    """Draw a native, editable 3×3 key in the reserved legend strip."""
+    from qgis.core import QgsFillSymbol, QgsLayoutItemShape
+    from qgis.PyQt.QtGui import QFontMetricsF
+    from . import layout as api
+
+    width = min(105, rect["width_mm"])
+    height = min(23, rect["height_mm"])
+    if width < 54 or height < 16:
+        raise api.LayoutError("Choose a taller layout for the 3×3 legend",
+                              code="INVALID_PARAMETER")
+    left = rect["x_mm"] + (rect["width_mm"] - width)/2
+    top = rect["y_mm"]
+    step = min(6.2, (height-1)/3)
+    for row, colors in enumerate(spec["colors"]):
+        for col, color in enumerate(colors):
+            tile = QgsLayoutItemShape(layout)
+            tile.setShapeType(QgsLayoutItemShape.Rectangle)
+            tile.setId(f"matrix-{col}-{row}")
+            tile.setCustomProperty("gismap/role", "matrix_cell")
+            tile.setSymbol(QgsFillSymbol.createSimple(
+                {"color":color, "outline_style":"no"}))
+            tile.attemptMove(api._point(left+step*col, top+step*(2-row)))
+            tile.attemptResize(api._size(step-.20, step-.20))
+            layout.addLayoutItem(tile)
+    lines = []
+    for idx, (axis, arrow) in enumerate([("x","→"), ("y","↑")]):
+        label = spec.get(axis+"_label",spec["fields"][idx])
+        unit = spec.get(axis+"_unit")
+        if unit:
+            label += " (" + unit + ")"
+        a,b = spec[axis+"_cuts"]
+        low, high = f"{a:g}", f"{b:g}"
+        if low == high:
+            low, high = str(a), str(b)
+        lines.append(
+            f"{arrow}  {label}    ≤ {low}   /   ({low}, {high}]   /   > {high}"
+        )
+    lines.append(spec.get("missing") or (
+        "No fill = missing" if lang == "en" else "无填色表示缺失值"))
+    tw = width - 3*step - 4
+    for i, text in enumerate(lines):
+        pt = min(8,step*1.36)
+        while pt >= 6:
+            font = api.cjk_font(pt,bold=i<2)
+            metrics = QFontMetricsF(font)
+            if metrics.horizontalAdvance(text)*25.4/metrics.fontDpi() <= tw-1:
+                break
+            pt -= .25
+        else:
+            raise api.LayoutError("Shorten matrix axis labels or choose a wider layout",
+                                  code="INVALID_PARAMETER")
+        api._add_label(layout,text,dict(x_mm=left+3*step+4,y_mm=top+i*step+.6,
+                       width_mm=tw,height_mm=step-.6),pt,bold=i<2,role="matrix_text")
+    return dict(visible=True,placement="bottom",matrix=spec,labels=lines,
+                x_mm=left,y_mm=top,width_mm=width,height_mm=step*3)

@@ -1,9 +1,10 @@
-"""Offline Windows installation acceptance for the 0.8.1 candidate."""
+"""Offline Windows installation acceptance for a candidate and its predecessor."""
 
 import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -24,8 +25,11 @@ def require(ok, detail):
 
 
 def digest(path):
+    hasher = hashlib.sha256()
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def checksums(folder, count=4):
@@ -38,6 +42,36 @@ def checksums(folder, count=4):
         require(hashes[name] == expected, name)
     require(len(hashes) == count, hashes)
     return hashes
+
+
+def release_pair(candidate, baseline, current):
+    def version(text):
+        require(isinstance(text, str) and re.fullmatch(r"\d+\.\d+\.\d+", text), text)
+        return tuple(map(int, text.split(".")))
+
+    def check(folder, expected=None):
+        info = json.loads((folder / "manifest.json").read_bytes())
+        versions = info["versions"]
+        tag = versions["gismap_mcp"]
+        version(tag)
+        require(versions["client_plugin"] == tag and expected in (None, tag), tag)
+        hashes = checksums(folder, 4 if tag == "0.7.0" else 3)
+        required = {
+            f"gismap_mcp-{tag}-py3-none-any.whl",
+            f"gismap-mcp-{tag}.tar.gz",
+            f"gismap-client-plugin-{tag}.zip",
+        }
+        require(required <= hashes.keys(), hashes)
+        require(
+            {a["file"]: a["sha256"] for a in info["artifacts"].values()} == hashes,
+            folder,
+        )
+        return tag, hashes
+
+    _, hashes = check(candidate, current)
+    previous, old = check(baseline)
+    require(version(previous) < version(current), previous)
+    return hashes, previous, old
 
 
 def inspect(path):
@@ -143,11 +177,29 @@ def probe(exe, cwd, env, out, label, source):
     )
 
 
-def main():
+def preservation_files(cwd, project, env):
+    config = cwd / "layout_presets.json"
+    config.write_text('{"presets": {}}\n', encoding="utf8")
+    env["GISMAP_PRESETS_DIR"] = str(cwd)
+    protected = [config]
+    if project:
+        protected.append(shutil.copyfile(project, cwd / "已有 工程.qgz"))
+    initial = {p.name: digest(p) for p in protected}
+    return protected, initial
+
+
+def parse_args():
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--project", type=Path, help="QGZ to copy for preservation checks"
+    )
     for key in ("release", "previous", "source", "wheels", "out", "qgis"):
         parser.add_argument("--" + key, type=lambda s: Path(s).resolve(), required=True)
-    args = parser.parse_args()
+    return parser.parse_args()
+
+
+def main():
+    args = parse_args()
     repo = Path(__file__).resolve().parents[1]
     require(
         sys.platform == "win32" and not args.out.is_relative_to(args.source), args.out
@@ -155,12 +207,8 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=args.out))
     print(out, flush=True)
-    hashes = checksums(args.release, 3)
-    previous = json.loads((args.previous / "manifest.json").read_bytes())["versions"][
-        "gismap_mcp"
-    ]
-    require(previous in ("0.7.0", "0.8.0"), previous)
-    old = checksums(args.previous, 4 if previous == "0.7.0" else 3)
+    current = rpc._parse_pyproject(repo / "pyproject.toml")["version"]
+    hashes, previous, old = release_pair(args.release, args.previous, current)
     source = args.source / "processed/vectors/czt_cities_proj.gpkg"
     report = {
         "release": hashes,
@@ -196,8 +244,8 @@ def main():
                 cwd,
             )
             report["cwd"] = str(cwd)
-            current = rpc._parse_pyproject(repo / "pyproject.toml")["version"]
-            require(current == "0.8.1", current)
+            protected, initial = preservation_files(cwd, args.project, env)
+            report["protected"] = initial
 
             def copy_package(folder, name, expected):
                 package = shutil.copyfile(folder / name, cwd / name)
@@ -271,6 +319,9 @@ print(gismap_mcp.__version__,m.requires('gismap-mcp'))""",
                         version,
                     )
                     report[stage] = probe(exe, cwd, env, out, stage, layer)
+                    require(digest(layer) == report["before"], layer)
+                    require({p.name: digest(p) for p in protected} == initial, stage)
+                    report[stage]["preserved"] = True
                     report[stage]["version"] = version
                     geometry.add(report[stage]["geometry_sha256"])
                     print(stage, report[stage], flush=True)

@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_version_sources_and_allowlists_cover_workspace_runtime_files() -> None:
     versions = release.load_versions(ROOT)
 
-    assert versions["gismap_mcp"] == "0.8.1"
-    assert versions["client_plugin"] == "0.8.1"
+    assert versions["gismap_mcp"] == "0.8.2"
+    assert versions["client_plugin"] == "0.8.2"
     assert versions["desktop_bridge"] == "0.1.0"
     assert release.check_allowlist(
         ROOT / "src", release.PACKAGE_MODULES + release.PACKAGE_DATA, "package"

@@ -74,8 +74,9 @@ def test_client_config_audit_reads_locations_without_leaking_values(tmp_path):
     audit = phase12.audit_client_configs(home=home, repo=repo)
     assert {"DSH", "Codex CLI"} <= set(audit["configured"])
     entries = {entry["client"]: entry for entry in audit["entries"]}
-    assert entries["DSH"]["command"] == "<repo>\\.venv\\Scripts\\gismap-mcp.exe"
-    assert entries["Codex CLI"]["command"] == "<repo>\\.venv\\Scripts\\gismap-mcp.exe"
+    expected_command = os.path.join("<repo>", ".venv", "Scripts", "gismap-mcp.exe")
+    assert entries["DSH"]["command"] == expected_command
+    assert entries["Codex CLI"]["command"] == expected_command
     assert entries["DSH"]["env_keys"] == ["GISMAP_BACKEND", "PYTHONUTF8"]
     dumped = json.dumps(audit, ensure_ascii=False)
     assert '"auto"' not in dumped
@@ -99,7 +100,7 @@ def test_run_directory_and_case_selection_are_deterministic(tmp_path):
 # ---------------------------------------------------------------------------
 def test_readme_links_the_phase12_guide_and_case_library():
     text = read("README.md")
-    assert "0.8.1" in text
+    assert "0.8.2" in text
     assert "17 MCP tools" in text
     assert "docs/phase12-guide.md" in text
     assert "scripts/phase12_examples.py" in text

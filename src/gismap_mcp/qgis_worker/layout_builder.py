@@ -161,6 +161,17 @@ class LayoutBuilder:
         self.layout.initializeDefaults()
         self.layout.setName(self.layout_name)
         self.page = self.layout.pageCollection().page(0)
+        from .layout_legend import matrix_config
+
+        self.matrix = matrix_config(
+            self.legend_layers if self.legend_layers is not None else self.layers,
+            self.preset.legend.get("visible", True),
+        )
+        if self.matrix:
+            self.preset = replace(self.preset, legend={
+                "visible": True, "position": "bottom", "min_height_mm": 23,
+                "external_only": True,
+            })
         self.smart = (
             self.preset.map.get("smart_layout", False)
             and (
@@ -498,6 +509,13 @@ class LayoutBuilder:
 
     def _finish_legend(self):
         self.removed_height = 0
+        if self.matrix:
+            from .layout_legend import draw_matrix
+
+            self.legend_report = draw_matrix(
+                self.layout, self.strip, self.matrix, self.lang
+            )
+            return
         if self.map_items and len(self.inset_legends) == self.inset_count:
             for report, (_, info) in zip(self.map_reports, self.inset_legends):
                 report["legend"] = info

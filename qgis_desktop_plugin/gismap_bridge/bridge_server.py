@@ -224,6 +224,22 @@ class _RequestHandler(BaseHTTPRequestHandler):
         if scheme.lower() != "bearer" or not hmac.compare_digest(
             provided.encode("utf-8"), bridge.token.encode("utf-8")
         ):
+            # WinSock can reset a connection closed with unread POST bytes
+            # before the client sees our 401. Discard only a bounded body,
+            # never parse it or submit an unauthenticated action to Qt.
+            lengths = self.headers.get_all("Content-Length", [])
+            if len(lengths) == 1 and "Transfer-Encoding" not in self.headers:
+                length = lengths[0]
+                if length.isascii() and length.isdigit() and len(length) <= 8:
+                    limit = min(bridge.config.max_body_bytes, 65536)
+                    if 0 < int(length) <= limit:
+                        self.request.settimeout(0.25)
+                        try:
+                            self.rfile.read(int(length))
+                        except OSError:
+                            pass
+                        finally:
+                            self.request.settimeout(10)
             self._send_json(
                 401,
                 _error_payload(

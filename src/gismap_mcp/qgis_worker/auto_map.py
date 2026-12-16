@@ -56,6 +56,9 @@ def goal(request, opts, params):
 def _vector(layer):
     from qgis.core import QgsWkbTypes
 
+    from .field_semantics import profile_layer
+
+    profiles = {c["name"]: c for c in profile_layer(layer, "sample")["fields"]}
     numeric, strings = [], []
     for f in layer.fields():
         if _EXCLUDE.fullmatch(f.name()):
@@ -68,6 +71,8 @@ def _vector(layer):
         geometry=QgsWkbTypes.geometryDisplayString(layer.geometryType()).lower(),
         count=layer.featureCount(),
         numeric=numeric,
+        candidates=[k for k in numeric if profiles[k]["auto_numeric"]],
+        hints={k:profiles[k] for k in numeric},
         strings=strings,
     )
 
@@ -253,16 +258,31 @@ def vector_job(info, request, kind, opts, reasons):
             "The requested workflow needs raster data or explicit ranked components",
             requested=kind,
         )
+    if not opts.get("field"):
+        numeric = info.get("candidates", numeric)
     matched = [k for k in numeric if re.search(
         r"(?<![a-z0-9_])" + re.escape(k) + r"(?![a-z0-9_])", request, re.I)]
     field = opts.get("field")
     if not field:
-        pool = matched or totals or numeric
+        hints = info.get("hints", {})
+        thematic = [
+            k for k in numeric if hints.get(k, {}).get("role") in ("density", "rate")
+        ]
+        pool = matched or thematic or numeric
+        if len(pool) == 1 and not matched:
+            profile = hints.get(pool[0], {})
+            if profile.get("role") in {"total", "ratio"} and not kind:
+                need("Confirm a suitable denominator or reference before mapping",
+                     field=pool[0], recommendation=profile["recommendation"])
         if len(pool) != 1:
-            need("Choose one thematic field", numeric=numeric)
+            need("Choose one thematic field", numeric=pool,
+                 recommendations={k:v["recommendation"] for k,v in hints.items()})
         field = pool[0]
     if field not in numeric:
         need("Specify a numeric thematic field", numeric=numeric)
+    hint = info.get("hints", {}).get(field)
+    if hint:
+        reasons.extend([hint["recommendation"]["why"], *hint["warnings"]])
     opts["field"] = field
     opts.setdefault("metric", field)
     reasons.append("按数值字段 " + field + " 分级设色")

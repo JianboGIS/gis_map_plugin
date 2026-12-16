@@ -24,6 +24,7 @@ def inspect_dataset(
     path: str,
     *,
     sample_limit: int = MAX_SAMPLE_ROWS,
+    profile: str = "off",
     include_invalid_geometry_count: bool = True,
 ) -> dict[str, Any]:
     """Open *path* read-only and return structured metadata."""
@@ -36,6 +37,9 @@ def inspect_dataset(
         metadata = _inspect_vector(
             layer, sample_limit, include_invalid_geometry_count, str(loaded.path)
         )
+        if profile != "off":
+            from .field_semantics import profile_layer
+            metadata["profile"] = profile_layer(layer, profile)
     else:
         metadata = _inspect_raster(layer)
 
@@ -117,6 +121,8 @@ def _inspect_vector(
 
 
 def _inspect_raster(layer) -> dict[str, Any]:
+    from .analysis_qa import _stat_value
+
     provider = layer.dataProvider()
     width = int(layer.width())
     height = int(layer.height())
@@ -143,10 +149,10 @@ def _inspect_raster(layer) -> dict[str, Any]:
                 flags = provider.bandStatistics(index)
                 if flags is not None and _statistics_available(flags):
                     stats = {
-                        "minimum": _finite_or_none(flags.minimumValue()),
-                        "maximum": _finite_or_none(flags.maximumValue()),
-                        "mean": _finite_or_none(flags.mean()),
-                        "std_dev": _finite_or_none(flags.stdDev()),
+                        "minimum": _finite_or_none(_stat_value(flags, "minimumValue")),
+                        "maximum": _finite_or_none(_stat_value(flags, "maximumValue")),
+                        "mean": _finite_or_none(_stat_value(flags, "mean")),
+                        "std_dev": _finite_or_none(_stat_value(flags, "stdDev")),
                     }
         except Exception:
             stats = None
@@ -210,7 +216,10 @@ def _sample_rows(layer, limit: int) -> list[dict[str, Any]]:
         return []
     rows: list[dict[str, Any]] = []
     field_names = [field.name() for field in layer.fields()]
-    for feature in layer.getFeatures():
+    from qgis.core import QgsFeatureRequest
+
+    request = QgsFeatureRequest().setFlags(QgsFeatureRequest.NoGeometry).setLimit(limit)
+    for feature in layer.getFeatures(request):
         values = {}
         for name, value in zip(field_names, feature.attributes()):
             values[name] = _json_safe(value)

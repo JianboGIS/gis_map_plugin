@@ -1,0 +1,346 @@
+{
+  "candidate": "0.8.2",
+  "base_commit": "20b327e99db06783150eafe029319e2000c7edad",
+  "published": false,
+  "release_gate": "blocked",
+  "environment": "Windows 11 x64, CPython 3.12.14, QGIS 3.44.15 headless",
+  "comparison": {
+    "optional_parameters": {
+      "inspect_layer": [
+        "max_response_bytes",
+        "profile"
+      ],
+      "search_qgis_algorithms": [
+        "max_response_bytes"
+      ],
+      "create_map_layout": [
+        "max_response_bytes"
+      ]
+    },
+    "limits": {
+      "2048": [
+        2029,
+        161,
+        [
+          1979,
+          1979,
+          1979
+        ]
+      ],
+      "8192": [
+        8179,
+        8001,
+        [
+          1979,
+          1979,
+          1979
+        ]
+      ],
+      "32768": [
+        14297,
+        30918,
+        [
+          18454,
+          18454,
+          18454
+        ]
+      ]
+    },
+    "response_bytes": [
+      100469,
+      22117
+    ],
+    "bytes_saved_percent": 77.99,
+    "skill_bytes": [
+      42930,
+      28511
+    ],
+    "identical_pngs": 3,
+    "layout_medians_ms": [
+      1726.8638000023202,
+      1919.2499999990105
+    ]
+  },
+  "inputs": {
+    "classes.tif": "9d8402e87869bc5296c1665e59c75a25f39605cb9fb2484203d1c3494cba6380",
+    "grid.dbf": "ea3900b447121327c964f0b8da78c783939cff9f6cbd32e09603ec8ba93c3c47",
+    "grid.gpkg": "d32588819cb55326867d608c008a7a1ef6dcdcd83677f3b6cb6113960f838e32",
+    "grid.prj": "99a5a32f41f7df7e52e869dca1b2df8b2009ba20c28dbf95e61dc9c891dffd38",
+    "grid.shp": "9913d926b2b55afde3fa6d88916d5422acf2ccbc49fdf82832b806ccc7d9e434",
+    "grid.shx": "d1394a5996537d5b523b2bfc9f866f1d0b9dd3a2be1e188591eb1af3ac38796d",
+    "points.gpkg": "9e01a84c5000a3c9d91beba8e677f023ad0697f775b69bd1415c1b2446a4004d",
+    "values.tif": "6bb286f10b00945739679e086fbeb891a51e1f1222404abea0d797649c95519e",
+    "wide.gpkg": "518261403088feb67c1df2eefdde62a76e532b1debd85ee6a892ad5a2b53e0c7"
+  },
+  "profile": [
+    {
+      "cold_environment_s": 1.0907187999982852
+    },
+    {
+      "mode": "sample",
+      "elapsed_s": 0.2717610000036075,
+      "worker_peak_bytes": 294457344
+    },
+    {
+      "mode": "sample",
+      "elapsed_s": 0.23197300000174437,
+      "worker_peak_bytes": 295542784
+    },
+    {
+      "mode": "sample",
+      "elapsed_s": 0.23232090000237804,
+      "worker_peak_bytes": 297291776
+    },
+    {
+      "mode": "full",
+      "elapsed_s": 6.670274899996002,
+      "worker_peak_bytes": 345927680
+    }
+  ],
+  "search_hits": {
+    "direct": 70,
+    "recipe": 20,
+    "unavailable": 10
+  },
+  "correct_roles": 52,
+  "timing_ms": {
+    "base": {
+      "inspect_layer": 107.46899999503512,
+      "search_qgis_algorithms": 62.559799996961374
+    },
+    "full": {
+      "inspect_layer": 88.11819999391446,
+      "search_qgis_algorithms": 63.943100001779385
+    }
+  },
+  "tests": {
+    "unitRecheck": {
+      "tests": 975,
+      "errors": 0,
+      "failures": 0,
+      "skipped": 3
+    },
+    "qgisFinal": {
+      "tests": 158,
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0
+    }
+  },
+  "publication": {
+    "89": {
+      "dpi": 600,
+      "layout_ok": true,
+      "raster_checks_ok": true,
+      "collision_count": 0,
+      "files": {
+        "nature_single.png": "653ef6bfd3c4b03b3c025414c2fd422f40cc7b7fb9af827b82e61b647bb27843",
+        "nature_single.tif": "942d416ea94f9be51f0ff00c6a63414b4f8a9663cf583fbc14582c5955e03340",
+        "nature_single.pdf": "f6c69978009da26b804e1b9a03ca43f8f6619e829bce34db2e1e7a0961cb493e",
+        "nature_single.svg": "a07613b5e00bf523c1d1a4b3bbb9a5165040dca6def4a6d254206585bee89240"
+      }
+    },
+    "180": {
+      "dpi": 600,
+      "layout_ok": true,
+      "raster_checks_ok": true,
+      "collision_count": 0,
+      "files": {
+        "wide.png": "42ccd35e0a217538f4c605d5cb9e5781dfdf653fc83d6a9224fe2cd012a7acb1",
+        "wide.tif": "2cf42377bc68ee914ca13fba6c3d68f7582c479397c3f1cdf313afe14d4415be",
+        "wide.pdf": "dd56bddb7fea89cfb099ae45decdfbc074b5317a5e8ea9f531c7534cfdfb74ed",
+        "wide.svg": "a8722ffce0e4e9d1a93518682a5f4fc3e2155a0cfa042404737652b02db98ecd"
+      }
+    }
+  },
+  "installation": {
+    "release": {
+      "gismap_mcp-0.8.2-py3-none-any.whl": "bbf00b89da6fe1a281bf3786d41ddeba6a502b37904db202419cfad0f2dc3c90",
+      "gismap-mcp-0.8.2.tar.gz": "97a3a6d119a76f11930adc1e131bcee7a3df32162d8cd9db005bc325708e241c",
+      "gismap-client-plugin-0.8.2.zip": "dda8aaa17039ef5e433a1ff57e0d35f64f1e3239b9c43789cb18f9946c34df67"
+    },
+    "previous": {
+      "gismap_mcp-0.8.1-py3-none-any.whl": "3cf15a6fe93495bc91913baca27791b111d1e1a6e1d3e20c466acaec4dd099cb",
+      "gismap-mcp-0.8.1.tar.gz": "0318b3ddeab2b83297bf706b02a7bc46b14397a34b58824fffb48995d0972789",
+      "gismap-client-plugin-0.8.1.zip": "320baad413fc94d4a41e5c65a80fa55d4769c6e401722d062d53406bf7737d82"
+    },
+    "before": "029e9d23faf62e53690d01b07c9cde30956b8de4b150ef438309a8c1a9cda7cd",
+    "python": "3.12.14 (main, Sep 24 2026, 17:57:31) [MSC v.1944 64 bit (AMD64)]",
+    "protected": {
+      "layout_presets.json": "112b4293469e3082dd581a840113de41f0af19792a1683d4a120bd0f3ae4f60b",
+      "已有 工程.qgz": "6a710df34f0fb149566eab0d3b42a4c41e53f3da2d5f112d8298e7d8df8cb3f4"
+    },
+    "wheel": {
+      "seconds": 5.97,
+      "tools": 17,
+      "qgis": "3.44.15-Solothurn",
+      "geometry_sha256": "40dfa3adfcf113eb55552283ddd0a1860935b5787cb3bfc7c68d362b95716389",
+      "count": 3,
+      "crs": 4526,
+      "geometry": "POLYGON",
+      "sha256": "e3faf046d48567bc228bea290c2281066c03afc3bb961a1cfc5efbcb216a1267",
+      "preserved": true,
+      "version": "0.8.2"
+    },
+    "sdist": {
+      "seconds": 6.3,
+      "tools": 17,
+      "qgis": "3.44.15-Solothurn",
+      "geometry_sha256": "40dfa3adfcf113eb55552283ddd0a1860935b5787cb3bfc7c68d362b95716389",
+      "count": 3,
+      "crs": 4526,
+      "geometry": "POLYGON",
+      "sha256": "f6ce7369afb2a7a60240f541d67998606818b73a8f5022a5a94dad5b327fd8f4",
+      "preserved": true,
+      "version": "0.8.2"
+    },
+    "baseline": {
+      "seconds": 6.39,
+      "tools": 17,
+      "qgis": "3.44.15-Solothurn",
+      "geometry_sha256": "40dfa3adfcf113eb55552283ddd0a1860935b5787cb3bfc7c68d362b95716389",
+      "count": 3,
+      "crs": 4526,
+      "geometry": "POLYGON",
+      "sha256": "b8a9aaaf39621d1a95c5d33837c63f3536390ad1f971a361e3b00556d38c2b69",
+      "preserved": true,
+      "version": "0.8.1"
+    },
+    "upgrade": {
+      "seconds": 3.5,
+      "tools": 17,
+      "qgis": "3.44.15-Solothurn",
+      "geometry_sha256": "40dfa3adfcf113eb55552283ddd0a1860935b5787cb3bfc7c68d362b95716389",
+      "count": 3,
+      "crs": 4526,
+      "geometry": "POLYGON",
+      "sha256": "365e805569c126d86d8b94c05c7de816d2f643aa3857988d450ad3ac237d993c",
+      "preserved": true,
+      "version": "0.8.2"
+    },
+    "rollback": {
+      "seconds": 3.67,
+      "tools": 17,
+      "qgis": "3.44.15-Solothurn",
+      "geometry_sha256": "40dfa3adfcf113eb55552283ddd0a1860935b5787cb3bfc7c68d362b95716389",
+      "count": 3,
+      "crs": 4526,
+      "geometry": "POLYGON",
+      "sha256": "512718e2252e80615678af5cdde31b2e6a755d95af3ad3fd5e2004318716bff4",
+      "preserved": true,
+      "version": "0.8.1"
+    },
+    "after": "029e9d23faf62e53690d01b07c9cde30956b8de4b150ef438309a8c1a9cda7cd"
+  },
+  "style_errors": [
+    {
+      "code": "INVALID_PARAMETER",
+      "message": "style.strok_width: try stroke_width",
+      "details": {
+        "exception": "StylingError",
+        "code": "INVALID_PARAMETER",
+        "path": "style.strok_width",
+        "suggestion": "try stroke_width"
+      }
+    },
+    {
+      "code": "UNSUPPORTED_RENDERER",
+      "message": "Unsupported vector renderer: graduted",
+      "details": {
+        "exception": "StylingError",
+        "code": "UNSUPPORTED_RENDERER",
+        "path": "style.renderer",
+        "supported": [
+          "single",
+          "categorized",
+          "graduated",
+          "heatmap",
+          "significance",
+          "bivariate"
+        ]
+      }
+    },
+    {
+      "code": "WRONG_LAYER_TYPE",
+      "message": "heatmap renderer requires a point layer",
+      "details": {
+        "exception": "StylingError",
+        "code": "WRONG_LAYER_TYPE",
+        "path": "style.renderer",
+        "geometry_type": 2,
+        "suggestion": "Use heatmap with point features only."
+      }
+    },
+    {
+      "code": "UNKNOWN_FIELD",
+      "message": "Field 'missing' does not exist in layer 'grid'",
+      "details": {
+        "exception": "StylingError",
+        "code": "UNKNOWN_FIELD",
+        "path": "style.field",
+        "available": [
+          "fid",
+          "adcode",
+          "income",
+          "risk",
+          "density",
+          "year",
+          "num_txt",
+          "label",
+          "pop_total"
+        ]
+      }
+    },
+    {
+      "code": "INVALID_BREAKS",
+      "message": "style.breaks must increase strictly",
+      "details": {
+        "exception": "StylingError",
+        "code": "INVALID_BREAKS",
+        "path": "style.breaks",
+        "suggestion": [
+          0,
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "code": "INVALID_PARAMETER",
+      "message": "style.palette: choose a diverging palette such as crameri_vik",
+      "details": {
+        "exception": "StylingError",
+        "code": "INVALID_PARAMETER",
+        "path": "style.palette",
+        "suggestion": "choose a diverging palette such as crameri_vik"
+      }
+    }
+  ],
+  "tiny_polygons": {
+    "ids": [
+      2,
+      3
+    ],
+    "window_px": 9,
+    "dpi300": {
+      "off": [
+        3,
+        4
+      ],
+      "on": [
+        8,
+        7
+      ]
+    },
+    "dpi600": {
+      "off": [
+        6,
+        6
+      ],
+      "on": [
+        16,
+        17
+      ]
+    }
+  }
+}

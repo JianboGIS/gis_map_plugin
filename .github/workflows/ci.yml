@@ -125,3 +125,122 @@ jobs:
           done
       - name: Run PyQGIS integration tests
         run: python -m pytest -v -m integration
+      - name: Run offline network-isolated G02 integration check
+        run: |
+          set -euo pipefail
+          RUNNER_UID="$(id -u)"
+          RUNNER_GID="$(id -g)"
+          RUNNER_USER="$(id -un)"
+          RUNNER_HOME="${HOME}"
+          RUNNER_PATH="${PATH}"
+          PYTHON_BIN="$(python -c 'import os, sys; print(os.path.abspath(sys.executable))')"
+          WORKDIR="$(pwd)"
+          RUNNER_SCRIPT="$(mktemp /tmp/g02-netci-runner.XXXXXX.sh)"
+          JUNIT_XML="$(mktemp /tmp/g02-netci-junit.XXXXXX.xml)"
+          trap 'rm -f "${RUNNER_SCRIPT}" "${JUNIT_XML}"' EXIT
+
+          cat <<'EOF' > "${RUNNER_SCRIPT}"
+          #!/usr/bin/env bash
+          set -euo pipefail
+          python_bin="$1"
+          workdir="$2"
+          junit_xml="$3"
+          expected_uid="$4"
+          cd "${workdir}"
+
+          if [ "$(id -u)" -ne "${expected_uid}" ] || [ "$(id -u)" -eq 0 ]; then
+            echo "Privilege drop failed: uid=$(id -u), expected=${expected_uid}" >&2
+            exit 1
+          fi
+          [ -x "${python_bin}" ]
+
+          mapfile -t ifaces < <(ip -o link show | awk -F': ' '{print $2}' | cut -d@ -f1)
+          if [ "${#ifaces[@]}" -ne 1 ] || [ "${ifaces[0]}" != "lo" ]; then
+            echo "Unexpected network interfaces in isolated namespace: ${ifaces[*]}" >&2
+            ip -o link show >&2
+            exit 1
+          fi
+          ip -o link show lo | grep -Eq '(<|,)UP(,|>)'
+
+          if [ -n "$(ip route show)" ]; then
+            echo "Unexpected IPv4 routes in isolated namespace" >&2
+            ip route show >&2
+            exit 1
+          fi
+          if ip route get 1.1.1.1 >/dev/null 2>&1; then
+            echo "External IPv4 route unexpectedly reachable" >&2
+            exit 1
+          fi
+          if ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1; then
+            echo "External IPv6 route unexpectedly reachable" >&2
+            exit 1
+          fi
+
+          "${python_bin}" -X utf8 -c '
+          import errno, os, socket
+          assert os.getuid() != 0 and os.geteuid() != 0
+          for family, addr in ((socket.AF_INET, ("1.1.1.1", 80)), (socket.AF_INET6, ("2606:4700:4700::1111", 80))):
+              s = socket.socket(family, socket.SOCK_DGRAM)
+              try:
+                  try:
+                      s.connect(addr)
+                  except OSError as exc:
+                      assert exc.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EAFNOSUPPORT, errno.EINVAL), exc
+                  else:
+                      raise AssertionError(f"External socket unexpectedly connected to {addr}")
+              finally:
+                  s.close()
+          print(f"Offline namespace verified: uid={os.getuid()}, interfaces=lo-only, no external route")
+          '
+
+          TESTS=(
+            "tests/test_qgis_integration.py::test_check_qgis_environment_real"
+            "tests/test_qgis_integration.py::test_inspect_geojson"
+            "tests/test_082.py::test_profiles"
+            "tests/test_processing_integration.py::test_search_and_generic_algorithm"
+            "tests/test_082.py::test_search_corpus"
+            "tests/test_processing_integration.py::test_geographic_crs_guard_rejects_and_auto_reprojects"
+            "tests/test_cartography_integration.py::test_mcp_server_end_to_end_cartography"
+            "tests/test_082.py::test_style_failures_and_small_polygons"
+            "tests/test_processing_integration.py::test_m2_rejects_output_overwriting_input"
+            "tests/test_082.py::test_pam_guard"
+          )
+
+          "${python_bin}" -X utf8 -m pytest -v -p no:cacheprovider --strict-markers --junitxml="${junit_xml}" "${TESTS[@]}"
+
+          "${python_bin}" -X utf8 -c '
+          import sys, xml.etree.ElementTree as ET
+          tree = ET.parse(sys.argv[1])
+          suites = tree.findall(".//testsuite")
+          assert suites, "Missing testsuite in junitxml"
+          total = sum(int(s.attrib.get("tests", 0)) for s in suites)
+          failures = sum(int(s.attrib.get("failures", 0)) for s in suites)
+          errors = sum(int(s.attrib.get("errors", 0)) for s in suites)
+          skipped = sum(int(s.attrib.get("skipped", 0)) for s in suites)
+          expected = int(sys.argv[2])
+          print(f"G02 offline integration summary: total={total}, expected={expected}, failures={failures}, errors={errors}, skipped={skipped}")
+          assert total == expected and total > 0, (total, expected)
+          assert failures == 0 and errors == 0 and skipped == 0, (failures, errors, skipped)
+          ' "${junit_xml}" "${#TESTS[@]}"
+          EOF
+          chmod 0700 "${RUNNER_SCRIPT}"
+
+          sudo unshare --net -- bash -euo pipefail -c '
+            ip link set lo up
+            exec setpriv \
+              --reuid="$1" \
+              --regid="$2" \
+              --clear-groups \
+              --no-new-privs \
+              env \
+                PATH="$5" \
+                HOME="$4" \
+                USER="$3" \
+                LOGNAME="$3" \
+                TMPDIR="${TMPDIR:-/tmp}" \
+                LANG=C.UTF-8 \
+                LC_ALL=C.UTF-8 \
+                QT_QPA_PLATFORM=offscreen \
+                PYTHONUTF8=1 \
+                "$9" "$6" "$7" "$8" "$1"
+          ' _ "${RUNNER_UID}" "${RUNNER_GID}" "${RUNNER_USER}" "${RUNNER_HOME}" "${RUNNER_PATH}" "${PYTHON_BIN}" "${WORKDIR}" "${JUNIT_XML}" "${RUNNER_SCRIPT}"

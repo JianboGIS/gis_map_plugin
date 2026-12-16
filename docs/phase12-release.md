@@ -1,4 +1,8 @@
-# GISMap 0.8.1 本地构建与验收
+# GISMap 0.8.2 候选版
+
+参阅[本次验收](acceptance/0.8.2.md)。以下为历史记录。
+
+## GISMap 0.8.1 本地构建与验收
 
 当前支持范围为 Windows x64 和 QGIS 3.44.15 无头模式。面向用户的三件套包括 wheel、源码包和 AI 客户端 ZIP。版本以 `pyproject.toml` 为准，构建时对照 Python 包和客户端清单。项目说明取自仓库根目录 [README.md](../README.md)。早期[需求文档](history/PRD.md)仅供查阅。
 

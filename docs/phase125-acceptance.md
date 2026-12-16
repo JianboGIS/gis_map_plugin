@@ -1,4 +1,8 @@
-# GISMap 0.8.1 Windows 验收
+# GISMap 0.8.2 候选版
+
+参阅[本次验收](acceptance/0.8.2.md)。以下为历史记录。
+
+## GISMap 0.8.1 Windows 验收
 
 当前版本为 0.8.1，支持范围为 Windows x64 和 QGIS 3.44.15 无头工作进程。
 0.8.1 修正了自动单图预留右侧图例栏的问题。详见[图例复核](phase125-maps.md)和[构建说明](phase12-release.md)。

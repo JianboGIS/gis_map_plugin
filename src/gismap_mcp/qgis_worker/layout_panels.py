@@ -351,12 +351,16 @@ def add_panel(plan, index, rect):
         _statistics(plan, map_item, extent, rect, mask)
     _position(plan, index, rect, extent, mask, scale, north)
     panel_report = _caption(plan, index, rect, mask, frame_color, grid_report)
+    from .style_contract import tiny_report
+
+    small = tiny_report(map_item)
     plan.map_items.append(map_item)
     plan.map_reports.append(
         {
             "name": rect["name"],
             "rect_mm": dict(rect),
             "extent": [round(v, 7) for v in extent],
+            **({"small_polygons": small} if small else {}),
             "layer_names": [
                 layer.name()
                 for layer in (

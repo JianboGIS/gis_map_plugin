@@ -27,6 +27,7 @@ from gismap_mcp.backends.headless import (
 )
 
 from . import analysis_tools, cartography_tools
+from . import response_budget
 from .tool_inputs import _error_payload, _validate_layer_path
 
 LOGGER = logging.getLogger("gismap_mcp.server")
@@ -155,20 +156,30 @@ def _register_inspection(server: FastMCP, manager: BackendManager) -> None:
         description=(
             "Inspect a vector or raster layer read-only. Returns layer type, "
             "geometry/band metadata, fields, up to 5 sample rows, bbox, CRS and "
-            "a CGCS2000 projection recommendation for geographic data in China."
+            "a CGCS2000 projection recommendation for geographic data in China. "
+            "Vector profile: off, sample (first 2048 rows) or full."
         ),
     )
     def inspect_layer(
         path: str,
         sample_limit: int = 5,
         include_invalid_geometry_count: bool = True,
+        profile: str = "off",
+        max_response_bytes: int | None = None,
     ) -> dict[str, Any]:
+        if error := response_budget.invalid(max_response_bytes):
+            return error
         try:
+            if profile not in ("off", "sample", "full"):
+                raise BackendError(
+                    "profile: off, sample or full", code="INVALID_PARAMETER"
+                )
             validated = _validate_layer_path(path)
             result = manager.get().execute(
                 "inspect_layer",
                 {
                     "path": validated,
+                    **({"profile": profile} if profile != "off" else {}),
                     "sample_limit": max(0, min(int(sample_limit), 5)),
                     "include_invalid_geometry_count": bool(
                         include_invalid_geometry_count
@@ -177,13 +188,18 @@ def _register_inspection(server: FastMCP, manager: BackendManager) -> None:
             )
         except BackendError as exc:
             LOGGER.warning("inspect_layer failed: %s", exc)
-            return _error_payload(exc)
+            return response_budget.bounded(
+                _error_payload(exc), max_response_bytes, "inspect"
+            )
         except Exception as exc:
             LOGGER.warning("inspect_layer failed: %s", exc)
-            return _error_payload(
+            failure = _error_payload(
                 BackendError(str(exc), code="QGIS_ENVIRONMENT_ERROR")
             )
-        return {"ok": True, **result}
+            return response_budget.bounded(failure, max_response_bytes, "inspect")
+        return response_budget.bounded(
+            {"ok": True, **result}, max_response_bytes, "inspect"
+        )
 
 
 def create_server(

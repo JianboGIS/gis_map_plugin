@@ -186,6 +186,40 @@ def _release_project() -> None:
         pass
 
 
+def _standalone_tiffs(value):
+    """Only suppress PAM for self-contained TIFF requests in this worker."""
+    if isinstance(value, dict):
+        for child in value.values():
+            yield from _standalone_tiffs(child)
+    elif isinstance(value, (tuple, list)):
+        for child in value:
+            yield from _standalone_tiffs(child)
+    elif isinstance(value, str) and value.lower().endswith(
+        (".tif", ".tiff", ".vrt", ".asc", ".img", ".qgz", ".qgs")
+    ):
+        path = Path(value)
+        if path.is_file():
+            yield (path.suffix.lower() in (".tif", ".tiff")
+                   and not Path(value + ".aux.xml").exists())
+
+
+def _execute_readonly(state, action, params):
+    inputs = list(_standalone_tiffs(params))
+    if not inputs or not all(inputs):
+        return _dispatch(state, action, params)
+    # QGIS requests GDAL statistics even for zonal analysis. Without this
+    # guard GDAL persists them next to the input when closing the dataset.
+    from osgeo import gdal
+
+    key = "GDAL_PAM_ENABLED"
+    previous = gdal.GetConfigOption(key)
+    gdal.SetConfigOption(key, "NO")
+    try:
+        return _dispatch(state, action, params)
+    finally:
+        gdal.SetConfigOption(key, previous)
+
+
 def _dispatch(
     state: WorkerState, action: str, params: dict[str, Any]
 ) -> dict[str, Any]:
@@ -204,6 +238,7 @@ def _dispatch(
         return inspect_dataset(
             str(path),
             sample_limit=int(params.get("sample_limit", 5)),
+            profile=params.get("profile", "off"),
             include_invalid_geometry_count=bool(
                 params.get("include_invalid_geometry_count", True)
             ),
@@ -492,7 +527,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 continue
             try:
-                result = _dispatch(state, action, params)
+                result = _execute_readonly(state, action, params)
             except BaseException as exc:  # noqa: BLE001 - never kill the worker loop
                 _release_project()
                 fail(request_id, exc)

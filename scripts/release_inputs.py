@@ -88,6 +88,8 @@ PACKAGE_MODULES = [
     "gismap_mcp/qgis_worker/color_spaces.py",
     "gismap_mcp/qgis_worker/env_checks.py",
     "gismap_mcp/qgis_worker/generalization.py",
+    "gismap_mcp/qgis_worker/field_semantics.py",
+    "gismap_mcp/qgis_worker/style_contract.py",
     "gismap_mcp/qgis_worker/inspect.py",
     "gismap_mcp/qgis_worker/layout.py",
     "gismap_mcp/qgis_worker/layout_builder.py",
@@ -141,6 +143,7 @@ PACKAGE_MODULES = [
     "gismap_mcp/reference_style.py",
     "gismap_mcp/reproduce_paper.py",
     "gismap_mcp/review85.py",
+    "gismap_mcp/response_budget.py",
     "gismap_mcp/server.py",
     "gismap_mcp/tool_inputs.py",
     "gismap_mcp/utils/__init__.py",
@@ -151,6 +154,7 @@ PACKAGE_MODULES = [
 ]
 
 PACKAGE_DATA = [
+    "gismap_mcp/templates/algorithm_aliases.json",
     "gismap_mcp/templates/crs_zones.json",
     "gismap_mcp/templates/layout_presets.json",
     "gismap_mcp/templates/palettes.json",
@@ -162,7 +166,9 @@ CLIENT_PLUGIN_FILES = [
     "assets/logo.svg",
     "rules/AGENTS.md",
     "skills/gis-spatial-analysis/SKILL.md",
+    "skills/gis-spatial-analysis/references/procedure.md",
     "skills/gis-cartography-layout/SKILL.md",
+    "skills/gis-cartography-layout/references/procedure.md",
     "skills/gis-cartography-layout/references/layout-guide.md",
     "skills/gis-cartography-layout/references/preferences.md",
     "skills/gis-cartography-layout/references/recipes.md",

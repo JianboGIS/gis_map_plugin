@@ -20,6 +20,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from .analysis_report import infer_field_unit
 from gismap_mcp.qgis_worker import analysis_checks as _analysis_checks
 from gismap_mcp.qgis_worker.analysis_checks import (
     _check,
@@ -74,32 +75,6 @@ _AREA_UNIT_SYMBOLS = {
     "英尺": "平方英尺",
     "度": "平方度",
 }
-
-_UNIT_EXACT_NAMES = {
-    "pop": "人",
-    "population": "人",
-    "people": "人",
-    "persons": "人",
-    "count": "个",
-    "num": "个",
-    "number": "个",
-}
-
-_UNIT_SUFFIXES: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("_km2", "_sqkm", "_km²"), "平方千米"),
-    (("_m2", "_sqm", "_m²"), "平方米"),
-    (("_ha", "_hectare", "_hectares"), "公顷"),
-    (("_km", "_kilometer", "_kilometers"), "千米"),
-    (("_mm",), "毫米"),
-    (("_cm",), "厘米"),
-    (("_m", "_meter", "_meters", "_metre", "_metres"), "米"),
-    (("_degc", "_celsius", "temp_c", "temperature_c"), "摄氏度"),
-    (("_pct", "_percent", "_percentage"), "%"),
-    (("_kg",), "千克"),
-    (("_pop", "_population"), "人"),
-    (("_count", "_cnt", "_num"), "个"),
-)
-
 
 # ---------------------------------------------------------------------------
 # Streaming numeric statistics
@@ -724,20 +699,6 @@ def _map_unit_symbol(map_units: Any) -> str | None:
     return _MAP_UNIT_SYMBOLS.get(map_units.strip().lower())
 
 
-def infer_field_unit(name: str) -> str | None:
-    if not isinstance(name, str):
-        return None
-    lower = name.strip().lower()
-    if not lower:
-        return None
-    if lower in _UNIT_EXACT_NAMES:
-        return _UNIT_EXACT_NAMES[lower]
-    for suffixes, unit in _UNIT_SUFFIXES:
-        if any(lower.endswith(suffix) for suffix in suffixes):
-            return unit
-    return None
-
-
 def _read_dataset(path, info, referenced_fields, checks, result_id):
     try:
         from gismap_mcp.qgis_worker.loader import load_layer
@@ -812,8 +773,8 @@ def _count_attributes(
             else:
                 if known is not None:
                     distinct_truncated[index] = True
-                if counters[index] is not None:
-                    counters[index][text] += 1
+                # Keep frequency state bounded too. The top list covers only
+                # the tracked values when distinct_truncated is set.
 
 
 def _summarize_fields(

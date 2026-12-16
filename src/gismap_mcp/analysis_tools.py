@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .backends.base import BackendError
+from . import response_budget
 from .tool_inputs import (
     RASTER_OUTPUT_EXTENSIONS,
     VECTOR_OUTPUT_EXTENSIONS,
@@ -459,7 +460,8 @@ def register_raster(server, _execute):
             "goal-based spatial analysis with plan-only execute=false, "
             "'gismap:workflow' parallel DAG and 'gismap:batch'). Pass algorithm_id "
             "(or include_parameters=True) to return the full parameter schema "
-            "before calling run_qgis_algorithm."
+            "before calling run_qgis_algorithm. Chinese terms are supported. "
+            "Recipe guidance is advisory. max_response_bytes: 2048-32768."
         ),
     )
     def search_qgis_algorithms(
@@ -468,7 +470,10 @@ def register_raster(server, _execute):
         limit: int = 20,
         include_parameters: bool = False,
         algorithm_id: str | None = None,
+        max_response_bytes: int | None = None,
     ) -> dict[str, Any]:
+        if error := response_budget.invalid(max_response_bytes):
+            return error
         params: dict[str, Any] = {
             "keyword": keyword,
             "limit": max(1, min(int(limit), 200)),
@@ -478,7 +483,10 @@ def register_raster(server, _execute):
             params["provider"] = provider
         if algorithm_id:
             params["algorithm_id"] = algorithm_id
-        return _execute("search_qgis_algorithms", params)
+        return response_budget.bounded(
+            _execute("search_qgis_algorithms", params), max_response_bytes, "search",
+            exact=bool(algorithm_id),
+        )
 
 
 ALGORITHM_DESCRIPTION = (

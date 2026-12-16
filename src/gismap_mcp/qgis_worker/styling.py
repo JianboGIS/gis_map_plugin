@@ -757,6 +757,9 @@ def apply_raster_style(
     renderer_type = (
         str(style.get("renderer") or "singleband_pseudocolor").strip().lower()
     )
+    from .style_contract import validate
+
+    validate(style, library, renderer_type)
     if renderer_type in {"singleband_pseudocolor", "pseudocolor", "single"}:
         result = _apply_raster_pseudocolor(layer, style, library)
     elif renderer_type in {"paletted", "palette", "classified", "discrete_classes"}:
@@ -767,7 +770,7 @@ def apply_raster_style(
         raise StylingError(
             f"Unsupported raster renderer: {renderer_type}",
             code="UNSUPPORTED_RENDERER",
-            details={"supported": list(RASTER_RENDERER_TYPES)},
+            details={"path":"style.renderer","supported": list(RASTER_RENDERER_TYPES)},
         )
     result.update(apply_layer_compositing(layer, style))
     layer.triggerRepaint()
@@ -780,6 +783,9 @@ def apply_vector_style(
     renderer_type = (
         str(style.get("renderer") or style.get("type") or "single").strip().lower()
     )
+    from .style_contract import tiny_style, validate
+
+    validate(style, library, renderer_type)
     if renderer_type in {"single", "single_symbol"}:
         result = _apply_single(layer, style, library)
     elif renderer_type in {"categorized", "category"}:
@@ -796,8 +802,9 @@ def apply_vector_style(
         raise StylingError(
             f"Unsupported vector renderer: {renderer_type}",
             code="UNSUPPORTED_RENDERER",
-            details={"supported": list(VECTOR_RENDERER_TYPES)},
+            details={"path":"style.renderer","supported": list(VECTOR_RENDERER_TYPES)},
         )
+    tiny_style(layer, style, renderer_type)
     labels = style.get("labels")
     if isinstance(labels, Mapping) and (
         labels.get("field") or labels.get("expression") or labels.get("role")
@@ -869,6 +876,9 @@ def style_layer(params: Mapping[str, Any]) -> dict[str, Any]:
         )
     )
     if labeling_only:
+        from .style_contract import validate
+
+        validate(style_spec, library, "labels")
         result: dict[str, Any] = {
             "renderer": "unchanged",
             "labeling": apply_labeling(layer, style_spec),
@@ -879,6 +889,17 @@ def style_layer(params: Mapping[str, Any]) -> dict[str, Any]:
         result = apply_raster_style(layer, style_spec, library)
     else:
         result = apply_vector_style(layer, style_spec, library)
+    if loaded.layer_type == "vector" and style_spec.get("field"):
+        from .field_semantics import profile_layer
+
+        result["field_diagnosis"] = next(
+            (
+                f
+                for f in profile_layer(layer, "sample")["fields"]
+                if f["name"] == style_spec["field"]
+            ),
+            None,
+        )
     style_path = params.get("style_path")
     if not style_path and params.get("output_dir"):
         style_path = str(Path(str(params["output_dir"])) / f"{loaded.path.stem}.qml")

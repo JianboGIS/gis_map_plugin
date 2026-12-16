@@ -304,6 +304,7 @@ def _append_vector_details(lines, info):
             distinct = field.get("distinct")
             if field.get("distinct_truncated"):
                 distinct = f"≥{_fmt_number(distinct)}"
+                top = "仅跟踪前若干类别，省略全表排名"
             lines.append(
                 f"| `{_md(field.get('name'))}` | {_md(field.get('type'))} | "
                 f"{_fmt_number(field.get('count'))} | "
