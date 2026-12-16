@@ -12,12 +12,8 @@ write protocol frames to the duplicated fd only.
 
 from __future__ import annotations
 
-import json
 import os
 import sys
-import traceback
-from pathlib import Path
-from typing import Any
 
 # Running a file directly puts its own directory (qgis_worker/) on sys.path.
 # That directory contains inspect.py, which would shadow the standard-library
@@ -32,6 +28,11 @@ for _entry in list(sys.path):
         sys.path.remove(_entry)
 if _PACKAGE_PARENT not in sys.path:
     sys.path.insert(0, _PACKAGE_PARENT)
+
+import json  # noqa: E402
+import traceback  # noqa: E402
+from pathlib import Path  # noqa: E402
+from typing import Any  # noqa: E402
 
 from gismap_mcp.qgis_worker.protocol import encode_frame  # noqa: E402
 
