@@ -155,6 +155,8 @@ def _render_report(
     summary: Mapping[str, Any],
     map_report: Mapping[str, Any] | None,
     provenance: Mapping[str, Any],
+    decision_records: Mapping[str, Any] | None = None,
+    methods_bundle: Mapping[str, Any] | None = None,
 ) -> str:
     lines: list[str] = []
     lines.append(f"# {_md(plan['goal'])}")
@@ -184,6 +186,17 @@ def _render_report(
     lines.append("")
 
     _append_method(lines, plan, provenance)
+    _append_decisions(lines, decision_records, quality.get("audit_path"))
+    _append_b02_methods(
+        lines,
+        methods_bundle=methods_bundle,
+        plan=plan,
+        results=results,
+        qa=qa,
+        map_report=map_report,
+        provenance=provenance,
+        decision_records=decision_records,
+    )
 
     lines.append("## 4. 结果与质量检查")
     lines.append("")
@@ -199,6 +212,10 @@ def _render_report(
     lines.append(f"- 计划指纹（SHA-256）：`{provenance['plan_fingerprint_sha256']}`")
     lines.append(f"- 结果指纹（SHA-256）：`{provenance['results_fingerprint_sha256']}`")
     lines.append(f"- 完整审计 JSON：`{_md(quality['audit_path'])}`")
+    lines.append(
+        "- 独立方法草稿与流程图：`workflow.mmd`、`methods_zh.md`、`methods_en.md`"
+        "（均已脱敏本机绝对路径）。"
+    )
     lines.append("- 输入/输出文件大小与完整 SHA-256 见审计 JSON 的 `provenance` 段。")
     lines.append("")
     return "\n".join(lines) + "\n"
@@ -447,6 +464,169 @@ def _append_method(lines, plan, provenance):
         for warning in plan["warnings"]:
             lines.append(f"- {_md(warning)}")
         lines.append("")
+
+
+def _append_decisions(
+    lines: list[str],
+    decision_records: Mapping[str, Any] | None,
+    audit_path: Any,
+) -> None:
+    if not isinstance(decision_records, Mapping) or not decision_records:
+        return
+    source_labels = {
+        "actual_execution": "实际执行",
+        "user_declared": "用户声明",
+        "rule_recommended": "规则建议",
+        "unknown": "未知",
+    }
+    status_labels = {
+        "completed": "已完成",
+        "failed": "失败",
+        "not_executed": "未执行",
+        "measured": "已实测",
+        "unverified": "待核实",
+    }
+    counts = decision_records.get("summary_counts") or {}
+    lines.append("### 3.1 决策追溯与计划/实际差异")
+    lines.append("")
+    lines.append(
+        "- 决策记录版本：`{sv}` · 规则版本：`{rv}` · 上下文指纹：`{fp}`".format(
+            sv=_md(decision_records.get("schema_version") or "—"),
+            rv=_md(decision_records.get("rule_version") or "—"),
+            fp=_md(str(decision_records.get("context_fingerprint") or "—")[:16]),
+        )
+    )
+    lines.append(
+        "- 步骤执行情况：计划 {p} 步，已完成 {c} 步，失败 {f} 步，未执行 {n} 步；"
+        "计划与实际差异 {d} 项，待核实 {u} 项。".format(
+            p=_fmt_number(counts.get("planned_steps", 0)),
+            c=_fmt_number(counts.get("completed_steps", 0)),
+            f=_fmt_number(counts.get("failed_steps", 0)),
+            n=_fmt_number(counts.get("not_executed_steps", 0)),
+            d=_fmt_number(counts.get("divergent_decisions", 0)),
+            u=_fmt_number(counts.get("unverified_items", 0)),
+        )
+    )
+    if audit_path:
+        lines.append(f"- 完整逐步决策、事件与差异见审计 JSON：`{_md(audit_path)}`。")
+    lines.append("")
+    _append_decision_table(
+        lines, decision_records.get("records") or [], status_labels, source_labels
+    )
+    unverified = decision_records.get("unverified_items") or []
+    if unverified:
+        lines.append("待核实项：")
+        lines.append("")
+        for item in unverified:
+            step = _md(item.get("step_id") or "—")
+            param = _md(item.get("parameter") or "—")
+            reason = _md(item.get("reason") or "证据不足，需人工核实。")
+            lines.append(f"- `{step}`（{param}）：{reason}")
+        lines.append("")
+
+
+def _append_decision_table(
+    lines: list[str],
+    records: Sequence[Mapping[str, Any]],
+    status_labels: Mapping[str, str],
+    source_labels: Mapping[str, str],
+) -> None:
+    if not records:
+        return
+    lines.append("| 决策项 | 步骤 | 状态 | 来源 | 计划 | 实际 |")
+    lines.append("| --- | --- | --- | --- | --- | --- |")
+    for rec in records:
+        planned_val = rec.get("planned")
+        actual_val = rec.get("actual")
+        planned_txt = (
+            "—"
+            if planned_val is None
+            else _truncate(json.dumps(planned_val, ensure_ascii=False), 80)
+        )
+        actual_txt = (
+            "—"
+            if actual_val is None
+            else _truncate(json.dumps(actual_val, ensure_ascii=False), 80)
+        )
+        st = status_labels.get(
+            str(rec.get("step_status")), str(rec.get("step_status") or "—")
+        )
+        src = source_labels.get(
+            str(rec.get("source")), str(rec.get("source") or "未知")
+        )
+        lines.append(
+            "| `{cat}:{param}` | `{step}` | {st} | {src} | `{pl}` | `{ac}` |".format(
+                cat=_md(rec.get("category") or "—"),
+                param=_md(rec.get("parameter") or "—"),
+                step=_md(rec.get("step_id") or "—"),
+                st=_md(st),
+                src=_md(src),
+                pl=_md(planned_txt),
+                ac=_md(actual_txt),
+            )
+        )
+    lines.append("")
+
+
+def _append_b02_methods(
+    lines: list[str],
+    *,
+    methods_bundle: Mapping[str, Any] | None,
+    plan: Mapping[str, Any],
+    results: Sequence[Mapping[str, Any]],
+    qa: Mapping[str, Any],
+    map_report: Mapping[str, Any] | None,
+    provenance: Mapping[str, Any],
+    decision_records: Mapping[str, Any] | None,
+) -> None:
+    if methods_bundle is None:
+        from gismap_mcp.qgis_worker.analysis_methods import generate_methods_bundle
+
+        methods_bundle = generate_methods_bundle(
+            plan=plan,
+            decision_records=decision_records,
+            results=results,
+            qa=qa,
+            map_report=map_report,
+            provenance=provenance,
+            output_dir=str(provenance.get("output_dir") or "") or None,
+        )
+    val = methods_bundle.get("mermaid_validation") or {}
+    patterns = ", ".join(methods_bundle.get("patterns") or ()) or "serial"
+    status_txt = "通过" if val.get("valid") else "未通过"
+    lines.extend(
+        [
+            "### 3.2 工作流依赖图（Mermaid）",
+            "",
+            (
+                f"- 依赖解析状态：**{status_txt}** · 拓扑模式：`{patterns}` · "
+                f"节点 {_fmt_number(val.get('node_count'))} 个 · "
+                f"边 {_fmt_number(val.get('edge_count'))} 条 · "
+                "独立源文件：`workflow.mmd`"
+            ),
+            "",
+            "```mermaid",
+            str(methods_bundle.get("mermaid") or "").rstrip(),
+            "```",
+            "",
+            "### 3.3 可追溯步骤索引",
+            "",
+            str(methods_bundle.get("step_trace_table") or "").rstrip(),
+            "",
+            "### 3.4 方法草稿（中文 Methods）",
+            "",
+            str(methods_bundle.get("methods_zh_body") or "").rstrip(),
+            "",
+            "### 3.5 方法草稿（English Methods）",
+            "",
+            str(methods_bundle.get("methods_en_body") or "").rstrip(),
+            "",
+            "### 3.6 人工待确认清单",
+            "",
+            str(methods_bundle.get("checklist_zh") or "").rstrip(),
+            "",
+        ]
+    )
 
 
 def _append_conclusions(lines, quality, summary):

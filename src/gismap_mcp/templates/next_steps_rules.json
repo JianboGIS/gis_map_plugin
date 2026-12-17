@@ -1,0 +1,878 @@
+{
+  "schema_version": "0.9.0",
+  "rules": [
+    {
+      "id": "prereq_reproject_metric",
+      "domain": "prerequisite",
+      "capability_group": "reproject",
+      "title": "Reproject to a metric projected CRS (reproject_layer)",
+      "title_zh": "重投影到米制投影坐标系（reproject_layer）",
+      "tool": "reproject_layer",
+      "algorithm_id": "gdal:warpreproject",
+      "vector_algorithm_id": "native:reprojectlayer",
+      "required_providers": [],
+      "required_input_types": ["any"],
+      "requires_geographic_or_mismatch": true,
+      "requires_metric_crs": false,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 120,
+      "keywords": [
+        "重投影", "投影", "米制", "对齐", "坡度", "山体阴影", "缓冲", "核密度", "分区统计", "地形", "水文",
+        "reproject", "warp", "crs", "metric", "slope", "hillshade", "buffer", "zonal", "terrain", "hydrology"
+      ],
+      "previous_steps": ["inspect_layer", "clip_layer", "overlay_layers"],
+      "reason": "Input uses a geographic/non-metric or mismatched CRS; reproject to a metric projected CRS (e.g. auto_cgcs2000) before distance, area, terrain, or zonal operations.",
+      "suggested_parameters": {
+        "target_crs": "auto_cgcs2000"
+      }
+    },
+    {
+      "id": "prereq_fix_geometries",
+      "domain": "prerequisite",
+      "capability_group": "fix_geometries",
+      "title": "Repair invalid geometries on a copy (fix_geometries)",
+      "title_zh": "在副本上修复无效几何（fix_geometries）",
+      "tool": "fix_geometries",
+      "algorithm_id": "native:fixgeometries",
+      "required_providers": ["native"],
+      "required_input_types": ["vector"],
+      "requires_invalid_geometry": true,
+      "requires_metric_crs": false,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 118,
+      "keywords": [
+        "修复", "几何", "自相交", "叠加", "裁剪", "缓冲区",
+        "fix", "geometry", "invalid", "clip", "overlay", "intersection"
+      ],
+      "previous_steps": ["inspect_layer", "reproject_layer"],
+      "reason": "Vector input contains invalid geometries; repair geometries on a copy before running clip or overlay operations.",
+      "suggested_parameters": {}
+    },
+    {
+      "id": "prereq_inspect_fields",
+      "domain": "prerequisite",
+      "capability_group": "inspect_fields",
+      "title": "Inspect layer fields and semantics (inspect_layer)",
+      "title_zh": "检查图层字段语义与数据类型（inspect_layer）",
+      "tool": "inspect_layer",
+      "algorithm_id": null,
+      "required_providers": [],
+      "required_input_types": ["any"],
+      "requires_uninspected_or_id_only": true,
+      "requires_metric_crs": false,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 115,
+      "keywords": [
+        "专题制图", "分级设色", "制图", "字段", "检查", "符号化", "自动分级",
+        "inspect", "profile", "style", "choropleth", "graduated", "cartography", "map"
+      ],
+      "previous_steps": [],
+      "reason": "Numeric thematic fields are uninspected or only identifier columns are present; run inspect_layer(profile='sample') before graduated styling.",
+      "suggested_parameters": {
+        "profile": "sample",
+        "sample_limit": 0
+      }
+    },
+    {
+      "id": "terrain_slope_native",
+      "domain": "terrain_hydrology",
+      "capability_group": "terrain_slope",
+      "title": "Compute terrain slope (native:slope)",
+      "title_zh": "计算地形坡度（native:slope）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "native:slope",
+      "required_providers": ["native"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 88,
+      "keywords": [
+        "地形", "坡度", "坡角", "坡耕地", "水文", "地形渲染", "分级",
+        "terrain", "dem", "slope", "hydrology", "topography"
+      ],
+      "previous_steps": ["native:fillsinkswangliu", "reproject_layer", "gdal:warpreproject", "inspect_layer", "clip_layer", "gdal:cliprasterbymasklayer"],
+      "reason": "Projected metric DEM is ready and native provider is installed; native:slope computes slope in degrees safely.",
+      "suggested_parameters": {
+        "algorithm_id": "native:slope",
+        "parameters": {
+          "Z_FACTOR": 1.0
+        }
+      }
+    },
+    {
+      "id": "terrain_slope_gdal",
+      "domain": "terrain_hydrology",
+      "capability_group": "terrain_slope",
+      "title": "Compute terrain slope via GDAL (gdal:slope)",
+      "title_zh": "使用 GDAL 计算坡度（gdal:slope）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "gdal:slope",
+      "required_providers": ["gdal"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 78,
+      "keywords": [
+        "地形", "坡度", "坡角", "terrain", "dem", "slope", "gdal"
+      ],
+      "previous_steps": ["native:fillsinkswangliu", "reproject_layer", "gdal:warpreproject", "inspect_layer"],
+      "reason": "Projected metric DEM is ready and gdal provider is installed; gdal:slope provides GDAL DEM slope computation.",
+      "suggested_parameters": {
+        "algorithm_id": "gdal:slope",
+        "parameters": {
+          "BAND": 1,
+          "SCALE": 1.0
+        }
+      }
+    },
+    {
+      "id": "terrain_aspect_native",
+      "domain": "terrain_hydrology",
+      "capability_group": "terrain_aspect",
+      "title": "Compute terrain aspect (native:aspect)",
+      "title_zh": "计算坡向（native:aspect）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "native:aspect",
+      "required_providers": ["native"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 84,
+      "keywords": [
+        "地形", "坡向", "terrain", "dem", "aspect", "slope"
+      ],
+      "previous_steps": ["native:fillsinkswangliu", "reproject_layer", "gdal:warpreproject", "inspect_layer"],
+      "reason": "Projected metric DEM is ready and native provider is installed; native:aspect derives slope orientation.",
+      "suggested_parameters": {
+        "algorithm_id": "native:aspect",
+        "parameters": {
+          "Z_FACTOR": 1.0
+        }
+      }
+    },
+    {
+      "id": "terrain_hillshade_native",
+      "domain": "terrain_hydrology",
+      "capability_group": "terrain_hillshade",
+      "title": "Generate terrain hillshade (native:hillshade)",
+      "title_zh": "生成山体阴影晕渲（native:hillshade）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "native:hillshade",
+      "required_providers": ["native"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 82,
+      "keywords": [
+        "地形", "山体阴影", "晕渲", "制图", "hillshade", "terrain", "dem", "relief"
+      ],
+      "previous_steps": ["native:fillsinkswangliu", "reproject_layer", "gdal:warpreproject", "inspect_layer", "native:slope"],
+      "reason": "Projected metric DEM is ready and native provider is installed; native:hillshade produces shaded relief without degree distortion.",
+      "suggested_parameters": {
+        "algorithm_id": "native:hillshade",
+        "parameters": {
+          "Z_FACTOR": 1.0,
+          "AZIMUTH": 300.0,
+          "V_ANGLE": 40.0
+        }
+      }
+    },
+    {
+      "id": "terrain_fillsinks_wangliu",
+      "domain": "terrain_hydrology",
+      "capability_group": "terrain_fillsinks",
+      "title": "Fill DEM depressions (native:fillsinkswangliu)",
+      "title_zh": "填洼预处理（native:fillsinkswangliu）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "native:fillsinkswangliu",
+      "required_providers": ["native"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 81,
+      "keywords": [
+        "水文", "填洼", "洼地", "预处理", "流域", "汇流", "湿度", "twi", "地形",
+        "hydrology", "fill", "sinks", "watershed", "flow", "depression", "dem"
+      ],
+      "previous_steps": ["reproject_layer", "gdal:warpreproject", "inspect_layer", "clip_layer"],
+      "reason": "Projected metric DEM is ready and native:fillsinkswangliu is installed for hydrological depression filling.",
+      "suggested_parameters": {
+        "algorithm_id": "native:fillsinkswangliu",
+        "parameters": {
+          "MINSLOPE": 0.01
+        }
+      }
+    },
+    {
+      "id": "terrain_contour_gdal",
+      "domain": "terrain_hydrology",
+      "capability_group": "terrain_contour",
+      "title": "Extract elevation contours (gdal:contour)",
+      "title_zh": "提取等高线（gdal:contour）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "gdal:contour",
+      "required_providers": ["gdal"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 77,
+      "keywords": [
+        "等高线", "等值线", "地形", "水文", "预处理", "流域",
+        "contour", "elevation", "terrain", "hydrology", "dem"
+      ],
+      "previous_steps": ["reproject_layer", "gdal:warpreproject", "native:fillsinkswangliu", "inspect_layer"],
+      "reason": "Projected metric DEM is ready and gdal:contour is installed to extract vector contour lines.",
+      "suggested_parameters": {
+        "algorithm_id": "gdal:contour",
+        "parameters": {
+          "BAND": 1,
+          "INTERVAL": 10.0
+        }
+      }
+    },
+    {
+      "id": "terrain_ruggedness_native",
+      "domain": "terrain_hydrology",
+      "capability_group": "terrain_ruggedness",
+      "title": "Compute terrain ruggedness index (native:ruggednessindex)",
+      "title_zh": "计算地形起伏度指数（native:ruggednessindex）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "native:ruggednessindex",
+      "required_providers": ["native"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 75,
+      "keywords": [
+        "起伏度", "粗糙度", "地形", "水文", "预处理",
+        "ruggedness", "roughness", "tri", "terrain", "hydrology", "dem"
+      ],
+      "previous_steps": ["reproject_layer", "gdal:warpreproject", "native:fillsinkswangliu"],
+      "reason": "Projected metric DEM is ready and native:ruggednessindex is installed to quantify terrain heterogeneity.",
+      "suggested_parameters": {
+        "algorithm_id": "native:ruggednessindex",
+        "parameters": {
+          "Z_FACTOR": 1.0
+        }
+      }
+    },
+    {
+      "id": "terrain_relief_qgis",
+      "domain": "terrain_hydrology",
+      "capability_group": "terrain_relief",
+      "title": "Generate hypsometric colour relief (qgis:relief)",
+      "title_zh": "生成分层设色地形晕渲（qgis:relief）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "qgis:relief",
+      "required_providers": ["qgis"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 73,
+      "keywords": [
+        "地形渲染", "分层设色", "地貌", "制图", "relief", "terrain", "dem"
+      ],
+      "previous_steps": ["native:fillsinkswangliu", "native:slope", "reproject_layer"],
+      "reason": "Projected DEM is ready and qgis:relief is installed for automated relief classification rendering.",
+      "suggested_parameters": {
+        "algorithm_id": "qgis:relief",
+        "parameters": {
+          "Z_FACTOR": 1.0,
+          "AUTO_COLORS": true
+        }
+      }
+    },
+    {
+      "id": "hydro_grass_watershed",
+      "domain": "terrain_hydrology",
+      "capability_group": "hydro_watershed",
+      "title": "Watershed & flow accumulation (grass:r.watershed)",
+      "title_zh": "流域划分与汇流累积（grass:r.watershed）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "grass:r.watershed",
+      "required_providers": ["grass"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 95,
+      "keywords": [
+        "流域", "汇流", "汇流累积", "流向", "河网", "水文",
+        "watershed", "flow", "accumulation", "stream", "basin", "hydrology"
+      ],
+      "previous_steps": ["native:fillsinkswangliu", "reproject_layer"],
+      "reason": "Requires GRASS provider (grass:r.watershed) for hydrological flow accumulation and basin delineation.",
+      "suggested_parameters": {}
+    },
+    {
+      "id": "hydro_saga_twi",
+      "domain": "terrain_hydrology",
+      "capability_group": "hydro_twi",
+      "title": "Topographic Wetness Index (saga:twi)",
+      "title_zh": "地形湿度指数 TWI（saga:twi）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "saga:twi",
+      "required_providers": ["saga"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 92,
+      "keywords": [
+        "地形湿度", "twi", "湿度指数", "水文", "汇流",
+        "wetness", "topographic wetness", "hydrology"
+      ],
+      "previous_steps": ["native:fillsinkswangliu", "native:slope"],
+      "reason": "Requires SAGA provider (saga:twi) for Topographic Wetness Index computation.",
+      "suggested_parameters": {}
+    },
+    {
+      "id": "zonal_stats_mcp",
+      "domain": "raster_zonal",
+      "capability_group": "zonal_stats",
+      "title": "Compute zonal statistics per polygon (zonal_statistics)",
+      "title_zh": "多边形栅格分区统计（zonal_statistics）",
+      "tool": "zonal_statistics",
+      "algorithm_id": "native:zonalstatisticsfb",
+      "required_providers": ["native"],
+      "required_input_types": ["raster", "polygon"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": true,
+      "requires_valid_geometry": false,
+      "base_score": 90,
+      "keywords": [
+        "分区统计", "区域统计", "均值", "总和", "标准差", "栅格统计",
+        "zonal", "zonal_statistics", "statistics", "mean", "sum", "polygon"
+      ],
+      "previous_steps": ["reproject_layer", "gdal:warpreproject", "native:reprojectlayer", "clip_layer", "buffer_layer", "overlay_layers"],
+      "reason": "Aligned projected polygon and raster inputs are ready and native:zonalstatisticsfb is installed.",
+      "suggested_parameters": {
+        "band": 1,
+        "statistics": ["count", "mean", "min", "max", "stdev"],
+        "column_prefix": "z_"
+      }
+    },
+    {
+      "id": "zonal_histogram_native",
+      "domain": "raster_zonal",
+      "capability_group": "zonal_histogram",
+      "title": "Count categorical raster pixels per polygon (native:zonalhistogram)",
+      "title_zh": "分区像元类别直方图统计（native:zonalhistogram）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "native:zonalhistogram",
+      "required_providers": ["native"],
+      "required_input_types": ["raster", "polygon"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": true,
+      "requires_valid_geometry": false,
+      "base_score": 88,
+      "keywords": [
+        "分区直方图", "类别像元", "地类", "分类", "土地利用", "像元数量", "转移矩阵",
+        "histogram", "categorical", "landcover", "zonal", "lulc", "class"
+      ],
+      "previous_steps": ["clip_layer", "reproject_layer", "gdal:warpreproject"],
+      "reason": "Aligned projected polygon and categorical raster are ready; native:zonalhistogram counts per-class pixels inside each zone.",
+      "suggested_parameters": {
+        "algorithm_id": "native:zonalhistogram",
+        "parameters": {
+          "RASTER_BAND": 1,
+          "COLUMN_PREFIX": "HISTO_"
+        }
+      }
+    },
+    {
+      "id": "raster_unique_values",
+      "domain": "raster_zonal",
+      "capability_group": "raster_unique",
+      "title": "Report raster class counts and area (native:rasterlayeruniquevaluesreport)",
+      "title_zh": "栅格唯一值与面积统计报告（native:rasterlayeruniquevaluesreport）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "native:rasterlayeruniquevaluesreport",
+      "required_providers": ["native"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 83,
+      "keywords": [
+        "类别像元", "唯一值", "地类", "分类", "土地利用", "面积", "分区直方图",
+        "unique", "categorical", "landcover", "lulc", "area", "class"
+      ],
+      "previous_steps": ["clip_layer", "reproject_layer", "native:reclassifybytable"],
+      "reason": "Projected raster is ready and native:rasterlayeruniquevaluesreport tabulates pixel counts and areas by class.",
+      "suggested_parameters": {
+        "algorithm_id": "native:rasterlayeruniquevaluesreport",
+        "parameters": {
+          "BAND": 1
+        }
+      }
+    },
+    {
+      "id": "raster_layer_statistics",
+      "domain": "raster_zonal",
+      "capability_group": "raster_stats",
+      "title": "Compute whole-raster summary statistics (native:rasterlayerstatistics)",
+      "title_zh": "计算栅格图层基础统计（native:rasterlayerstatistics）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "native:rasterlayerstatistics",
+      "required_providers": ["native"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": false,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 76,
+      "keywords": [
+        "栅格统计", "均值", "统计", "分区统计",
+        "raster", "statistics", "mean", "min", "max"
+      ],
+      "previous_steps": ["reproject_layer", "clip_layer", "raster_calculator", "native:slope"],
+      "reason": "Raster input is present and native:rasterlayerstatistics computes min/max/mean/stddev.",
+      "suggested_parameters": {
+        "algorithm_id": "native:rasterlayerstatistics",
+        "parameters": {
+          "BAND": 1
+        }
+      }
+    },
+    {
+      "id": "zonal_minmax_point",
+      "domain": "raster_zonal",
+      "capability_group": "zonal_minmax",
+      "title": "Locate min/max raster points per polygon (native:zonalminmaxpoint)",
+      "title_zh": "提取分区极值点（native:zonalminmaxpoint）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "native:zonalminmaxpoint",
+      "required_providers": ["native"],
+      "required_input_types": ["raster", "polygon"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": true,
+      "requires_valid_geometry": false,
+      "base_score": 75,
+      "keywords": [
+        "极值", "分区统计", "最大值", "最小值",
+        "zonal", "minmax", "peak", "statistics"
+      ],
+      "previous_steps": ["reproject_layer", "clip_layer", "zonal_statistics"],
+      "reason": "Aligned projected polygon and raster are ready; native:zonalminmaxpoint extracts min/max locations per zone.",
+      "suggested_parameters": {
+        "algorithm_id": "native:zonalminmaxpoint",
+        "parameters": {
+          "BAND": 1
+        }
+      }
+    },
+    {
+      "id": "raster_reclassify",
+      "domain": "raster_zonal",
+      "capability_group": "raster_reclassify",
+      "title": "Reclassify raster values by table (native:reclassifybytable)",
+      "title_zh": "按阈值表重分类栅格（native:reclassifybytable）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "native:reclassifybytable",
+      "required_providers": ["native"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": false,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 82,
+      "keywords": [
+        "重分类", "分级", "坡度分级", "适宜性", "阈值",
+        "reclassify", "classify", "threshold", "slope", "suitability"
+      ],
+      "previous_steps": ["native:slope", "gdal:slope", "native:fillsinkswangliu", "clip_layer", "raster_calculator"],
+      "reason": "Raster input is present and native:reclassifybytable maps continuous values into discrete classes.",
+      "suggested_parameters": {
+        "algorithm_id": "native:reclassifybytable",
+        "parameters": {
+          "RASTER_BAND": 1
+        }
+      }
+    },
+    {
+      "id": "raster_calc_mcp",
+      "domain": "raster_zonal",
+      "capability_group": "raster_calc",
+      "title": "Run raster band algebra (raster_calculator)",
+      "title_zh": "栅格波段代数运算（raster_calculator）",
+      "tool": "raster_calculator",
+      "algorithm_id": "native:rastercalc",
+      "required_providers": [],
+      "any_provider": ["native", "qgis", "gdal"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": false,
+      "requires_aligned_crs": true,
+      "requires_valid_geometry": false,
+      "base_score": 85,
+      "keywords": [
+        "波段代数", "栅格计算", "栅格代数", "ndvi", "ndwi", "ndbi", "指数",
+        "calculator", "raster_calculator", "algebra", "band", "index"
+      ],
+      "previous_steps": ["clip_layer", "reproject_layer", "gdal:warpreproject", "inspect_layer"],
+      "reason": "Raster input is ready and raster calculator is available for band expressions and index calculation.",
+      "suggested_parameters": {}
+    },
+    {
+      "id": "clip_raster_mcp",
+      "domain": "raster_zonal",
+      "capability_group": "clip_raster",
+      "title": "Clip raster by study polygon mask (clip_layer)",
+      "title_zh": "按研究区掩膜裁剪栅格（clip_layer）",
+      "tool": "clip_layer",
+      "algorithm_id": "gdal:cliprasterbymasklayer",
+      "required_providers": ["gdal"],
+      "required_input_types": ["raster", "polygon"],
+      "requires_metric_crs": false,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 80,
+      "keywords": [
+        "掩膜", "提取", "裁剪", "clip", "mask", "extract", "subset", "study area"
+      ],
+      "previous_steps": ["reproject_layer", "inspect_layer", "buffer_layer"],
+      "reason": "Both raster and polygon mask are present and gdal:cliprasterbymasklayer is installed; clip_layer aligns the mask safely.",
+      "suggested_parameters": {
+        "auto_fix_geometries": true
+      }
+    },
+    {
+      "id": "rasterize_vector",
+      "domain": "raster_zonal",
+      "capability_group": "rasterize",
+      "title": "Convert vector attribute to raster (gdal:rasterize)",
+      "title_zh": "矢量属性栅格化（gdal:rasterize）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "gdal:rasterize",
+      "required_providers": ["gdal"],
+      "required_input_types": ["vector"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 68,
+      "keywords": [
+        "栅格化", "矢量转栅格", "分区统计", "栅格", "坡度", "重分类",
+        "rasterize", "grid", "raster"
+      ],
+      "previous_steps": ["reproject_layer", "buffer_layer", "overlay_layers"],
+      "reason": "Only vector input is currently provided; gdal:rasterize converts a vector attribute onto a metric raster grid.",
+      "suggested_parameters": {
+        "algorithm_id": "gdal:rasterize",
+        "parameters": {
+          "UNITS": 1
+        }
+      }
+    },
+    {
+      "id": "polygonize_raster",
+      "domain": "raster_zonal",
+      "capability_group": "polygonize",
+      "title": "Vectorize classified raster to polygons (gdal:polygonize)",
+      "title_zh": "分类栅格矢量化转面（gdal:polygonize）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "gdal:polygonize",
+      "required_providers": ["gdal"],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 74,
+      "keywords": [
+        "矢量化", "栅格转面", "地类", "分类", "直方图",
+        "polygonize", "vectorize", "categorical", "landcover"
+      ],
+      "previous_steps": ["native:reclassifybytable", "native:zonalhistogram", "clip_layer"],
+      "reason": "Projected raster is ready and gdal:polygonize converts discrete raster zones into vector polygons.",
+      "suggested_parameters": {
+        "algorithm_id": "gdal:polygonize",
+        "parameters": {
+          "BAND": 1
+        }
+      }
+    },
+    {
+      "id": "vector_stats_by_categories",
+      "domain": "raster_zonal",
+      "capability_group": "vector_category_stats",
+      "title": "Summarize vector field statistics by category (qgis:statisticsbycategories)",
+      "title_zh": "按类别汇总矢量属性统计（qgis:statisticsbycategories）",
+      "tool": "run_qgis_algorithm",
+      "algorithm_id": "qgis:statisticsbycategories",
+      "required_providers": ["qgis"],
+      "required_input_types": ["vector"],
+      "requires_metric_crs": false,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 66,
+      "keywords": [
+        "分类汇总", "统计", "分区统计", "类别",
+        "statistics", "categories", "summary", "group"
+      ],
+      "previous_steps": ["zonal_statistics", "spatial_join", "overlay_layers"],
+      "reason": "Vector input is available and qgis:statisticsbycategories aggregates numeric attributes without requiring a raster input.",
+      "suggested_parameters": {
+        "algorithm_id": "qgis:statisticsbycategories",
+        "parameters": {}
+      }
+    },
+    {
+      "id": "style_vector_choropleth",
+      "domain": "thematic_cartography",
+      "capability_group": "style_layer",
+      "title": "Style vector thematic layer (style_layer)",
+      "title_zh": "矢量专题分级设色样式（style_layer）",
+      "tool": "style_layer",
+      "algorithm_id": null,
+      "required_providers": [],
+      "required_input_types": ["vector"],
+      "requires_usable_numeric_field": true,
+      "requires_metric_crs": false,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 92,
+      "keywords": [
+        "专题制图", "分级设色", "符号化", "制图", "出图", "期刊", "双变量",
+        "style", "choropleth", "graduated", "cartography", "thematic", "map"
+      ],
+      "previous_steps": ["zonal_statistics", "native:zonalstatisticsfb", "buffer_layer", "clip_layer", "overlay_layers", "spatial_join", "inspect_layer"],
+      "reason": "Vector layer has usable thematic numeric attributes; style_layer builds a reusable QML with Jenks/quantile breaks and CVD-safe palette.",
+      "suggested_parameters": {
+        "style": {
+          "renderer": "graduated",
+          "mode": "jenks",
+          "classes": 5,
+          "palette": "viridis"
+        }
+      }
+    },
+    {
+      "id": "style_raster_pseudocolor",
+      "domain": "thematic_cartography",
+      "capability_group": "style_layer",
+      "title": "Style continuous raster with pseudocolor ramp (style_layer)",
+      "title_zh": "栅格单波段伪彩色专题渲染（style_layer）",
+      "tool": "style_layer",
+      "algorithm_id": null,
+      "required_providers": [],
+      "required_input_types": ["raster"],
+      "requires_metric_crs": false,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 90,
+      "keywords": [
+        "专题制图", "栅格专题图", "设色", "符号化", "制图", "出图", "地形渲染", "分级设色",
+        "style", "pseudocolor", "singleband_pseudocolor", "cartography", "thematic", "map"
+      ],
+      "previous_steps": ["native:slope", "gdal:slope", "native:hillshade", "native:fillsinkswangliu", "kernel_density", "qgis:heatmapkerneldensityestimation", "raster_calculator", "reproject_layer", "clip_layer", "inspect_layer"],
+      "reason": "Raster layer is ready; style_layer(singleband_pseudocolor) applies a Scientific Colour Map without altering the source raster.",
+      "suggested_parameters": {
+        "style": {
+          "renderer": "singleband_pseudocolor",
+          "palette": "crameri_batlow"
+        }
+      }
+    },
+    {
+      "id": "create_map_layout_pub",
+      "domain": "thematic_cartography",
+      "capability_group": "create_map_layout",
+      "title": "Compose publication map layout and QGZ project (create_map_layout)",
+      "title_zh": "生成出版级地图排版与可编辑工程（create_map_layout）",
+      "tool": "create_map_layout",
+      "algorithm_id": null,
+      "required_providers": [],
+      "required_input_types": ["any"],
+      "requires_metric_crs": false,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 85,
+      "keywords": [
+        "专题制图", "排版", "布局", "出图", "期刊", "制图", "导出地图", "pdf",
+        "layout", "create_map_layout", "cartography", "thematic", "map", "qgz"
+      ],
+      "previous_steps": ["style_layer", "zonal_statistics", "native:slope", "buffer_layer", "clip_layer", "overlay_layers", "kernel_density", "reproject_layer"],
+      "reason": "Compose a publication layout (QGZ + QPT) using a journal column-width preset before exporting print deliverables.",
+      "suggested_parameters": {
+        "preset": "elsevier_double"
+      }
+    },
+    {
+      "id": "list_cartography_presets_pub",
+      "domain": "thematic_cartography",
+      "capability_group": "list_cartography_presets",
+      "title": "Inspect journal layout presets and CVD-safe palettes (list_cartography_presets)",
+      "title_zh": "查看期刊栏宽布局预设与色盲友好色带（list_cartography_presets）",
+      "tool": "list_cartography_presets",
+      "algorithm_id": null,
+      "required_providers": [],
+      "required_input_types": ["any"],
+      "requires_metric_crs": false,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 78,
+      "keywords": [
+        "专题制图", "期刊", "色带", "模板", "预设", "分级设色", "自动分级设色", "排版",
+        "preset", "palette", "journal", "cartography", "thematic"
+      ],
+      "previous_steps": ["zonal_statistics", "style_layer", "native:slope", "inspect_layer"],
+      "reason": "Inspect built-in journal column widths (Nature/Science/Elsevier/AGU/CN) and Scientific Colour Maps before styling or layout.",
+      "suggested_parameters": {
+        "category": "journal"
+      }
+    },
+    {
+      "id": "export_map_pub",
+      "domain": "thematic_cartography",
+      "capability_group": "export_map",
+      "title": "Export 600 DPI raster and editable vector maps (export_map)",
+      "title_zh": "导出 600 DPI 位图与可编辑矢量出版图（export_map）",
+      "tool": "export_map",
+      "algorithm_id": null,
+      "required_providers": [],
+      "required_input_types": ["any"],
+      "requires_project_file": true,
+      "requires_metric_crs": false,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 96,
+      "keywords": [
+        "导出", "出版", "600", "dpi", "pdf", "png", "svg", "tiff", "审查", "出图",
+        "export", "export_map", "print", "publication"
+      ],
+      "previous_steps": ["create_map_layout"],
+      "reason": "A QGZ layout project is ready; export_map writes 600 DPI PNG/TIFF and editable vector PDF/SVG for visual inspection.",
+      "suggested_parameters": {
+        "formats": ["png", "tiff", "pdf", "svg"],
+        "dpi": 600
+      }
+    },
+    {
+      "id": "vector_buffer_mcp",
+      "domain": "vector_analysis",
+      "capability_group": "buffer",
+      "title": "Buffer vector features in metres (buffer_layer)",
+      "title_zh": "米制矢量缓冲区分析（buffer_layer）",
+      "tool": "buffer_layer",
+      "algorithm_id": "native:buffer",
+      "required_providers": ["native"],
+      "required_input_types": ["vector"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 76,
+      "keywords": [
+        "缓冲", "缓冲区", "邻近", "buffer", "proximity"
+      ],
+      "previous_steps": ["reproject_layer", "fix_geometries", "inspect_layer"],
+      "reason": "Projected metric vector is ready and native:buffer is installed for metre-based buffering.",
+      "suggested_parameters": {
+        "auto_reproject": false
+      }
+    },
+    {
+      "id": "vector_clip_mcp",
+      "domain": "vector_analysis",
+      "capability_group": "clip_vector",
+      "title": "Clip vector features to mask (clip_layer)",
+      "title_zh": "按研究区边界裁剪矢量（clip_layer）",
+      "tool": "clip_layer",
+      "algorithm_id": "native:clip",
+      "required_providers": ["native"],
+      "required_input_types": ["vector"],
+      "requires_metric_crs": false,
+      "requires_aligned_crs": true,
+      "requires_valid_geometry": true,
+      "base_score": 74,
+      "keywords": [
+        "裁剪", "裁切", "clip", "mask"
+      ],
+      "previous_steps": ["buffer_layer", "fix_geometries", "reproject_layer"],
+      "reason": "Valid vector features are ready and native:clip is installed.",
+      "suggested_parameters": {
+        "auto_fix_geometries": true
+      }
+    },
+    {
+      "id": "vector_overlay_mcp",
+      "domain": "vector_analysis",
+      "capability_group": "overlay_vector",
+      "title": "Vector overlay analysis (overlay_layers)",
+      "title_zh": "矢量叠加分析（overlay_layers）",
+      "tool": "overlay_layers",
+      "algorithm_id": "native:intersection",
+      "required_providers": ["native"],
+      "required_input_types": ["vector"],
+      "requires_metric_crs": false,
+      "requires_aligned_crs": true,
+      "requires_valid_geometry": true,
+      "base_score": 73,
+      "keywords": [
+        "叠加", "相交", "融合", "overlay", "intersection", "union", "dissolve"
+      ],
+      "previous_steps": ["buffer_layer", "fix_geometries", "reproject_layer"],
+      "reason": "Valid vector inputs are ready and native overlay algorithms are installed.",
+      "suggested_parameters": {
+        "operation": "intersection",
+        "auto_fix_geometries": true
+      }
+    },
+    {
+      "id": "vector_spatial_join_mcp",
+      "domain": "vector_analysis",
+      "capability_group": "spatial_join",
+      "title": "Spatial attribute join (spatial_join)",
+      "title_zh": "按空间位置关联属性（spatial_join）",
+      "tool": "spatial_join",
+      "algorithm_id": "native:joinattributesbylocation",
+      "required_providers": ["native"],
+      "required_input_types": ["vector"],
+      "requires_metric_crs": false,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 71,
+      "keywords": [
+        "空间连接", "空间关联", "spatial join", "join"
+      ],
+      "previous_steps": ["reproject_layer", "buffer_layer", "clip_layer"],
+      "reason": "Vector inputs are ready and native:joinattributesbylocation is installed.",
+      "suggested_parameters": {
+        "predicate": "intersects",
+        "join_type": "one_to_many"
+      }
+    },
+    {
+      "id": "vector_kde_mcp",
+      "domain": "vector_analysis",
+      "capability_group": "kernel_density",
+      "title": "Kernel density estimation heatmap (kernel_density)",
+      "title_zh": "点要素核密度分析（kernel_density）",
+      "tool": "kernel_density",
+      "algorithm_id": "qgis:heatmapkerneldensityestimation",
+      "required_providers": ["qgis"],
+      "required_input_types": ["vector"],
+      "required_geometry": ["point"],
+      "requires_metric_crs": true,
+      "requires_aligned_crs": false,
+      "requires_valid_geometry": false,
+      "base_score": 75,
+      "keywords": [
+        "核密度", "热点", "密度", "kde", "heatmap", "density"
+      ],
+      "previous_steps": ["reproject_layer", "inspect_layer"],
+      "reason": "Projected point layer is ready and qgis:heatmapkerneldensityestimation is installed.",
+      "suggested_parameters": {
+        "radius": 1000.0,
+        "pixel_size": 100.0
+      }
+    }
+  ]
+}

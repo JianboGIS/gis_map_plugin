@@ -389,6 +389,97 @@ def register_statistics(server, _execute):
         return _execute("zonal_statistics", params)
 
 
+def _fit_bounded_next_steps(
+    bounded: dict[str, Any], raw: dict[str, Any], limit: int
+) -> dict[str, Any]:
+    steps = [
+        {
+            k: item[k]
+            for k in (
+                "rank",
+                "id",
+                "title",
+                "tool",
+                "algorithm_id",
+                "provider",
+                "executable_directly",
+                "reason",
+            )
+            if k in item
+        }
+        for item in (raw.get("suggested_next_steps") or [])
+        if isinstance(item, dict)
+    ]
+    if not steps:
+        return bounded
+    candidate = dict(bounded)
+    candidate["suggested_next_steps"] = steps
+    if response_budget.size(candidate) <= limit:
+        return candidate
+    algos = list(candidate.get("algorithms") or [])
+    min_algos = 1 if algos else 0
+    while len(algos) > min_algos and response_budget.size(candidate) > limit:
+        algos.pop()
+        candidate["algorithms"] = algos
+        candidate["count"] = len(algos)
+    if response_budget.size(candidate) <= limit:
+        return candidate
+    for count in range(len(steps), 0, -1):
+        candidate["suggested_next_steps"] = steps[:count]
+        if response_budget.size(candidate) <= limit:
+            return candidate
+    return bounded
+
+
+def _execute_search_algorithms(
+    _execute,
+    *,
+    keyword: str,
+    provider: str | None,
+    limit: int,
+    include_parameters: bool,
+    algorithm_id: str | None,
+    max_response_bytes: int | None,
+    context: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if error := response_budget.invalid(max_response_bytes):
+        return error
+    if context is not None and not isinstance(context, dict):
+        return _error_payload(
+            BackendError(
+                "context must be a JSON object",
+                code="INVALID_PARAMETER",
+                details={"field": "context"},
+            )
+        )
+    params: dict[str, Any] = {
+        "keyword": keyword,
+        "limit": max(1, min(int(limit), 200)),
+        "include_parameters": bool(include_parameters),
+    }
+    if provider:
+        params["provider"] = provider
+    if algorithm_id:
+        params["algorithm_id"] = algorithm_id
+    if context is not None:
+        params["context"] = context
+    raw = _execute("search_qgis_algorithms", params)
+    bounded = response_budget.bounded(
+        raw, max_response_bytes, "search", exact=bool(algorithm_id)
+    )
+    if (
+        context is not None
+        and max_response_bytes is not None
+        and isinstance(raw, dict)
+        and isinstance(bounded, dict)
+        and bounded.get("ok")
+        and bounded.get("truncated")
+        and "suggested_next_steps" in raw
+    ):
+        return _fit_bounded_next_steps(bounded, raw, max_response_bytes)
+    return bounded
+
+
 def register_raster(server, _execute):
     @server.tool(
         name="raster_calculator",
@@ -461,6 +552,7 @@ def register_raster(server, _execute):
             "'gismap:workflow' parallel DAG and 'gismap:batch'). Pass algorithm_id "
             "(or include_parameters=True) to return the full parameter schema "
             "before calling run_qgis_algorithm. Chinese terms are supported. "
+            "Optional context returns offline filtered suggested_next_steps. "
             "Recipe guidance is advisory. max_response_bytes: 2048-32768."
         ),
     )
@@ -471,21 +563,17 @@ def register_raster(server, _execute):
         include_parameters: bool = False,
         algorithm_id: str | None = None,
         max_response_bytes: int | None = None,
+        context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        if error := response_budget.invalid(max_response_bytes):
-            return error
-        params: dict[str, Any] = {
-            "keyword": keyword,
-            "limit": max(1, min(int(limit), 200)),
-            "include_parameters": bool(include_parameters),
-        }
-        if provider:
-            params["provider"] = provider
-        if algorithm_id:
-            params["algorithm_id"] = algorithm_id
-        return response_budget.bounded(
-            _execute("search_qgis_algorithms", params), max_response_bytes, "search",
-            exact=bool(algorithm_id),
+        return _execute_search_algorithms(
+            _execute,
+            keyword=keyword,
+            provider=provider,
+            limit=limit,
+            include_parameters=include_parameters,
+            algorithm_id=algorithm_id,
+            max_response_bytes=max_response_bytes,
+            context=context,
         )
 
 
@@ -497,9 +585,11 @@ ALGORITHM_DESCRIPTION = (
     "'gismap:analysis' (bounded goal-based spatial analysis from Chinese/English "
     "intent: buffer/proximity + clip/overlay, vector overlay, spatial join and "
     "zonal statistics; plan-only with execute=false). gismap:analysis "
-    "writes only inside an existing, empty, absolute output_dir and returns "
+    "writes results to an existing, empty, absolute output_dir and returns "
     "measured QA, a Chinese analysis_report.md and analysis_audit.json; "
-    "make_map=true adds an editable map. "
+    "make_map=true adds an editable map. Optional recipe_dir exports a replay "
+    "bundle to a separate empty absolute directory. Optional recipe_input_root "
+    "must contain the inputs and exclude both output directories. "
     "Use gismap:preferences for explicit local feedback with action, scope and values. "
     "Deliver each map with its editable project link from map_deliverables. "
     "Inputs are protected from overwrite and parent directories are created "
@@ -539,21 +629,19 @@ def register_processing(server, _execute):
                 from .qgis_worker.analysis_planner import (
                     AnalysisPlanError,
                     normalize_public_params,
-                    validate_analysis_paths,
+                    validate_public_paths,
                 )
 
                 if output_path:
                     raise BackendError(
-                        "gismap:analysis writes only inside its validated output_dir; "
+                        "gismap:analysis uses output_dir; "
                         "do not pass output_path",
                         code="INVALID_PARAMETER",
                         details={"field": "output_path"},
                     )
                 try:
                     public = normalize_public_params(params_in)
-                    validate_analysis_paths(
-                        public["inputs_raw"], public["output_dir_raw"]
-                    )
+                    validate_public_paths(public)
                 except AnalysisPlanError as exc:
                     raise BackendError(
                         str(exc), code=exc.code, details=exc.details

@@ -1,0 +1,412 @@
+{
+  "date": "2026-12-17",
+  "input_sha256": {
+    "vector/data/area.zip": "02ef546e4c4f9c032c19616eabb9526caa016f778f41ede3b8c9755dacce20ef",
+    "vector/data/counties.zip": "9394913edbd6f72791b06b84509e59ea2d275d10b73ae27ef87df3bdb061890c",
+    "vector/data/places.zip": "63c7ad0793a3e1f15322a78285c19b9a4bd4530c9759c0b868b67d0845379b30",
+    "vector/data/population.zip": "2d7743cc442574dc785c728e9637c5d4648bef518beef41b5f03756eb56ea78a",
+    "vector/data/schools.geojson": "a211bd91d70efc714d30fa7742c550c12d00bdac43133dd5950de274137cddba",
+    "vector/data/sources.json": "6af69d7f7034cee0fb8c0e9033725f3336ca8611192f082ae106379b64fa2cad",
+    "terrain/data/elev_ned_30m.tif": "3e80973af369a06f895c12f5121591ec83f722169e33b7cd275e92ef5918f69b",
+    "terrain/data/landclass96.tif": "b0b1d749034d4a075ab760ce166f40702dbe2c0d7a645cff7be3f4874004376f",
+    "terrain/data/roadsmajor.tif": "5caf160047c540e68c97379db375548b5162261300744e524ee0483ae1357a8c",
+    "ndvi/data/hashes.json": "bf4a815e081a9177b270d82b426509eea75282e17a281a19b062ab7f93fa3313",
+    "ndvi/data/jun_nir.npy": "13ae3221cb17079831fad25c06a62a40f7ff5b9e6e594b446bf78fc4012c39cc",
+    "ndvi/data/jun_red.npy": "de87e4cb94d1efae255c2d06199559a140827f5e3373c39b76dd202a66da69bb",
+    "ndvi/data/jun_scl.npy": "271703a6314b320283d8ef49268210b519f8f77829b84e054de2f9f29ed45e1c",
+    "ndvi/data/sep_nir.npy": "e1ea0b9a91f7c34f4a5e946e6432eefa847f4e86e43b7d26188fb2d2b44777ca",
+    "ndvi/data/sep_red.npy": "c3285b127f331602fdd548bf57518c073b6a5065f20f881607ff86c87f569b2c",
+    "ndvi/data/sep_scl.npy": "b74e65c59eba8bac1bba49768a8b35bf3a14d6f8db878ea1169b6c9130aa5d3d",
+    "ndvi/data/sources.json": "b35ce5ea030be5a285269de35050a58f629161306650af5aa34abc116fbaeb02"
+  },
+  "wheel": "gismap_mcp-0.8.2-py3-none-any.whl",
+  "wheel_sha256": "c50f5608f1e41a3bef4c5c583170b460bdfd2a8914a83ef40242f3a51b3bc31f",
+  "first_isolated_attempt": 6,
+  "linux_isolated": {
+    "network": {
+      "interfaces": [
+        "lo"
+      ],
+      "external_routes": false
+    },
+    "rounds": [
+      {
+        "groups": {
+          "vector": {
+            "exit": 0,
+            "elapsed_s": 13.893,
+            "sampled_group_rss_bytes": 529059840,
+            "runtime": {
+              "qgis_version": "3.40.6-Bratislava",
+              "python_version": "3.13.5",
+              "gdal_version": "GDAL 3.10.3, released 2025/04/01",
+              "proj_version": "9.6"
+            }
+          },
+          "terrain": {
+            "exit": 0,
+            "elapsed_s": 10.77,
+            "sampled_group_rss_bytes": 496517120,
+            "runtime": {
+              "qgis": "3.40.6-Bratislava",
+              "qgis_python": "3.13.5",
+              "gdal": "3.10.3",
+              "proj": 9,
+              "numpy": "2.2.4",
+              "python": "3.12.15"
+            }
+          },
+          "ndvi": {
+            "exit": 0,
+            "elapsed_s": 3.225,
+            "sampled_group_rss_bytes": 311070720,
+            "runtime": null
+          }
+        },
+        "cases": {
+          "R01": {
+            "checks_sha256": "03bc20c53f355b841118788fa3ba88912b2c90d35398f1b62e2da820abdcd5b7",
+            "rgba_sha256": {
+              "R01.png": "975fbba1269ffaa5efc2077aa1abc3a5de72efe33c1c9394833680c1af2a8b93"
+            },
+            "calls": 11,
+            "structured_bytes": 18451,
+            "elapsed_s": 6.323114851000128
+          },
+          "R04": {
+            "checks_sha256": "ae8f3b611a5c5e800977049eee5e627dab91c06e7b7d5b7cd38ca0a4c6084e02",
+            "rgba_sha256": {
+              "R04.png": "26109cd705f02a6e9ae5821e1ee5ea880e19cccbd37904daaa2ae4c2a3229f7b"
+            },
+            "calls": 10,
+            "structured_bytes": 15157,
+            "elapsed_s": 5.326878414000021
+          },
+          "R02": {
+            "checks_sha256": "d113e33924fb5849ef65672f02efccf8b9205b69089e0899ab086113a4216cc4",
+            "rgba_sha256": {
+              "R02.png": "32f5acf15d4aa346ee3eac0a103aecb78f1056a6be27bc675dd20643e381d377"
+            },
+            "calls": 3,
+            "structured_bytes": 9102,
+            "elapsed_s": 2.053
+          },
+          "R03": {
+            "checks_sha256": "592c0ae6007db915e7ba6a223f7eed546511c9c027450599c1c7cbec588534a4",
+            "rgba_sha256": {
+              "R03.png": "6202d3436f951d97d7a5025afed0be9fff8626d610abb9077b37a09b4fba5b2b",
+              "R03-elevation.png": "ab9390c7dd840a3086f0d40af3f8f2697e57979ad005fb2fd258a77fb31961f7"
+            },
+            "calls": 6,
+            "structured_bytes": 16132,
+            "elapsed_s": 2.623
+          },
+          "R06": {
+            "checks_sha256": "64406a5fbc8d256847e44b364a49e66ecf84f14a88567735b86f294b0a9fc49c",
+            "rgba_sha256": {
+              "R06.png": "be038a1ee70ac543385ee5a6ce729aefda18f424df2fd71dd154cc5181823609"
+            },
+            "calls": 8,
+            "structured_bytes": 11974,
+            "elapsed_s": 3.185
+          },
+          "R05": {
+            "checks_sha256": "251a4e6e8248ae5a29bb1ca3e9038be3e80eef6f689dd8c34bcd54bd10f70035",
+            "rgba_sha256": {
+              "R05.png": "458c380319f7766d60f82f025c24f67cf831c15cce24a2123f070fa1fad687f0"
+            },
+            "calls": 3,
+            "structured_bytes": 2283,
+            "elapsed_s": 2.7666178550000495
+          }
+        }
+      },
+      {
+        "groups": {
+          "vector": {
+            "exit": 0,
+            "elapsed_s": 15.698,
+            "sampled_group_rss_bytes": 523472896,
+            "runtime": {
+              "qgis_version": "3.40.6-Bratislava",
+              "python_version": "3.13.5",
+              "gdal_version": "GDAL 3.10.3, released 2025/04/01",
+              "proj_version": "9.6"
+            }
+          },
+          "terrain": {
+            "exit": 0,
+            "elapsed_s": 11.282,
+            "sampled_group_rss_bytes": 499367936,
+            "runtime": {
+              "qgis": "3.40.6-Bratislava",
+              "qgis_python": "3.13.5",
+              "gdal": "3.10.3",
+              "proj": 9,
+              "numpy": "2.2.4",
+              "python": "3.12.15"
+            }
+          },
+          "ndvi": {
+            "exit": 0,
+            "elapsed_s": 3.023,
+            "sampled_group_rss_bytes": 317345792,
+            "runtime": null
+          }
+        },
+        "cases": {
+          "R01": {
+            "checks_sha256": "03bc20c53f355b841118788fa3ba88912b2c90d35398f1b62e2da820abdcd5b7",
+            "rgba_sha256": {
+              "R01.png": "975fbba1269ffaa5efc2077aa1abc3a5de72efe33c1c9394833680c1af2a8b93"
+            },
+            "calls": 11,
+            "structured_bytes": 18453,
+            "elapsed_s": 7.1009788110000045
+          },
+          "R04": {
+            "checks_sha256": "ae8f3b611a5c5e800977049eee5e627dab91c06e7b7d5b7cd38ca0a4c6084e02",
+            "rgba_sha256": {
+              "R04.png": "26109cd705f02a6e9ae5821e1ee5ea880e19cccbd37904daaa2ae4c2a3229f7b"
+            },
+            "calls": 10,
+            "structured_bytes": 15157,
+            "elapsed_s": 6.545005997000089
+          },
+          "R02": {
+            "checks_sha256": "d113e33924fb5849ef65672f02efccf8b9205b69089e0899ab086113a4216cc4",
+            "rgba_sha256": {
+              "R02.png": "32f5acf15d4aa346ee3eac0a103aecb78f1056a6be27bc675dd20643e381d377"
+            },
+            "calls": 3,
+            "structured_bytes": 9102,
+            "elapsed_s": 2.099
+          },
+          "R03": {
+            "checks_sha256": "592c0ae6007db915e7ba6a223f7eed546511c9c027450599c1c7cbec588534a4",
+            "rgba_sha256": {
+              "R03.png": "6202d3436f951d97d7a5025afed0be9fff8626d610abb9077b37a09b4fba5b2b",
+              "R03-elevation.png": "ab9390c7dd840a3086f0d40af3f8f2697e57979ad005fb2fd258a77fb31961f7"
+            },
+            "calls": 6,
+            "structured_bytes": 16132,
+            "elapsed_s": 2.796
+          },
+          "R06": {
+            "checks_sha256": "64406a5fbc8d256847e44b364a49e66ecf84f14a88567735b86f294b0a9fc49c",
+            "rgba_sha256": {
+              "R06.png": "be038a1ee70ac543385ee5a6ce729aefda18f424df2fd71dd154cc5181823609"
+            },
+            "calls": 8,
+            "structured_bytes": 11976,
+            "elapsed_s": 3.275
+          },
+          "R05": {
+            "checks_sha256": "251a4e6e8248ae5a29bb1ca3e9038be3e80eef6f689dd8c34bcd54bd10f70035",
+            "rgba_sha256": {
+              "R05.png": "458c380319f7766d60f82f025c24f67cf831c15cce24a2123f070fa1fad687f0"
+            },
+            "calls": 3,
+            "structured_bytes": 2283,
+            "elapsed_s": 2.672448832999862
+          }
+        }
+      }
+    ],
+    "errors": [],
+    "passed": 12,
+    "ok": true
+  },
+  "windows": {
+    "network": {
+      "verified": false
+    },
+    "rounds": [
+      {
+        "groups": {
+          "vector": {
+            "exit": 0,
+            "elapsed_s": 8.641,
+            "sampled_group_rss_bytes": null,
+            "runtime": {
+              "qgis_version": "3.44.15-Solothurn",
+              "python_version": "3.12.14",
+              "gdal_version": "GDAL 3.13.3 \"Iowa City\", released 2026/08/13",
+              "proj_version": "9.8"
+            }
+          },
+          "terrain": {
+            "exit": 0,
+            "elapsed_s": 8.235,
+            "sampled_group_rss_bytes": null,
+            "runtime": {
+              "qgis": "3.44.15-Solothurn",
+              "qgis_python": "3.12.14",
+              "gdal": "3.13.3",
+              "proj": 9,
+              "numpy": "2.4.6",
+              "python": "3.12.14"
+            }
+          },
+          "ndvi": {
+            "exit": 0,
+            "elapsed_s": 2.703,
+            "sampled_group_rss_bytes": null,
+            "runtime": null
+          }
+        },
+        "cases": {
+          "R01": {
+            "checks_sha256": "03bc20c53f355b841118788fa3ba88912b2c90d35398f1b62e2da820abdcd5b7",
+            "rgba_sha256": {
+              "R01.png": "2f2484c02560e3588afc00aa8f069807f5c5edb95b24a33e2ba8d30399eb9710"
+            },
+            "calls": 11,
+            "structured_bytes": 22263,
+            "elapsed_s": 2.953268900004332
+          },
+          "R04": {
+            "checks_sha256": "91e3d9a33195ee092a41312579980f90d46654124c9b98b9f70c20eff473632e",
+            "rgba_sha256": {
+              "R04.png": "4bd4d2f6bd7c5ca0a11153bec1aa566bb2505fe0b9bb99bbbd748b3e01c58c62"
+            },
+            "calls": 10,
+            "structured_bytes": 18777,
+            "elapsed_s": 1.9956406999990577
+          },
+          "R02": {
+            "checks_sha256": "d113e33924fb5849ef65672f02efccf8b9205b69089e0899ab086113a4216cc4",
+            "rgba_sha256": {
+              "R02.png": "e8a72013a37d6f1e786e21de5d55227aa94940fa2d7357d45233c9b46a21d640"
+            },
+            "calls": 3,
+            "structured_bytes": 9983,
+            "elapsed_s": 0.986
+          },
+          "R03": {
+            "checks_sha256": "c0c4c3216fe3c106c4c02f8c1bb096944d29e776d08c39a4272a5d35dd86092f",
+            "rgba_sha256": {
+              "R03.png": "f98f73de940c619976077bf01f7165b70452fb4436e95b7463eb749af558ff23",
+              "R03-elevation.png": "1082da1a702566590cdf8b3ae87e73aa69622dad705cbe4ec973309b50d0e0a7"
+            },
+            "calls": 6,
+            "structured_bytes": 17891,
+            "elapsed_s": 1.565
+          },
+          "R06": {
+            "checks_sha256": "503865ea089d49cc3063a56d84d4e99efa4d8d00bfa86599f5882cbcb1923b22",
+            "rgba_sha256": {
+              "R06.png": "31e77d8988bb02911d67dc7c46106852d091474e49eff6afd62b795d9a753c18"
+            },
+            "calls": 8,
+            "structured_bytes": 13823,
+            "elapsed_s": 2.184
+          },
+          "R05": {
+            "checks_sha256": "251a4e6e8248ae5a29bb1ca3e9038be3e80eef6f689dd8c34bcd54bd10f70035",
+            "rgba_sha256": {
+              "R05.png": "6919e65b612827e8448140a5f9972ec6f743f87e66ff036a88febf53b5c5ac0a"
+            },
+            "calls": 3,
+            "structured_bytes": 3073,
+            "elapsed_s": 2.3460631999987527
+          }
+        }
+      },
+      {
+        "groups": {
+          "vector": {
+            "exit": 0,
+            "elapsed_s": 7.234,
+            "sampled_group_rss_bytes": null,
+            "runtime": {
+              "qgis_version": "3.44.15-Solothurn",
+              "python_version": "3.12.14",
+              "gdal_version": "GDAL 3.13.3 \"Iowa City\", released 2026/08/13",
+              "proj_version": "9.8"
+            }
+          },
+          "terrain": {
+            "exit": 0,
+            "elapsed_s": 8.235,
+            "sampled_group_rss_bytes": null,
+            "runtime": {
+              "qgis": "3.44.15-Solothurn",
+              "qgis_python": "3.12.14",
+              "gdal": "3.13.3",
+              "proj": 9,
+              "numpy": "2.4.6",
+              "python": "3.12.14"
+            }
+          },
+          "ndvi": {
+            "exit": 0,
+            "elapsed_s": 2.812,
+            "sampled_group_rss_bytes": null,
+            "runtime": null
+          }
+        },
+        "cases": {
+          "R01": {
+            "checks_sha256": "03bc20c53f355b841118788fa3ba88912b2c90d35398f1b62e2da820abdcd5b7",
+            "rgba_sha256": {
+              "R01.png": "2f2484c02560e3588afc00aa8f069807f5c5edb95b24a33e2ba8d30399eb9710"
+            },
+            "calls": 11,
+            "structured_bytes": 22263,
+            "elapsed_s": 2.5390735999972094
+          },
+          "R04": {
+            "checks_sha256": "91e3d9a33195ee092a41312579980f90d46654124c9b98b9f70c20eff473632e",
+            "rgba_sha256": {
+              "R04.png": "4bd4d2f6bd7c5ca0a11153bec1aa566bb2505fe0b9bb99bbbd748b3e01c58c62"
+            },
+            "calls": 10,
+            "structured_bytes": 18776,
+            "elapsed_s": 1.7754757000002428
+          },
+          "R02": {
+            "checks_sha256": "d113e33924fb5849ef65672f02efccf8b9205b69089e0899ab086113a4216cc4",
+            "rgba_sha256": {
+              "R02.png": "e8a72013a37d6f1e786e21de5d55227aa94940fa2d7357d45233c9b46a21d640"
+            },
+            "calls": 3,
+            "structured_bytes": 9983,
+            "elapsed_s": 0.986
+          },
+          "R03": {
+            "checks_sha256": "c0c4c3216fe3c106c4c02f8c1bb096944d29e776d08c39a4272a5d35dd86092f",
+            "rgba_sha256": {
+              "R03.png": "f98f73de940c619976077bf01f7165b70452fb4436e95b7463eb749af558ff23",
+              "R03-elevation.png": "1082da1a702566590cdf8b3ae87e73aa69622dad705cbe4ec973309b50d0e0a7"
+            },
+            "calls": 6,
+            "structured_bytes": 17892,
+            "elapsed_s": 1.375
+          },
+          "R06": {
+            "checks_sha256": "503865ea089d49cc3063a56d84d4e99efa4d8d00bfa86599f5882cbcb1923b22",
+            "rgba_sha256": {
+              "R06.png": "31e77d8988bb02911d67dc7c46106852d091474e49eff6afd62b795d9a753c18"
+            },
+            "calls": 8,
+            "structured_bytes": 13824,
+            "elapsed_s": 2.169
+          },
+          "R05": {
+            "checks_sha256": "251a4e6e8248ae5a29bb1ca3e9038be3e80eef6f689dd8c34bcd54bd10f70035",
+            "rgba_sha256": {
+              "R05.png": "6919e65b612827e8448140a5f9972ec6f743f87e66ff036a88febf53b5c5ac0a"
+            },
+            "calls": 3,
+            "structured_bytes": 3075,
+            "elapsed_s": 2.4641570999956457
+          }
+        }
+      }
+    ],
+    "errors": [],
+    "passed": 12,
+    "ok": true
+  }
+}

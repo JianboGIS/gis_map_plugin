@@ -1,8 +1,8 @@
 # GISMap
 
-**版本 0.8.2** | [English](README.md) | 17 个 MCP 工具 | Windows x64 · QGIS 3.44.15（候选版） | MIT 协议
+**版本 0.9.0** | [English](README.md) | 17 个 MCP 工具 | Windows x64 · QGIS 3.44.15（候选版） | MIT 协议
 
-[0.8.2 开发与验收记录](docs/acceptance/0.8.2.md)
+[0.9.0 开发与验收记录](docs/acceptance/0.9.0.md) · [离线安装与回退](docs/b06-distribution.md)
 
 **面向 QGIS 的出版级空间分析与期刊专题制图工具，通过 Model Context Protocol（MCP）向 AI 客户端开放。**
 
@@ -89,11 +89,11 @@ GISMap 让主流 AI 编程与对话客户端（Codex CLI、Claude Code/Desktop�
 
 ### 1. 安装 MCP Server
 
-**方式 A — 从 0.8.2 候选包安装（推荐最终用户）：**
+**方式 A — 从 0.9.0 候选包安装（推荐最终用户）：**
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install gismap_mcp-0.8.2-py3-none-any.whl
+.venv\Scripts\python.exe -m pip install gismap_mcp-0.9.0-py3-none-any.whl
 .venv\Scripts\python.exe -c "import importlib.metadata as m; print(m.version('gismap-mcp'))"
 ```
 
@@ -285,7 +285,7 @@ create_map_layout(
 
 ```powershell
 # Windows 0.8.1 三件套发布构建（wheel、sdist、客户端插件 ZIP）
-.venv\Scripts\python.exe scripts/phase125_release.py --out output_demo/phase125/release-0.8.2
+.venv\Scripts\python.exe scripts/phase125_release.py --out output_demo/phase125/release-0.9.0
 
 # 四件套兼容构建 + 归档校验 + 仓库外干净虚拟环境 MCP stdio 实测
 .venv\Scripts\python.exe scripts/phase12_release.py build --out-dir output_demo/phase12/release

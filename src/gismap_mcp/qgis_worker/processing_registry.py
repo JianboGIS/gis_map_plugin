@@ -131,6 +131,80 @@ def _match_score(algorithm, keyword: str) -> int:
     return score
 
 
+def _build_search_next_steps(
+    registry,
+    context: Any,
+    *,
+    keyword: str,
+    provider_filter: str,
+) -> dict[str, Any]:
+    from . import processing
+    from .analysis_next_steps import build_search_next_steps
+
+    if not isinstance(context, Mapping):
+        raise processing.ProcessingError(
+            "context must be a JSON object", code="INVALID_PARAMETER"
+        )
+    raw_limit = context.get("limit", 3)
+    if isinstance(raw_limit, bool) or not isinstance(raw_limit, int):
+        try:
+            int(raw_limit)
+        except (TypeError, ValueError) as exc:
+            raise processing.ProcessingError(
+                "context.limit must be an integer", code="INVALID_PARAMETER"
+            ) from exc
+    return build_search_next_steps(
+        registry,
+        context,
+        keyword=keyword,
+        provider_filter=provider_filter,
+    )
+
+
+def _assemble_search_payload(
+    registry,
+    *,
+    matches,
+    selected,
+    discovery,
+    keyword: str,
+    provider_filter: str,
+    limit: int,
+    include_parameters: bool,
+    context: Any,
+) -> dict[str, Any]:
+    from . import processing
+
+    payload = {
+        **discovery,
+        "query": {
+            "keyword": keyword,
+            "provider": provider_filter or None,
+            "limit": limit,
+        },
+        "total_matched": len(matches),
+        "count": len(selected),
+        "algorithms": [
+            premade
+            if premade is not None
+            else processing._algorithm_summary(
+                algo, include_parameters=include_parameters
+            )
+            for _, premade, algo, _ in selected
+        ],
+    }
+    if context is not None:
+        payload.update(
+            _build_search_next_steps(
+                registry,
+                context,
+                keyword=keyword,
+                provider_filter=provider_filter,
+            )
+        )
+    return payload
+
+
 def search_qgis_algorithms(params: Mapping[str, Any]) -> dict[str, Any]:
     from qgis.core import QgsApplication
 
@@ -146,6 +220,7 @@ def search_qgis_algorithms(params: Mapping[str, Any]) -> dict[str, Any]:
 
     algorithm_id = params.get("algorithm_id")
     include_parameters = bool(params.get("include_parameters", False))
+    context = params.get("context")
     try:
         limit = int(params.get("limit", 20))
     except (TypeError, ValueError) as exc:
@@ -160,7 +235,17 @@ def search_qgis_algorithms(params: Mapping[str, Any]) -> dict[str, Any]:
     synthetic_by_id = {entry["id"]: entry for entry in synthetic}
 
     if algorithm_id:
-        return _algorithm_by_id(registry, synthetic_by_id, algorithm_id)
+        result = _algorithm_by_id(registry, synthetic_by_id, algorithm_id)
+        if context is not None:
+            result.update(
+                _build_search_next_steps(
+                    registry,
+                    context,
+                    keyword=str(params.get("keyword") or algorithm_id),
+                    provider_filter=str(params.get("provider") or "").strip().lower(),
+                )
+            )
+        return result
 
     keyword = str(params.get("keyword") or "").strip()
     provider_filter = str(params.get("provider") or "").strip().lower()
@@ -208,24 +293,17 @@ def search_qgis_algorithms(params: Mapping[str, Any]) -> dict[str, Any]:
                      "guidance": "未命中，请检查 provider 或更换关键词。"}
     elif aliases and matches:
         discovery = {"kind": "direct"}
-    return {
-        **discovery,
-        "query": {
-            "keyword": keyword,
-            "provider": provider_filter or None,
-            "limit": limit,
-        },
-        "total_matched": len(matches),
-        "count": len(selected),
-        "algorithms": [
-            premade
-            if premade is not None
-            else processing._algorithm_summary(
-                algo, include_parameters=include_parameters
-            )
-            for _, premade, algo, _ in selected
-        ],
-    }
+    return _assemble_search_payload(
+        registry,
+        matches=matches,
+        selected=selected,
+        discovery=discovery,
+        keyword=keyword,
+        provider_filter=provider_filter,
+        limit=limit,
+        include_parameters=include_parameters,
+        context=context,
+    )
 
 
 def _destination_suffix(parameter) -> str:

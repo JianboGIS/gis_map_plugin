@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "presets": {
+    "b05_county_density": {
+      "page": {"width_mm": 210, "height_mm": 297, "orientation": "portrait"},
+      "margins_mm": {"left": 12, "right": 12, "top": 12, "bottom": 12},
+      "fonts": {"title_pt": 16, "subtitle_pt": 10, "legend_pt": 9},
+      "title": {"visible": true, "height_mm": 14, "align": "center"},
+      "subtitle": {"visible": true, "height_mm": 7, "align": "center"},
+      "grid": {"visible": false},
+      "legend": {"visible": true, "position": "right", "width_mm": 49, "filter_by_map": false},
+      "north_arrow": {"visible": true, "anchor": "top-right", "size_mm": 8},
+      "scale_bar": {"visible": true, "anchor": "bottom-left", "segments": 2},
+      "footer": {"visible": true, "height_mm": 6, "align": "left"}
+    },
+    "b05_school_coverage": {
+      "page": {"width_mm": 297, "height_mm": 210, "orientation": "landscape"},
+      "margins_mm": {"left": 12, "right": 12, "top": 12, "bottom": 12},
+      "fonts": {"title_pt": 16, "subtitle_pt": 10, "legend_pt": 9},
+      "title": {"visible": true, "height_mm": 14, "align": "center"},
+      "subtitle": {"visible": true, "height_mm": 7, "align": "center"},
+      "grid": {"visible": false},
+      "legend": {"visible": true, "position": "right", "width_mm": 62, "filter_by_map": false},
+      "north_arrow": {"visible": true, "anchor": "top-right", "size_mm": 8},
+      "scale_bar": {"visible": true, "anchor": "bottom-left", "segments": 2},
+      "footer": {"visible": true, "height_mm": 6, "align": "left"}
+    }
+  }
+}

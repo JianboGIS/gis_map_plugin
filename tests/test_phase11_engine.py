@@ -77,12 +77,17 @@ def test_synthetic_algorithm_summaries_keep_workflow_batch_and_add_analysis():
         "goal",
         "inputs",
         "output_dir",
+        "recipe_dir",
+        "recipe_input_root",
         "execute",
         "crs",
         "make_map",
         "options",
     } <= names
     assert analysis["provider"] == "gismap"
+    for param in analysis["parameters"]:
+        if param["name"] in {"recipe_dir", "recipe_input_root"}:
+            assert param["optional"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -713,6 +718,66 @@ def test_mcp_contract_stays_at_17_tools():
     assert len(names) == 17
     assert "analysis" not in names
     assert "run_qgis_algorithm" in names
+
+
+def test_analysis_recipe_paths_checked_before_dispatch(tmp_path):
+    backend = _RecordingBackend()
+    server = create_server(backend_factory=lambda: backend)
+    root = tmp_path / "inputs"
+    out = tmp_path / "out"
+    bundle = tmp_path / "recipe"
+    nested = root / "subdir"
+    for directory in (root, out, bundle, nested):
+        directory.mkdir()
+    source = root / "sample.geojson"
+    source.write_text("{}", encoding="utf8")
+    params = {
+        "request": "buffer points by 500 m",
+        "inputs": [str(source)],
+        "output_dir": str(out),
+        "recipe_dir": str(bundle),
+        "recipe_input_root": str(root),
+    }
+
+    def call(**overrides):
+        args = {
+            "algorithm_id": "gismap:analysis",
+            "parameters": {**params, **overrides},
+        }
+        _, data = asyncio.run(server.call_tool("run_qgis_algorithm", args))
+        return data
+
+    try:
+        for invalid, code in (
+            ({"recipe_dir": None}, "MISSING_PARAMETER"),
+            ({"recipe_dir": False}, "INVALID_OUTPUT_DIR"),
+            ({"recipe_dir": "relative"}, "OUTPUT_DIR_NOT_ABSOLUTE"),
+            ({"recipe_dir": "https://example.invalid/a"}, "INVALID_OUTPUT_DIR"),
+            ({"recipe_dir": str(tmp_path / "absent")}, "OUTPUT_DIR_NOT_FOUND"),
+            ({"recipe_dir": str(root)}, "OUTPUT_DIR_NOT_EMPTY"),
+            ({"recipe_dir": str(out)}, "OUTPUT_DIR_OVERLAPS_RECIPE"),
+            ({"recipe_dir": str(bundle / ".." / "out")}, "OUTPUT_DIR_OVERLAPS_RECIPE"),
+            ({"recipe_dir": str(nested)}, "OUTPUT_DIR_OVERLAPS_INPUT"),
+            ({"output_dir": str(nested)}, "OUTPUT_DIR_OVERLAPS_INPUT"),
+            ({"recipe_input_root": str(nested)}, "PATH_OUTSIDE_ROOT"),
+            ({"recipe_input_root": str(source)}, "INVALID_INPUT_PATH"),
+            ({"recipe_input_root": "relative"}, "INVALID_INPUT_PATH"),
+            ({"recipe_input_root": 4}, "INVALID_INPUT_PATH"),
+            ({"recipe_dr": str(bundle)}, "UNKNOWN_PARAMETER"),
+        ):
+            assert call(**invalid)["error"]["code"] == code, invalid
+        assert not backend.calls
+        assert not (tmp_path / "absent").exists()
+        assert all(not list(folder.iterdir()) for folder in (out, bundle, nested))
+        assert source.read_text(encoding="utf8") == "{}"
+
+        assert call()["ok"]
+        assert backend.calls[-1][1]["parameters"] == params
+        del params["recipe_input_root"]
+        assert call()["ok"]
+        assert backend.calls[-1][1]["parameters"] == params
+    finally:
+        server._gismap_manager.close()
 
 
 def test_public_analysis_path_protections_run_before_the_worker(tmp_path):

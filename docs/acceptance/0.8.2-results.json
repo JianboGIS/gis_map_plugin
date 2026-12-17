@@ -1,8 +1,11 @@
 {
   "candidate": "0.8.2",
+  "candidate_branch": "verify/v0.8.2-4h",
+  "candidate_commit": "303f05d57a91a722e6e569e8c47875c6d781a838",
   "base_commit": "20b327e99db06783150eafe029319e2000c7edad",
   "published": false,
-  "release_gate": "blocked",
+  "initial_release_gate": "blocked",
+  "release_gate": "pending_human_signoff",
   "environment": "Windows 11 x64, CPython 3.12.14, QGIS 3.44.15 headless",
   "comparison": {
     "optional_parameters": {
@@ -342,5 +345,267 @@
         17
       ]
     }
-  }
+  },
+  "ci_runs": {
+    "earlier_failed_49787849306": {
+      "run_id": "49787849306",
+      "head_sha": "5766b4bd3984c1beaedf83239c32b8b10a538268",
+      "conclusion": "failure",
+      "passed_jobs": 7,
+      "failed_job": {
+        "name": "linux-qgis-integration",
+        "job_id": 153389780980,
+        "integration": {
+          "passed": 12,
+          "failed": 20,
+          "errors": 126,
+          "deselected": 975,
+          "duration_s": 16.65
+        },
+        "g02_step": "skipped",
+        "root_cause": "Ubuntu 26.04 system python3 (3.14) ran traceback->_colorize->dataclasses->inspect before sys.path cleanup in runner.py, shadowed by qgis_worker/inspect.py (WorkerCrashed exit code 1)."
+      }
+    },
+    "passing_49789615062": {
+      "run_id": "49789615062",
+      "head_sha": "303f05d57a91a722e6e569e8c47875c6d781a838",
+      "conclusion": "success",
+      "jobs_passed": 8,
+      "jobs_total": 8,
+      "packaging": {
+        "job_id": 153393535157,
+        "conclusion": "success",
+        "stdio_tools": 17,
+        "wheel_entries": 117,
+        "sdist_entries": 115,
+        "client_plugin_entries": 16,
+        "desktop_bridge_entries": 5,
+        "phase12_release_hashes_prefix": {
+          "wheel": "3ef8847228750131",
+          "sdist": "c8313b84e8a78790",
+          "client_plugin": "dda8aaa17039ef5e",
+          "desktop_bridge": "1501dfb77f639bea"
+        }
+      },
+      "unit_and_contract": {
+        "windows_3_10": {
+          "passed": 972,
+          "skipped": 3,
+          "deselected": 158,
+          "duration_s": 47.68
+        },
+        "windows_3_12": {
+          "passed": 972,
+          "skipped": 3,
+          "deselected": 158,
+          "duration_s": 81.02
+        },
+        "ubuntu_3_10": {
+          "passed": 973,
+          "skipped": 2,
+          "deselected": 158,
+          "duration_s": 39.53
+        },
+        "ubuntu_3_12": {
+          "passed": 973,
+          "skipped": 2,
+          "deselected": 158,
+          "duration_s": 57.22
+        },
+        "macos_3_10": {
+          "passed": 973,
+          "skipped": 2,
+          "deselected": 158,
+          "duration_s": 193.55
+        },
+        "macos_3_12": {
+          "passed": 973,
+          "skipped": 2,
+          "deselected": 158,
+          "duration_s": 205.50
+        },
+        "skipped_reasons": [
+          "tests/test_gallery_publication.py:65 (Optional local SqueezeNet weights, all 6 jobs)",
+          "tests/test_qgis_desktop_plugin.py:202 (POSIX file modes required, Windows jobs)",
+          "tests/test_qgis_env.py:472 (case-insensitive filesystem, Windows jobs)",
+          "tests/test_phase125_stress.py:108 (Windows x64 only, Ubuntu/macOS jobs)"
+        ]
+      },
+      "linux_qgis_integration": {
+        "job_id": 153398944676,
+        "qgis": "3.40.15",
+        "system_python": "3.14",
+        "test_venv_python": "3.12.16",
+        "integration": {
+          "passed": 158,
+          "failed": 0,
+          "errors": 0,
+          "skipped": 0,
+          "deselected": 975,
+          "duration_s": 85.59
+        },
+        "g02_offline_namespace": {
+          "isolation": "sudo unshare --net + setpriv uid=1001 lo-only no-external-route",
+          "tests": 10,
+          "passed": 10,
+          "failed": 0,
+          "errors": 0,
+          "skipped": 0,
+          "duration_s": 16.50
+        }
+      }
+    }
+  },
+  "post_303f05d": {
+    "verifyfinal_all": {
+      "tests": 158,
+      "passed": 158,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "duration_s": 520.833,
+      "timestamp": "2026-12-16T19:51:07.906052+08:00"
+    },
+    "runnerfix_py314": {
+      "python": "3.14.10",
+      "uncleaned_sys_path_returncode": 1,
+      "runner_bootstrap_returncode": 0,
+      "ruff_passed": true,
+      "hygiene_passed": true
+    },
+    "rebuild": {
+      "release_matches_rebuilt": true,
+      "sha256": {
+        "gismap_mcp-0.8.2-py3-none-any.whl": "3ef884722875013131c2b2cadf49fb91937b44d53d442a4a491d8291679af010",
+        "gismap-mcp-0.8.2.tar.gz": "55c55acfa61f6653618ce97087ee0d8a4ecff98fe9b84111022b82123f399cb5",
+        "gismap-client-plugin-0.8.2.zip": "dda8aaa17039ef5e433a1ff57e0d35f64f1e3239b9c43789cb18f9946c34df67",
+        "manifest.json": "174eb1d0310ea9e61a3067dfdf78b4b5cfbf77a83bb3b871902b66e808e66f5e",
+        "SHA256SUMS": "453570de114a4393e29ce75482a5d01797f40056089310271f2d2ac0cbe1c200"
+      },
+      "diff_vs_initial_packages": {
+        "wheel": "3ef884722875013131c2b2cadf49fb91937b44d53d442a4a491d8291679af010 (519137 B) vs bbf00b89da6fe1a281bf3786d41ddeba6a502b37904db202419cfad0f2dc3c90 (519131 B)",
+        "sdist": "55c55acfa61f6653618ce97087ee0d8a4ecff98fe9b84111022b82123f399cb5 (452973 B) vs 97a3a6d119a76f11930adc1e131bcee7a3df32162d8cd9db005bc325708e241c (452973 B); CI phase12_release sdist c8313b84e8a78790...",
+        "client_plugin": "unchanged (dda8aaa17039ef5e433a1ff57e0d35f64f1e3239b9c43789cb18f9946c34df67)"
+      }
+    },
+    "installation_five_stage": {
+      "run_id": "20261216-195247-fk99hjdh",
+      "earlier_sandbox_blocked_run": "20261216-195216-ewvbgozg",
+      "cwd_redacted": "<Temp>/安装 验收 61k3l465",
+      "qgis": "3.44.15-Solothurn",
+      "before": "029e9d23faf62e53690d01b07c9cde30956b8de4b150ef438309a8c1a9cda7cd",
+      "after": "029e9d23faf62e53690d01b07c9cde30956b8de4b150ef438309a8c1a9cda7cd",
+      "geometry_sha256": "40dfa3adfcf113eb55552283ddd0a1860935b5787cb3bfc7c68d362b95716389",
+      "protected_preserved": true,
+      "stages": {
+        "wheel": {
+          "seconds": 9.05,
+          "tools": 17,
+          "crs": 4526,
+          "count": 3,
+          "sha256": "67459ee93401939a28c0cdf884b38680d3a541e71c11e33e3d1e28defda6dc15",
+          "preserved": true,
+          "version": "0.8.2"
+        },
+        "sdist": {
+          "seconds": 8.2,
+          "tools": 17,
+          "crs": 4526,
+          "count": 3,
+          "sha256": "89aba8cbefba73e7f2ec9829f732dfdeb65ea432aaf6a4cec9950c9bc83057b4",
+          "preserved": true,
+          "version": "0.8.2"
+        },
+        "baseline": {
+          "seconds": 8.22,
+          "tools": 17,
+          "crs": 4526,
+          "count": 3,
+          "sha256": "13bab97959712b3c2927c09b881b3738836d672cb274b3012f4dfb41ec9902da",
+          "preserved": true,
+          "version": "0.8.1"
+        },
+        "upgrade": {
+          "seconds": 6.09,
+          "tools": 17,
+          "crs": 4526,
+          "count": 3,
+          "sha256": "9eba472bffd5f9966f2209cdbb43509e0c83177d764babb0725e73669778881b",
+          "preserved": true,
+          "version": "0.8.2"
+        },
+        "rollback": {
+          "seconds": 6.06,
+          "tools": 17,
+          "crs": 4526,
+          "count": 3,
+          "sha256": "c60b46c45347677a8ea60aabfef08a446ae81a287cef3b4fa319b52fd0f79c79",
+          "preserved": true,
+          "version": "0.8.1"
+        }
+      }
+    }
+  },
+  "pre_303f05d_supplements": {
+    "offline_windows_python_layer": {
+      "run_id": "run_20261216_114317",
+      "python_layer_g02_checks": "PASS",
+      "os_level_network_isolation": "BLOCKED_ON_WINDOWS_HOST_DEFERRED_TO_LINUX_CI",
+      "mcp_blocked_probes": 3,
+      "worker_blocked_probes": 3,
+      "unexpected_external_attempts": 0,
+      "credential_hits": 0,
+      "source_clean_file_count": 9,
+      "source_clean_unchanged": true
+    },
+    "followup_a02_a03_a06": {
+      "a02_cases_passed": 11,
+      "a03_ambiguity_fields": 10,
+      "a03_geographic_area_m2_no_false_positive": true,
+      "a06_cross_process_reopen": {
+        "grid89": {
+          "size": [
+            2102,
+            2834
+          ],
+          "grid_and_legend_9_of_9_match": true,
+          "diff_pixels": 154,
+          "total_pixels": 5957068,
+          "max_channel_diff": 4,
+          "reopen1_vs_reopen2_diff_pixels": 0
+        },
+        "grid180": {
+          "size": [
+            4251,
+            4440
+          ],
+          "grid_and_legend_9_of_9_match": true,
+          "diff_pixels": 3574,
+          "total_pixels": 18874440,
+          "max_channel_diff": 5
+        }
+      }
+    }
+  },
+  "gates": {
+    "G01": "pass_headless",
+    "G02": "pass_linux_netns_and_windows_py_layer",
+    "G03": "pass",
+    "G04": "pass_pending_human_visual_signoff",
+    "G05": "pass",
+    "G06": "pass_static_client_zip"
+  },
+  "known_limitations": [
+    "Windows host lacked admin/AppContainer ACL isolation for native Winsock OS-level network blocking; OS-level network isolation verified via Linux unshare --net in CI 49789615062.",
+    "A02/A03 followup limits: profile_layer does not inspect field.alias(); GPKG stores IEEE NaN as SQLite NULL; proportional_symbols is recommendation text only (style_layer returns UNSUPPORTED_RENDERER); ratio lacks auto-diverging breaks around a reference; wide-table sampling has no kernel-level disk I/O tracing.",
+    "A06 cross-process .qgz reopen 600 DPI PNG has minor scalebar anti-aliasing pixel differences (grid89 0.0026%, grid180 0.0189%), while all 9 bivariate cells and legend swatches match 9/9.",
+    "Client plugin ZIP and desktop bridge ZIP received static archive validation only; real QGIS Desktop GUI bridge verification is deferred to 1.0.0.",
+    "CI unit-and-contract skipped tests are environment-conditional (SqueezeNet weights, POSIX permissions, case-insensitive FS, Windows x64 stress).",
+    "phase125_install.py relies on external private fixture czt_cities_proj.gpkg; offline/followup/audit logs predate 303f05d (covered by CI 49789615062 and local verifyfinal/rebuild)."
+  ],
+  "pending_human_signoff": [
+    "Human visual signoff on G04 publication maps, A06 diff artifacts, and CHINA_MAP_COMPLIANCE notice handling.",
+    "Acceptance of known limitations and decision on optional PYTHONSAFEPATH=1 patch for future releases.",
+    "Final approval to merge verify/v0.8.2-4h to main, tag v0.8.2, and publish (currently unpublished)."
+  ]
 }

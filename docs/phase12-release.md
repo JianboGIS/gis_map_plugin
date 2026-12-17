@@ -1,6 +1,6 @@
-# GISMap 0.8.2 候选版
+# GISMap 0.9.0 本地候选版
 
-参阅[本次验收](acceptance/0.8.2.md)。以下为历史记录。
+参阅[安装与回退](b06-distribution.md)和[本次验收](acceptance/0.9.0.md)。以下为历史记录。
 
 ## GISMap 0.8.1 本地构建与验收
 

@@ -1,0 +1,43 @@
+{
+  "title": "OSGeo North Carolina educational dataset",
+  "authors": ["Helena Mitasova", "Markus Neteler"],
+  "dataset_version": "0.8 (18 May 2008); GeoTIFF ZIP published 9 June 2015",
+  "index": "https://grass.osgeo.org/sampledata/north_carolina/",
+  "archive_url": "https://grass.osgeo.org/sampledata/north_carolina/nc_rast_geotiff.zip",
+  "contents": "https://www.grassbook.org/wp-content/uploads/grasslocations/nc_spm_08_contents.html",
+  "original_sources": "https://www.grassbook.org/wp-content/uploads/ncexternal/nc_datalist.html",
+  "credits": "https://www.grassbook.org/wp-content/uploads/grasslocations/CREDITS.txt",
+  "land_cover_legend": "https://grass.osgeo.org/grass-stable/manuals/r.category.html",
+  "dem_elevation_units": "https://pubs.usgs.gov/publication/fs20093053",
+  "license": "CC BY-SA 3.0 Unported",
+  "license_url": "https://creativecommons.org/licenses/by-sa/3.0/",
+  "acquisition": "Anonymous public HTTPS byte ranges; no account or API key. SHA-256 applies to each original ZIP member, not the full archive.",
+  "archive_bytes": 49368144,
+  "archive_etag": "\"2f14c50-5181c3ec804c0\"",
+  "files": [
+    {
+      "file": "elev_ned_30m.tif",
+      "archive": "nc_rast_geotiff.zip",
+      "member": "ncrast/elev_ned_30m.tif",
+      "bytes": 901447,
+      "sha256": "3e80973af369a06f895c12f5121591ec83f722169e33b7cd275e92ef5918f69b",
+      "description": "USGS National Elevation Dataset, 30 m Southwest Wake County DEM"
+    },
+    {
+      "file": "landclass96.tif",
+      "archive": "nc_rast_geotiff.zip",
+      "member": "ncrast/landclass96.tif",
+      "bytes": 999103,
+      "sha256": "b0b1d749034d4a075ab760ce166f40702dbe2c0d7a645cff7be3f4874004376f",
+      "description": "North Carolina 1996 simplified land-cover classes"
+    },
+    {
+      "file": "roadsmajor.tif",
+      "archive": "nc_rast_geotiff.zip",
+      "member": "ncrast/roadsmajor.tif",
+      "bytes": 901447,
+      "sha256": "5caf160047c540e68c97379db375548b5162261300744e524ee0483ae1357a8c",
+      "description": "Wake County major highways and roads, as distributed in the teaching grid"
+    }
+  ]
+}

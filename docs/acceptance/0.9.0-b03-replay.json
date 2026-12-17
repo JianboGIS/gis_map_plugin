@@ -1,0 +1,136 @@
+{
+  "date": "2026-12-16",
+  "qgis": "3.44.15-Solothurn",
+  "python": "3.12.14 (main, Sep 24 2026, 17:57:31) [MSC v.1944 64 bit (AMD64)]",
+  "wheel": "gismap_mcp-0.8.2-py3-none-any.whl",
+  "wheel_sha256": "b891b45bc88c165b4108687fd367eb00eade9c5b259367d7c2ce7891e5fa2028",
+  "cases": {
+    "archive_02_zonal_statistics": {
+      "steps": 3,
+      "checked": 3,
+      "differences": [],
+      "environment_warnings": [],
+      "plan_dir_empty": true,
+      "full_layer_checks": {
+        "01_raster_reproject.tif": {
+          "shape": [
+            26,
+            29
+          ],
+          "valid_cells": 754,
+          "max_abs_error": 0
+        },
+        "02_polygons_reproject.gpkg": {
+          "features": 1,
+          "fields": [
+            "zone"
+          ],
+          "max_abs_error": 0,
+          "empty_symmetric_differences": 1
+        },
+        "03_zonal.gpkg": {
+          "features": 1,
+          "fields": [
+            "z_max",
+            "z_mean",
+            "zone"
+          ],
+          "max_abs_error": 0,
+          "empty_symmetric_differences": 1
+        }
+      }
+    },
+    "archive_03_branched_workflow": {
+      "steps": 4,
+      "checked": 2,
+      "differences": [],
+      "environment_warnings": [],
+      "plan_dir_empty": true,
+      "full_layer_checks": {
+        "clipped_buf.gpkg": {
+          "features": 2,
+          "fields": [
+            "name"
+          ],
+          "max_abs_error": 0,
+          "empty_symmetric_differences": 2
+        },
+        "study_4526.gpkg": {
+          "features": 1,
+          "fields": [
+            "zone"
+          ],
+          "max_abs_error": 0,
+          "empty_symmetric_differences": 1
+        }
+      }
+    },
+    "bundle_buf_clean": {
+      "steps": 4,
+      "checked": 4,
+      "differences": [],
+      "environment_warnings": [],
+      "plan_dir_empty": true
+    },
+    "wf_bundle_clean": {
+      "steps": 4,
+      "checked": 2,
+      "differences": [],
+      "environment_warnings": [],
+      "plan_dir_empty": true,
+      "full_layer_checks": {
+        "clipped_buf.gpkg": {
+          "features": 2,
+          "fields": [
+            "name"
+          ],
+          "max_abs_error": 0,
+          "empty_symmetric_differences": 2
+        },
+        "study_4526.gpkg": {
+          "features": 1,
+          "fields": [
+            "zone"
+          ],
+          "max_abs_error": 0,
+          "empty_symmetric_differences": 1
+        }
+      }
+    },
+    "zonal_bundle_clean": {
+      "steps": 3,
+      "checked": 3,
+      "differences": [],
+      "environment_warnings": [],
+      "plan_dir_empty": true,
+      "full_layer_checks": {
+        "01_raster_reproject.tif": {
+          "shape": [
+            26,
+            29
+          ],
+          "valid_cells": 754,
+          "max_abs_error": 0
+        },
+        "02_polygons_reproject.gpkg": {
+          "features": 2,
+          "fields": [
+            "zone"
+          ],
+          "max_abs_error": 0,
+          "empty_symmetric_differences": 2
+        },
+        "03_zonal.gpkg": {
+          "features": 2,
+          "fields": [
+            "z_max",
+            "z_mean",
+            "zone"
+          ],
+          "max_abs_error": 0,
+          "empty_symmetric_differences": 2
+        }
+      }
+    }
+  }
+}

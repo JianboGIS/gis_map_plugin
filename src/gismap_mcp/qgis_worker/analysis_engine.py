@@ -26,12 +26,21 @@ from typing import Any, Callable, Mapping, Sequence
 
 from gismap_mcp.qgis_worker import analysis_planner as planner
 from gismap_mcp.qgis_worker import analysis_validation as _analysis_validation
+from gismap_mcp.qgis_worker.analysis_decisions import (
+    build_failure_execution_events,
+    build_step_execution_event,
+    finalize_decision_records,
+    summarize_decision_bundle,
+)
+from gismap_mcp.qgis_worker.analysis_reconcile import (
+    step_metrics as _step_metrics,
+    step_warnings as _step_warnings,
+)
 from gismap_mcp.qgis_worker.analysis_validation import (
     _canonical,
     _delivery_error,
     _finite,
     _is_within,
-    _json_safe,
     validate_delivery_payload,
 )
 from gismap_mcp.qgis_worker.processing_inputs import ProcessingError
@@ -70,11 +79,13 @@ class StepFailure(RuntimeError):
         code: str,
         details: Mapping[str, Any] | None = None,
         results: Sequence[Mapping[str, Any]] = (),
+        execution_events: Sequence[Mapping[str, Any]] = (),
     ) -> None:
         super().__init__(message)
         self.code = code
         self.details = dict(details or {})
         self.results = [dict(item) for item in results]
+        self.execution_events = [dict(item) for item in execution_events]
 
 
 # ---------------------------------------------------------------------------
@@ -362,137 +373,6 @@ def _verify_output(
     return str(resolved)
 
 
-def _put_metric(metrics: dict[str, Any], key: str, value: Any) -> None:
-    if value is None:
-        return
-    if isinstance(value, bool) or isinstance(value, int) or isinstance(value, str):
-        metrics[key] = value
-        return
-    if isinstance(value, float):
-        if math.isfinite(value):
-            metrics[key] = value
-        return
-    if isinstance(value, (list, tuple)) and all(
-        isinstance(item, (str, int, float, bool)) for item in value
-    ):
-        metrics[key] = list(value)
-
-
-def _step_metrics(action: str, result: Mapping[str, Any]) -> dict[str, Any]:
-    metrics: dict[str, Any] = {}
-    if action == "reproject_layer":
-        _put_metric(
-            metrics, "source_crs", (result.get("source_crs") or {}).get("authid")
-        )
-        _put_metric(metrics, "target_crs", result.get("target_crs"))
-        auto = result.get("auto_selected") or {}
-        if isinstance(auto, Mapping):
-            _put_metric(metrics, "auto_selected_crs", auto.get("authid"))
-    elif action == "fix_geometries":
-        _put_metric(
-            metrics,
-            "invalid_geometries_before",
-            result.get("invalid_geometries_before"),
-        )
-        _put_metric(
-            metrics, "invalid_geometries_after", result.get("invalid_geometries_after")
-        )
-        _put_metric(metrics, "repaired_count", result.get("repaired_count"))
-        _put_metric(metrics, "feature_count", result.get("feature_count"))
-    elif action == "buffer_layer":
-        _put_metric(metrics, "distance_m", result.get("distance_m"))
-        _put_metric(metrics, "distance_unit", result.get("distance_unit"))
-        _put_metric(metrics, "total_area", result.get("total_area"))
-        _put_metric(metrics, "feature_count", result.get("feature_count"))
-        guard = result.get("crs_guard") or {}
-        if isinstance(guard, Mapping) and "auto_reprojected" in guard:
-            _put_metric(
-                metrics, "auto_reprojected", bool(guard.get("auto_reprojected"))
-            )
-    elif action == "clip_layer":
-        _put_metric(metrics, "feature_count", result.get("feature_count"))
-        _put_metric(metrics, "input_type", result.get("input_type"))
-        _put_metric(metrics, "geometries_repaired", result.get("geometries_repaired"))
-        alignment = result.get("mask_alignment") or {}
-        if isinstance(alignment, Mapping):
-            _put_metric(metrics, "mask_crs_aligned", bool(alignment.get("changed")))
-    elif action == "overlay_layers":
-        _put_metric(metrics, "operation", result.get("operation"))
-        _put_metric(metrics, "feature_count", result.get("feature_count"))
-        _put_metric(metrics, "geometries_repaired", result.get("geometries_repaired"))
-    elif action == "zonal_statistics":
-        _put_metric(metrics, "feature_count", result.get("feature_count"))
-        _put_metric(metrics, "band", result.get("band"))
-        _put_metric(metrics, "statistics", result.get("statistics"))
-        _put_metric(metrics, "statistics_columns", result.get("statistics_columns"))
-        alignment = result.get("raster_alignment") or {}
-        if isinstance(alignment, Mapping):
-            _put_metric(metrics, "raster_crs_aligned", bool(alignment.get("changed")))
-    elif action == "spatial_join":
-        _put_metric(metrics, "feature_count", result.get("feature_count"))
-        _put_metric(metrics, "joined_count", result.get("joined_count"))
-        _put_metric(metrics, "predicate", result.get("predicate"))
-        _put_metric(metrics, "join_type", result.get("join_type"))
-    return {key: value for key, value in metrics.items() if _json_safe(value)}
-
-
-def _step_warnings(action: str, result: Mapping[str, Any]) -> list[str]:
-    warnings: list[str] = []
-    if action == "fix_geometries":
-        before = result.get("invalid_geometries_before")
-        after = result.get("invalid_geometries_after")
-        repaired = result.get("repaired_count")
-        if before is not None:
-            warnings.append(
-                f"Geometry repair: {before} invalid -> {after} invalid "
-                f"({repaired if repaired is not None else 'unknown'} repaired) on a "
-                "copy."
-            )
-    if action in {"clip_layer", "overlay_layers"}:
-        for key, label in (
-            ("input_geometry_report", "input"),
-            ("mask_geometry_report", "mask/overlay"),
-        ):
-            report = result.get(key) or {}
-            if isinstance(report, Mapping) and report.get("repaired"):
-                warnings.append(
-                    f"{label} invalid geometries were repaired on a temporary copy "
-                    f"({report.get('invalid_before')} -> {report.get('invalid_after')}"
-                    ")."
-                )
-    if action == "buffer_layer":
-        guard = result.get("crs_guard") or {}
-        if isinstance(guard, Mapping) and guard.get("auto_reprojected"):
-            warnings.append(
-                "The buffer input was automatically reprojected inside buffer_layer; "
-                "the plan normally pre-projects inputs instead."
-            )
-    if action in {"clip_layer", "zonal_statistics", "spatial_join"}:
-        for key, label in (
-            ("mask_alignment", "mask"),
-            ("raster_alignment", "raster"),
-            ("join_alignment", "join"),
-        ):
-            alignment = result.get(key) or {}
-            if isinstance(alignment, Mapping) and alignment.get("changed"):
-                warnings.append(
-                    f"The {label} input CRS differed and was reprojected to the "
-                    "primary input CRS on a temporary copy."
-                )
-    feature_count = result.get("feature_count")
-    if action in {
-        "buffer_layer",
-        "clip_layer",
-        "overlay_layers",
-        "zonal_statistics",
-    } and (feature_count == 0):
-        warnings.append(
-            "The step produced zero features; check that the input extents actually "
-            "overlap."
-        )
-    return warnings
-
-
 def _merge_warnings(*groups: Sequence[str]) -> list[str]:
     merged: list[str] = []
     seen: set[str] = set()
@@ -574,63 +454,66 @@ def _verify_step_settings(
             mismatch("target_crs", expected, actual)
 
 
-def _execute_plan(
+def _run_one_step(
     plan: Mapping[str, Any],
+    step: Mapping[str, Any],
+    handlers: Mapping[str, Callable[[Mapping[str, Any]], dict[str, Any]]],
     *,
     output_dir: str,
-    input_paths: Sequence[str],
-) -> tuple[list[dict[str, Any]], list[str]]:
-    handlers = _handlers()
-    input_keys = {_canonical(path) for path in input_paths}
-    seen_outputs: set[str] = set()
-    results: list[dict[str, Any]] = []
-    warnings: list[str] = []
+    input_keys: set[str],
+    seen_outputs: set[str],
+    results: Sequence[Mapping[str, Any]],
+    events: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    step_id = str(step["id"])
+    action = str(step["action"])
+    params = dict(step.get("params") or {})
 
-    for step in plan["steps"]:
-        step_id = str(step["id"])
-        action = str(step["action"])
-        params = dict(step.get("params") or {})
-        if action not in _ALLOWED_ACTIONS:
-            raise StepFailure(
-                f"Unsupported analysis step action {action!r}",
-                code="UNSUPPORTED_STEP_ACTION",
-                details={"step_id": step_id, "action": action},
-                results=results,
-            )
-        handler = handlers.get(action)
-        if handler is None:  # pragma: no cover - guarded by _ALLOWED_ACTIONS
-            raise StepFailure(
-                f"No handler for analysis action {action!r}",
-                code="UNSUPPORTED_STEP_ACTION",
-                details={"step_id": step_id, "action": action},
-                results=results,
-            )
-        try:
-            result = handler(params)
-        except ProcessingError as exc:
-            raise StepFailure(
-                f"Analysis step '{step_id}' ({action}) failed: {exc}",
-                code=str(exc.code or "STEP_FAILED"),
-                details={
-                    "step_id": step_id,
-                    "action": action,
-                    "step_details": dict(exc.details or {}),
-                },
-                results=results,
-            ) from exc
-        except Exception as exc:
-            raise StepFailure(
-                f"Analysis step '{step_id}' ({action}) failed: {type(exc).__name__}: "
-                f"{exc}",
-                code="STEP_FAILED",
-                details={"step_id": step_id, "action": action},
-                results=results,
-            ) from exc
-
-        _verify_step_settings(
-            action, params, result, step_id=step_id, results=results
+    def fail_step(message: str, *, code: str, details: Mapping[str, Any] | None = None):
+        all_events = build_failure_execution_events(
+            plan, events, failed_step_id=step_id, code=code,
+            message=message, details=details,
+        )
+        raise StepFailure(
+            message, code=code, details=details,
+            results=results, execution_events=all_events,
         )
 
+    if action not in _ALLOWED_ACTIONS:
+        fail_step(
+            f"Unsupported analysis step action {action!r}",
+            code="UNSUPPORTED_STEP_ACTION",
+            details={"step_id": step_id, "action": action},
+        )
+    handler = handlers.get(action)
+    if handler is None:  # pragma: no cover - guarded by _ALLOWED_ACTIONS
+        fail_step(
+            f"No handler for analysis action {action!r}",
+            code="UNSUPPORTED_STEP_ACTION",
+            details={"step_id": step_id, "action": action},
+        )
+    try:
+        result = handler(params)
+    except ProcessingError as exc:
+        fail_step(
+            f"Analysis step '{step_id}' ({action}) failed: {exc}",
+            code=str(exc.code or "STEP_FAILED"),
+            details={
+                "step_id": step_id,
+                "action": action,
+                "step_details": dict(exc.details or {}),
+            },
+        )
+    except Exception as exc:
+        fail_step(
+            f"Analysis step '{step_id}' ({action}) failed: "
+            f"{type(exc).__name__}: {exc}",
+            code="STEP_FAILED",
+            details={"step_id": step_id, "action": action},
+        )
+
+    try:
+        _verify_step_settings(action, params, result, step_id=step_id, results=results)
         if action == "fix_geometries" and result.get("invalid_geometries_after"):
             raise StepFailure(
                 f"Geometry repair for step '{step_id}' left "
@@ -645,7 +528,6 @@ def _execute_plan(
                 },
                 results=results,
             )
-
         path = _verify_output(
             result.get("output_path"),
             step_id=step_id,
@@ -654,16 +536,49 @@ def _execute_plan(
             input_keys=input_keys,
             seen=seen_outputs,
         )
-        results.append(
-            {
-                "id": step_id,
-                "action": action,
-                "path": path,
-                "metrics": _step_metrics(action, result),
-            }
+    except StepFailure as exc:
+        exc.execution_events = build_failure_execution_events(
+            plan, events, failed_step_id=step_id,
+            code=exc.code, message=str(exc), details=exc.details,
         )
-        warnings.extend(_step_warnings(action, result))
-    return results, _merge_warnings(warnings)
+        raise
+
+    metrics = _step_metrics(action, result)
+    step_warns = _step_warnings(action, result)
+    entry = {"id": step_id, "action": action, "path": path, "metrics": metrics}
+    event = build_step_execution_event(
+        step, result, path=path, metrics=metrics, warnings=step_warns
+    )
+    return entry, event, step_warns
+
+
+def _execute_plan(
+    plan: Mapping[str, Any],
+    *,
+    output_dir: str,
+    input_paths: Sequence[str],
+) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]]]:
+    handlers = _handlers()
+    input_keys = {_canonical(path) for path in input_paths}
+    seen_outputs: set[str] = set()
+    results: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    events: list[dict[str, Any]] = []
+    for step in plan["steps"]:
+        entry, event, step_warns = _run_one_step(
+            plan,
+            step,
+            handlers,
+            output_dir=output_dir,
+            input_keys=input_keys,
+            seen_outputs=seen_outputs,
+            results=results,
+            events=events,
+        )
+        results.append(entry)
+        events.append(event)
+        warnings.extend(step_warns)
+    return results, _merge_warnings(warnings), events
 
 
 # ---------------------------------------------------------------------------
@@ -723,6 +638,7 @@ def _call_delivery(
     plan: dict[str, Any],
     results: list[dict[str, Any]],
     make_map: bool,
+    execution_events: Sequence[Mapping[str, Any]] | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     try:
         from gismap_mcp.qgis_worker.analysis_delivery import deliver_analysis
@@ -738,6 +654,7 @@ def _call_delivery(
             plan=plan,
             results=results,
             make_map=make_map,
+            execution_events=execution_events,
         )
     except Exception as exc:
         return None, _delivery_error(
@@ -789,6 +706,10 @@ def _plan_only_payload(plan: dict[str, Any], *, elapsed: float) -> dict[str, Any
         "quality": None,
         "summary": None,
         "report_path": None,
+        "audit_path": None,
+        "decision_summary": summarize_decision_bundle(
+            plan.get("decision_records") or {}
+        ),
         "map": None,
         "review_required": False,
         "algorithm": _algorithm_meta(plan, elapsed=elapsed),
@@ -801,20 +722,34 @@ def _failure_payload(
     error: Mapping[str, Any],
     results: Sequence[Mapping[str, Any]],
     elapsed: float,
+    execution_events: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     output_paths = [str(item["path"]) for item in results]
+    raw_plan = dict(plan or {})
+    final_decisions = (
+        finalize_decision_records(
+            raw_plan,
+            execution_events=execution_events,
+            results=results,
+            failure=error,
+            mode="failed",
+        )
+        if raw_plan
+        else None
+    )
+    compact_plan = {k: v for k, v in raw_plan.items() if k != "decision_records"}
     return {
         "algorithm_id": ANALYSIS_ALGO_ID,
         "display_name": ANALYSIS_DISPLAY_NAME,
         "provider": "gismap",
         "ok": False,
         "mode": "execute",
-        "goal": (plan or {}).get("goal"),
-        "goal_kind": (plan or {}).get("goal_kind"),
-        "plan": dict(plan or {}),
-        "inputs": (plan or {}).get("inputs"),
-        "crs": (plan or {}).get("crs"),
-        "step_count": len((plan or {}).get("steps") or []),
+        "goal": raw_plan.get("goal"),
+        "goal_kind": raw_plan.get("goal_kind"),
+        "plan": compact_plan,
+        "inputs": raw_plan.get("inputs"),
+        "crs": raw_plan.get("crs"),
+        "step_count": len(raw_plan.get("steps") or []),
         "results": [dict(item) for item in results],
         "primary_result": results[-1] if results else None,
         "output_paths": output_paths,
@@ -822,16 +757,80 @@ def _failure_payload(
         "quality": None,
         "summary": None,
         "report_path": None,
+        "audit_path": None,
+        "decision_records": final_decisions,
+        "decision_summary": (
+            summarize_decision_bundle(final_decisions) if final_decisions else None
+        ),
         "map": None,
         "review_required": True,
         "error": dict(error.get("error") or error),
-        "algorithm": _algorithm_meta(plan or {}, elapsed=elapsed),
+        "algorithm": _algorithm_meta(raw_plan, elapsed=elapsed),
     }
 
 
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
+
+
+def _run_analysis_core(
+    plan: dict[str, Any],
+    *,
+    output_dir: str,
+    input_paths: Sequence[str],
+    public: Mapping[str, Any],
+    started: float,
+) -> dict[str, Any]:
+    before = _fingerprints(input_paths)
+    try:
+        results, execution_warnings, execution_events = _execute_plan(
+            plan, output_dir=output_dir, input_paths=input_paths
+        )
+    except StepFailure as failure:
+        plan["warnings"] = _merge_warnings(plan.get("warnings") or [])
+        return _failure_payload(
+            plan,
+            error={
+                "ok": False,
+                "error": {
+                    "code": failure.code,
+                    "message": str(failure),
+                    "details": failure.details,
+                },
+            },
+            results=failure.results,
+            elapsed=_elapsed(started),
+            execution_events=failure.execution_events,
+        )
+
+    plan["warnings"] = _merge_warnings(plan.get("warnings") or [], execution_warnings)
+    changed = _changed_inputs(before, input_paths)
+    if changed:
+        return _failure_payload(
+            plan,
+            error={
+                "ok": False,
+                "error": {
+                    "code": "INPUT_MODIFIED",
+                    "message": (
+                        "One or more inputs changed during analysis; the result is "
+                        "not trusted"
+                    ),
+                    "details": {
+                        "changed_paths": changed,
+                        "input_paths": list(input_paths),
+                    },
+                },
+            },
+            results=results,
+            elapsed=_elapsed(started),
+            execution_events=execution_events,
+        )
+
+    return _deliver_results(
+        output_dir, plan, results, public, started, execution_events
+    )
 
 
 def run_analysis(params: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -848,14 +847,13 @@ def run_analysis(params: Mapping[str, Any] | None) -> dict[str, Any]:
 
     try:
         public = planner.normalize_public_params(params)
-        input_paths, output_dir = planner.validate_analysis_paths(
-            public["inputs_raw"], public["output_dir_raw"]
+        input_paths, output_dir, recipe_dir, recipe_input_root = (
+            planner.validate_public_paths(public)
         )
     except planner.AnalysisPlanError as exc:
         raise ProcessingError(str(exc), code=exc.code, details=exc.details) from exc
 
     inspected = [_inspect_input(path) for path in input_paths]
-
     try:
         plan = planner.build_plan(
             request=public["request"],
@@ -877,55 +875,65 @@ def run_analysis(params: Mapping[str, Any] | None) -> dict[str, Any]:
             details={**dict(exc.details or {}), "plan_crs": plan.get("crs")},
         ) from exc
 
+    recipe_preview = None
+    if recipe_dir is not None:
+        from gismap_mcp.qgis_worker import analysis_reproducibility as repro
+
+        recipe_preview = repro.preflight_analysis_recipe_export(
+            plan,
+            recipe_dir=recipe_dir,
+            output_dir=output_dir,
+            input_root=recipe_input_root,
+            original_request=public["request"],
+            make_map=public["make_map"],
+        )
+
     if not public["execute"]:
-        return _plan_only_payload(plan, elapsed=_elapsed(started))
+        payload = _plan_only_payload(plan, elapsed=_elapsed(started))
+        if recipe_preview is not None:
+            payload["reproducibility"] = {
+                "mode": "plan",
+                "recipe_dir": str(recipe_dir),
+                "frozen_digest_sha256": recipe_preview["frozen_digest_sha256"],
+            }
+        return payload
 
-    before = _fingerprints(input_paths)
-    try:
-        results, execution_warnings = _execute_plan(
-            plan, output_dir=output_dir, input_paths=input_paths
-        )
-    except StepFailure as failure:
-        plan["warnings"] = _merge_warnings(plan.get("warnings") or [])
-        return _failure_payload(
+    payload = _run_analysis_core(
+        plan, output_dir=output_dir, input_paths=input_paths,
+        public=public, started=started,
+    )
+    if recipe_dir is not None and payload.get("ok"):
+        from gismap_mcp.qgis_worker import analysis_reproducibility as repro
+
+        payload["reproducibility"] = repro.finalize_analysis_recipe_export(
             plan,
-            error={
-                "ok": False,
-                "error": {
-                    "code": failure.code,
-                    "message": str(failure),
-                    "details": failure.details,
-                },
-            },
-            results=failure.results,
-            elapsed=_elapsed(started),
+            payload["results"],
+            recipe_dir=recipe_dir,
+            output_dir=output_dir,
+            input_root=recipe_input_root,
+            original_request=public["request"],
+            make_map=public["make_map"],
         )
+    return payload
 
-    plan["warnings"] = _merge_warnings(plan.get("warnings") or [], execution_warnings)
 
-    changed = _changed_inputs(before, input_paths)
-    if changed:
-        return _failure_payload(
-            plan,
-            error={
-                "ok": False,
-                "error": {
-                    "code": "INPUT_MODIFIED",
-                    "message": (
-                        "One or more inputs changed during analysis; the result is "
-                        "not trusted"
-                    ),
-                    "details": {
-                        "changed_paths": changed,
-                        "input_paths": list(input_paths),
-                    },
-                },
-            },
-            results=results,
-            elapsed=_elapsed(started),
-        )
+def run_frozen_analysis_recipe(frozen_payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Execute a validated frozen ``gismap:analysis`` recipe without re-planning."""
 
-    return _deliver_results(output_dir, plan, results, public, started)
+    from gismap_mcp.qgis_worker import analysis_reproducibility as repro
+
+    started = time.perf_counter()
+    plan, input_paths, output_dir, make_map = repro.build_frozen_plan_for_replay(
+        frozen_payload, inspect_fn=_inspect_input
+    )
+    _validate_target_crs(plan)
+    return _run_analysis_core(
+        plan,
+        output_dir=output_dir,
+        input_paths=input_paths,
+        public={"make_map": make_map},
+        started=started,
+    )
 
 
 def run_analysis_plan(params: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -938,12 +946,13 @@ def run_analysis_plan(params: Mapping[str, Any] | None) -> dict[str, Any]:
     return run_analysis(payload)
 
 
-def _deliver_results(output_dir, plan, results, public, started):
+def _deliver_results(output_dir, plan, results, public, started, execution_events=None):
     delivery, delivery_error = _call_delivery(
         output_dir=output_dir,
         plan=plan,
         results=results,
         make_map=public["make_map"],
+        execution_events=execution_events,
     )
     elapsed = _elapsed(started)
     if delivery_error is not None:
@@ -952,9 +961,12 @@ def _deliver_results(output_dir, plan, results, public, started):
             error=delivery_error,
             results=results,
             elapsed=elapsed,
+            execution_events=execution_events,
         )
 
     assert delivery is not None
+    compact_plan = {k: v for k, v in plan.items() if k != "decision_records"}
+    summary = delivery.get("summary") or {}
     return {
         "algorithm_id": ANALYSIS_ALGO_ID,
         "display_name": ANALYSIS_DISPLAY_NAME,
@@ -963,7 +975,7 @@ def _deliver_results(output_dir, plan, results, public, started):
         "mode": "execute",
         "goal": plan.get("goal"),
         "goal_kind": plan.get("goal_kind"),
-        "plan": plan,
+        "plan": compact_plan,
         "inputs": plan.get("inputs"),
         "crs": plan.get("crs"),
         "step_count": len(plan.get("steps") or []),
@@ -972,8 +984,9 @@ def _deliver_results(output_dir, plan, results, public, started):
         "output_paths": [str(item["path"]) for item in results],
         "delivery": delivery,
         "quality": delivery.get("quality"),
-        "summary": delivery.get("summary"),
+        "summary": summary,
         "report_path": delivery.get("report_path"),
+        "audit_path": summary.get("audit_path"),
         "map": delivery.get("map"),
         "review_required": bool(delivery.get("review_required")),
         "algorithm": _algorithm_meta(plan, elapsed=elapsed),

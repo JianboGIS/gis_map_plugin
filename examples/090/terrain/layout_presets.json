@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "presets": {
+    "b05_wake_terrain": {
+      "label": "Wake County teaching maps",
+      "page": {"width_mm": 297, "height_mm": 210},
+      "margins_mm": 12,
+      "fonts": {"title_pt": 16, "subtitle_pt": 10, "legend_pt": 8, "footer_pt": 7},
+      "title": {"visible": true, "height_mm": 16, "align": "center"},
+      "subtitle": {"visible": true, "height_mm": 6, "align": "center"},
+      "legend": {"visible": true, "position": "right", "width_mm": 72, "filter_by_map": true},
+      "north_arrow": {"visible": true, "size_mm": 9, "anchor": "top-right", "margin_mm": 2},
+      "scale_bar": {"visible": true, "anchor": "bottom-left", "segments": 2},
+      "grid": {"visible": false},
+      "footer": {"visible": true, "height_mm": 6, "align": "left"}
+    }
+  }
+}

@@ -9,7 +9,7 @@ executes that plan and hands the same object to ``analysis_delivery``.
 Safety rules implemented here (mirrored by the engine):
 
 * every input must be an absolute local path (never a URI or memory layer);
-* every output path must live inside one fresh, existing absolute directory;
+* analysis outputs and optional recipe bundles use separate fresh directories;
 * the target CRS must be projected and metre-based, chosen with a recorded
   reason (explicit setting, shared CRS, or an extent-based recommendation);
 * ambiguous roles, missing units, unknown options and unsupported goals are
@@ -29,6 +29,8 @@ from typing import Any, Mapping, Sequence
 from gismap_mcp.qgis_worker import analysis_intent as _analysis_intent
 from gismap_mcp.qgis_worker import analysis_parameters as _analysis_parameters
 from gismap_mcp.qgis_worker import analysis_roles as _analysis_roles
+from gismap_mcp.qgis_worker.analysis_decisions import build_planned_decisions
+from gismap_mcp.qgis_worker.analysis_next_steps import build_plan_next_steps
 from gismap_mcp.qgis_worker.analysis_intent import (
     _normalise_intent,
     _normalise_settings,
@@ -86,6 +88,7 @@ _is_uri = _analysis_parameters._is_uri
 _merge_settings = _analysis_parameters._merge_settings
 _same_value = _analysis_parameters._same_value
 validate_analysis_paths = _analysis_parameters.validate_analysis_paths
+validate_public_paths = _analysis_parameters.validate_public_paths
 validate_input_paths = _analysis_parameters.validate_input_paths
 validate_output_dir = _analysis_parameters.validate_output_dir
 _assign_role = _analysis_roles._assign_role
@@ -98,8 +101,7 @@ def normalize_public_params(params: Mapping[str, Any]) -> dict[str, Any]:
 
     if not isinstance(params, Mapping):
         raise AnalysisPlanError(
-            "gismap:analysis parameters must be a JSON object",
-            code="INVALID_PARAMETER",
+            "gismap:analysis parameters must be a JSON object", code="INVALID_PARAMETER"
         )
     unknown = sorted(str(key) for key in params if str(key) not in _PUBLIC_KEYS)
     if unknown:
@@ -113,9 +115,8 @@ def normalize_public_params(params: Mapping[str, Any]) -> dict[str, Any]:
         )
     if "output_path" in params:
         raise AnalysisPlanError(
-            "gismap:analysis only writes inside output_dir; do not pass output_path",
-            code="INVALID_PARAMETER",
-            details={"field": "output_path"},
+            "gismap:analysis uses output_dir; do not pass output_path",
+            code="INVALID_PARAMETER", details={"field": "output_path"},
         )
 
     request = params.get("request")
@@ -163,14 +164,12 @@ def normalize_public_params(params: Mapping[str, Any]) -> dict[str, Any]:
     options = _public_options(params)
 
     return {
-        "request": request,
-        "goal": goal,
-        "inputs_raw": params.get("inputs"),
-        "output_dir_raw": params.get("output_dir"),
-        "execute": execute,
-        "make_map": make_map,
-        "max_steps": max_steps,
-        "options": options,
+        "request": request, "goal": goal,
+        "inputs_raw": params.get("inputs"), "output_dir_raw": params.get("output_dir"),
+        "recipe_dir": params.get("recipe_dir"),
+        "recipe_input_root": params.get("recipe_input_root"),
+        "execute": execute, "make_map": make_map,
+        "max_steps": max_steps, "options": options,
     }
 
 
@@ -475,6 +474,7 @@ def build_plan(
     output_dir: str,
     options: Mapping[str, Any] | None = None,
     max_steps: int = DEFAULT_MAX_STEPS,
+    capabilities: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Turn inspected inputs and an intent into a bounded, executable plan."""
 
@@ -560,8 +560,28 @@ def build_plan(
         "units": units,
         "settings": _plan_settings(settings),
     }
+    _attach_decisions(
+        plan, settings, crs_choice, inspected, capabilities=capabilities
+    )
     _assert_json_safe(plan)
     return plan
+
+
+def _attach_decisions(
+    plan, settings, crs_choice, inspected, *, capabilities=None
+):
+    plan["decision_records"] = build_planned_decisions(
+        plan,
+        settings=settings,
+        setting_sources=settings.get("_setting_sources") or {},
+        crs_choice=crs_choice,
+        inspected=inspected,
+    )
+    suggested, next_meta = build_plan_next_steps(
+        plan, inspected=inspected, capabilities=capabilities
+    )
+    plan["suggested_next_steps"] = suggested
+    plan["next_steps_meta"] = next_meta
 
 
 def _assert_json_safe(value: Any) -> None:
@@ -632,8 +652,7 @@ def _plan_reproject(
     main_steps.append(
         {"id": next_step_id("reproject"), "action": "reproject_layer", "params": params}
     )
-    primary_output = output
-    return primary_output
+    return output
 
 
 def _plan_buffer(namer, role_paths, settings, main_steps, next_step_id):
@@ -653,8 +672,7 @@ def _plan_buffer(namer, role_paths, settings, main_steps, next_step_id):
     main_steps.append(
         {"id": next_step_id("buffer"), "action": "buffer_layer", "params": params}
     )
-    primary_output = output
-    return primary_output
+    return output
 
 
 def _plan_clip(
@@ -696,8 +714,7 @@ def _plan_clip(
             },
         }
     )
-    primary_output = output
-    return primary_output
+    return output
 
 
 def _plan_overlay(
@@ -742,8 +759,7 @@ def _plan_overlay(
     main_steps.append(
         {"id": next_step_id("overlay"), "action": "overlay_layers", "params": params}
     )
-    primary_output = output
-    return primary_output
+    return output
 
 
 def _plan_zonal(role_metas, settings, namer, main_steps, next_step_id, role_paths):
@@ -771,8 +787,7 @@ def _plan_zonal(role_metas, settings, namer, main_steps, next_step_id, role_path
             },
         }
     )
-    primary_output = output
-    return primary_output
+    return output
 
 
 def _plan_join(namer, role_paths, settings, main_steps, next_step_id):
@@ -791,8 +806,7 @@ def _plan_join(namer, role_paths, settings, main_steps, next_step_id):
     main_steps.append(
         {"id": next_step_id("join"), "action": "spatial_join", "params": params}
     )
-    primary_output = output
-    return primary_output
+    return output
 
 
 def _plan_reprojections(
@@ -967,6 +981,8 @@ def _plan_settings(settings):
             "zone_width",
             "easting_convention",
             "resampling",
+            "style",
+            "upstream",
         )
         if key in settings
     }

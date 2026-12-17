@@ -203,13 +203,8 @@ class HeadlessWorkerBackend(QGISBackend):
             )
 
         env = installation.build_env(self.base_env)
-        src_root = Path(__file__).resolve().parents[2]
-        extra_paths = [str(src_root)]
-        existing_pythonpath = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = os.pathsep.join(
-            [p for p in [*extra_paths, existing_pythonpath] if p]
-        )
-
+        # runner.py loads GISMap itself. Exposing the server's site-packages
+        # here can shadow QGIS's native extensions with a different Python ABI.
         command = installation.build_python_command(self.runner)
         LOGGER.debug("Starting PyQGIS worker: %s", command)
 

@@ -566,6 +566,7 @@ def _align_vector(
         _ensure_created(aligned, "native:reprojectlayer")
         return str(aligned), {
             "changed": True,
+            "algorithm_id": "native:reprojectlayer",
             "source_crs": _crs_info(layer.crs()),
             "crs": _crs_info(target_crs),
         }, str(aligned)
@@ -603,6 +604,9 @@ def _align_raster(
         _ensure_created(aligned, "gdal:warpreproject")
         return str(aligned), {
             "changed": True,
+            "algorithm_id": "gdal:warpreproject",
+            "resampling": "nearest",
+            "resampling_code": 0,
             "source_crs": _crs_info(layer.crs()),
             "crs": _crs_info(target_crs),
         }, str(aligned)

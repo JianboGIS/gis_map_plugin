@@ -103,13 +103,24 @@ def save(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf8")
 
 
-def probe(exe, cwd, env, out, label, source):
+def missing_qgis(info):
+    error = info["error"]
+    require(info["ok"] is False and error["code"] == "QGIS_ENVIRONMENT_ERROR", info)
+    details = error["details"]
+    require(details["code"] == "QGIS_NOT_FOUND", info)
+    hints = details["hints"]
+    require(isinstance(hints, list) and hints, info)
+    require("GISMAP_QGIS_ROOT" in " ".join(hints), info)
+    return {"code": details["code"], "hints": hints}
+
+
+def probe(exe, cwd, env, out, label, source, *, qgis_version=34415):
     start = time.monotonic()
     target = cwd / (label + ".gpkg")
     with (
         (out / (label + ".stderr")).open("wb") as log,
         subprocess.Popen(
-            [exe],
+            exe if isinstance(exe, list) else [exe],
             cwd=cwd,
             env=env,
             stdin=subprocess.PIPE,
@@ -148,7 +159,12 @@ def probe(exe, cwd, env, out, label, source):
                 3, "tools/call", {"name": "check_qgis_environment", "arguments": {}}
             )
             info = json.loads(rpc._tool_call_text(diag))
-            require(info["ok"] and info["qgis_version_int"] == 34415, info)
+            if qgis_version is None:
+                diagnosis = missing_qgis(info)
+                proc.stdin.close()
+                require(proc.wait(30) == 0 and not target.exists(), label)
+                return dict(tools=len(tools), **diagnosis)
+            require(info["ok"] and info["qgis_version_int"] == qgis_version, info)
             result = call(
                 4,
                 "tools/call",
@@ -166,7 +182,16 @@ def probe(exe, cwd, env, out, label, source):
             require(proc.wait(30) == 0, label)
         finally:
             if proc.poll() is None:
-                proc.kill()
+                # A uvx launcher can own a live stdio child. Send EOF before
+                # waiting so that the child releases the stdout reader too.
+                try:
+                    proc.stdin.close()
+                except BrokenPipeError:
+                    pass
+                try:
+                    proc.wait(10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
     artifact = shutil.copyfile(target, out / target.name)
     require(digest(artifact) == digest(target), label)
     return dict(

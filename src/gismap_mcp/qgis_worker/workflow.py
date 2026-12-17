@@ -150,11 +150,22 @@ def _analysis_parameters():
         ),
         _parameter(
             "output_dir",
-            "Fresh existing absolute empty folder; every analysis output is written "
-            "here",
+            "Existing empty absolute folder for analysis results",
             "string",
             optional=False,
             destination=True,
+        ),
+        _parameter(
+            "recipe_dir",
+            "Separate existing empty absolute folder for the optional replay bundle",
+            "string",
+            destination=True,
+        ),
+        _parameter(
+            "recipe_input_root",
+            "Optional absolute input root for remapping with recipe_dir. "
+            "Keep both output folders outside this root.",
+            "string",
         ),
         _parameter(
             "execute",
@@ -655,74 +666,105 @@ def _execute_graph(steps, graph, dispatch_fn, mem_prefix, max_workers):
     return results, timings
 
 
-def run_workflow(
+def _resolve_workflow_flags(
     params: Mapping[str, Any],
-    *,
-    executor: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    """Execute a validated DAG of GISMap actions with parallel ready scheduling."""
-
+) -> tuple[bool, str | None, str | None, str | None]:
     from gismap_mcp.qgis_worker.processing import ProcessingError
 
-    raw_steps = params.get("steps")
-    if not isinstance(raw_steps, list) or not raw_steps:
+    execute = True
+    if "execute" in params:
+        val = params["execute"]
+        if not isinstance(val, bool):
+            raise ProcessingError("execute must be a boolean", code="INVALID_PARAMETER")
+        execute = val
+    if "plan_only" in params:
+        plan_only = params["plan_only"]
+        if not isinstance(plan_only, bool):
+            raise ProcessingError(
+                "plan_only must be a boolean", code="INVALID_PARAMETER"
+            )
+        if "execute" in params and plan_only == execute:
+            raise ProcessingError(
+                "execute and plan_only conflict; pass only one of them",
+                code="CONFLICTING_SETTINGS",
+            )
+        execute = not plan_only
+    recipe_dir = params.get("recipe_dir")
+    if recipe_dir is not None and not isinstance(recipe_dir, str):
         raise ProcessingError(
-            "gismap:workflow requires a non-empty 'steps' list",
-            code="INVALID_PARAMETER",
+            "recipe_dir must be a directory path string", code="INVALID_PARAMETER"
         )
-
-    default_workers = min(4, max(2, (os.cpu_count() or 4) // 4))
-    max_workers = int(params.get("max_workers") or default_workers)
-    max_workers = max(1, min(max_workers, 8))
-    verify_level = str(params.get("verify_level") or "final").strip().lower()
-    use_cache = bool(params.get("use_cache", False))
-    cleanup_mem = bool(params.get("cleanup_mem", True))
-
-    cache_key: str | None = None
-    if use_cache:
-        cache_key = turbo.workflow_fingerprint(
-            {"steps": raw_steps, "verify_level": verify_level}
+    output_dir = params.get("output_dir")
+    if output_dir is not None and not isinstance(output_dir, str):
+        raise ProcessingError(
+            "output_dir must be a directory path string", code="INVALID_PARAMETER"
         )
-        cached = turbo.try_load_cached_workflow(cache_key)
-        if cached is not None:
-            return cached
-
-    steps, seen_ids = _validated_steps(raw_steps)
-    graph = _workflow_graph(steps, seen_ids)
-    run_id = uuid.uuid4().hex[:10]
-    mem_prefix = f"{turbo.MEM_PREFIX}wf_{run_id}/"
-    dispatch_fn = executor or _default_handler
-    turbo.configure_gdal_speed_options()
-
-    started = time.perf_counter()
-    try:
-        results, timings = _execute_graph(
-            steps, graph, dispatch_fn, mem_prefix, max_workers
+    input_root = params.get("input_root")
+    if input_root is not None and not isinstance(input_root, str):
+        raise ProcessingError(
+            "input_root must be a directory path string", code="INVALID_PARAMETER"
         )
-    finally:
-        if cleanup_mem:
-            turbo.STORE.clear_prefix(mem_prefix)
+    return execute, recipe_dir, output_dir, input_root
 
-    elapsed = round(time.perf_counter() - started, 4)
-    summary_steps = {}
-    for s in steps:
-        sid = s["id"]
-        res = results[sid]
-        summary_steps[sid] = {
-            "action": s["action"],
-            "elapsed_seconds": timings[sid],
-            "output_path": res.get("output_path") or res.get("project_path"),
-            "result": res,
+
+def _workflow_plan_payload(
+    steps: list[dict[str, Any]],
+    *,
+    max_workers: int,
+    recipe_dir: str | None,
+    recipe_preview: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    plan_payload: dict[str, Any] = {
+        "algorithm_id": WORKFLOW_ALGO_ID,
+        "display_name": "GISMap Parallel DAG Workflow",
+        "provider": "gismap",
+        "ok": True,
+        "mode": "plan",
+        "step_count": len(steps),
+        "max_workers": max_workers,
+        "steps": {
+            s["id"]: {"action": s["action"], "depends_on": s["depends_on"]}
+            for s in steps
+        },
+        "output_paths": [],
+    }
+    if recipe_preview is not None:
+        plan_payload["reproducibility"] = {
+            "mode": "plan",
+            "recipe_dir": recipe_dir,
+            "frozen_digest_sha256": recipe_preview["frozen_digest_sha256"],
         }
+    return plan_payload
 
-    payload: dict[str, Any] = {
+
+def _assemble_workflow_payload(
+    steps: list[dict[str, Any]],
+    results: Mapping[str, dict[str, Any]],
+    timings: Mapping[str, float],
+    *,
+    max_workers: int,
+    elapsed: float,
+) -> dict[str, Any]:
+    summary_steps = {
+        s["id"]: {
+            "action": s["action"],
+            "elapsed_seconds": timings[s["id"]],
+            "output_path": (
+                results[s["id"]].get("output_path")
+                or results[s["id"]].get("project_path")
+            ),
+            "result": results[s["id"]],
+        }
+        for s in steps
+    }
+    return {
         "algorithm_id": WORKFLOW_ALGO_ID,
         "display_name": "GISMap Parallel DAG Workflow",
         "provider": "gismap",
         "step_count": len(steps),
         "max_workers": max_workers,
         "steps": summary_steps,
-        "timings_seconds": timings,
+        "timings_seconds": dict(timings),
         "output_paths": [str(p) for p in _collect_persisted_outputs(results)],
         "cache_hit": False,
         "algorithm": {
@@ -733,6 +775,88 @@ def run_workflow(
             "errors": [],
         },
     }
+
+
+def run_workflow(
+    params: Mapping[str, Any],
+    *,
+    executor: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Execute a validated DAG of GISMap actions with parallel ready scheduling."""
+
+    from gismap_mcp.qgis_worker.processing import ProcessingError
+
+    if "_b03_frozen_analysis" in params:
+        from gismap_mcp.qgis_worker import analysis_engine
+
+        return analysis_engine.run_frozen_analysis_recipe(
+            params["_b03_frozen_analysis"]
+        )
+
+    raw_steps = params.get("steps")
+    if not isinstance(raw_steps, list) or not raw_steps:
+        raise ProcessingError(
+            "gismap:workflow requires a non-empty 'steps' list",
+            code="INVALID_PARAMETER",
+        )
+
+    execute, recipe_dir, wf_output_dir, wf_input_root = _resolve_workflow_flags(params)
+    default_workers = min(4, max(2, (os.cpu_count() or 4) // 4))
+    max_workers = max(1, min(int(params.get("max_workers") or default_workers), 8))
+    verify_level = str(params.get("verify_level") or "final").strip().lower()
+    use_cache = bool(params.get("use_cache", False)) and recipe_dir is None
+    cleanup_mem = bool(params.get("cleanup_mem", True))
+
+    steps, seen_ids = _validated_steps(raw_steps)
+    graph = _workflow_graph(steps, seen_ids)
+    recipe_preview = None
+    if recipe_dir is not None:
+        from gismap_mcp.qgis_worker import analysis_reproducibility as repro
+
+        recipe_preview = repro.preflight_workflow_recipe_export(
+            steps, recipe_dir=recipe_dir, output_dir=wf_output_dir,
+            input_root=wf_input_root, max_workers=max_workers,
+        )
+
+    if not execute:
+        return _workflow_plan_payload(
+            steps, max_workers=max_workers, recipe_dir=recipe_dir,
+            recipe_preview=recipe_preview,
+        )
+
+    cache_key: str | None = None
+    if use_cache:
+        cache_key = turbo.workflow_fingerprint(
+            {"steps": raw_steps, "verify_level": verify_level}
+        )
+        cached = turbo.try_load_cached_workflow(cache_key)
+        if cached is not None:
+            return cached
+
+    run_id = uuid.uuid4().hex[:10]
+    mem_prefix = f"{turbo.MEM_PREFIX}wf_{run_id}/"
+    dispatch_fn = executor or _default_handler
+    turbo.configure_gdal_speed_options()
+    started = time.perf_counter()
+    try:
+        results, timings = _execute_graph(
+            steps, graph, dispatch_fn, mem_prefix, max_workers
+        )
+    finally:
+        if cleanup_mem:
+            turbo.STORE.clear_prefix(mem_prefix)
+
+    payload = _assemble_workflow_payload(
+        steps, results, timings, max_workers=max_workers,
+        elapsed=round(time.perf_counter() - started, 4),
+    )
+    if recipe_dir is not None:
+        from gismap_mcp.qgis_worker import analysis_reproducibility as repro
+
+        payload["reproducibility"] = repro.finalize_workflow_recipe_export(
+            steps, results, recipe_dir=recipe_dir, output_dir=wf_output_dir,
+            input_root=wf_input_root, max_workers=max_workers,
+        )
     if use_cache and cache_key:
         turbo.save_cached_workflow(
             cache_key, payload, _collect_persisted_outputs(results)

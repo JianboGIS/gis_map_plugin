@@ -7,6 +7,51 @@ from pathlib import Path
 from typing import Any, Mapping
 
 
+def _vector_fallback_reason(
+    processing,
+    input_ref: str | Path,
+    *,
+    mask_ref: str | Path | None = None,
+    end_cap: int = 0,
+    join_style: int = 0,
+) -> str:
+    if not processing.turbo.turbo_enabled():
+        return "turbo_disabled_env"
+    if not processing.turbo.has_vector_turbo():
+        return "missing_turbo_deps"
+    if end_cap != 0 or join_style != 0:
+        return "non_default_cap_or_join_style"
+    if (
+        not processing.turbo.is_mem_uri(input_ref)
+        and Path(input_ref).suffix.lower() == ".shp"
+    ):
+        return "shapefile_input"
+    if (
+        mask_ref is not None
+        and not processing.turbo.is_mem_uri(mask_ref)
+        and Path(mask_ref).suffix.lower() == ".shp"
+    ):
+        return "shapefile_input"
+    return "fast_path_returned_none"
+
+
+def _accel_meta(
+    processing,
+    *,
+    used_turbo: bool,
+    fallback_reason: str | None = None,
+    turbo_applicable: bool = True,
+) -> dict[str, Any]:
+    fb = None if used_turbo or not turbo_applicable else fallback_reason
+    return {
+        "turbo_enabled": bool(processing.turbo.turbo_enabled()),
+        "turbo_applicable": bool(turbo_applicable),
+        "used_turbo": bool(used_turbo),
+        "fallback_occurred": bool(turbo_applicable and not used_turbo),
+        "fallback_reason": fb,
+    }
+
+
 def reproject_layer(params: Mapping[str, Any]) -> dict[str, Any]:
     from . import processing
 
@@ -29,8 +74,10 @@ def reproject_layer(params: Mapping[str, Any]) -> dict[str, Any]:
             input_ref, target_crs, output, auto_selected=auto_selected
         )
         if fast is not None:
-            return fast
+            return {**fast, "acceleration": _accel_meta(processing, used_turbo=True)}
 
+    resampling_name = str(params.get("resampling", "nearest")).strip().lower()
+    resampling_code: int | None = None
     with processing._temporary_workdir() as workdir:
         disk_in = processing.turbo.materialize_to_disk(
             input_ref, workdir, "reproj_in", kind=kind
@@ -57,9 +104,9 @@ def reproject_layer(params: Mapping[str, Any]) -> dict[str, Any]:
             else:
                 info = processing._vector_info(disk_out)
         else:
-            resampling = processing.enum_index(
+            resampling_code = processing.enum_index(
                 processing.RESAMPLING,
-                params.get("resampling", "nearest"),
+                resampling_name,
                 field="resampling",
             )
             run = processing.run_algorithm(
@@ -67,7 +114,7 @@ def reproject_layer(params: Mapping[str, Any]) -> dict[str, Any]:
                 {
                     "INPUT": str(disk_in),
                     "TARGET_CRS": target_crs,
-                    "RESAMPLING": resampling,
+                    "RESAMPLING": resampling_code,
                     "OUTPUT": str(disk_out),
                 },
             )
@@ -81,7 +128,7 @@ def reproject_layer(params: Mapping[str, Any]) -> dict[str, Any]:
         if source_crs_info is None:
             source_crs_info = processing._crs_info(processing._crs_from_path(disk_in))
 
-    return {
+    payload = {
         **info,
         "output_path": str(output),
         "source_path": str(input_ref),
@@ -89,7 +136,19 @@ def reproject_layer(params: Mapping[str, Any]) -> dict[str, Any]:
         "target_crs": target_crs,
         "auto_selected": auto_selected,
         "algorithm": run.meta(),
+        "acceleration": _accel_meta(
+            processing,
+            used_turbo=False,
+            fallback_reason=_vector_fallback_reason(processing, input_ref)
+            if kind == "vector"
+            else None,
+            turbo_applicable=(kind == "vector"),
+        ),
     }
+    if kind == "raster":
+        payload["resampling"] = resampling_name
+        payload["resampling_code"] = resampling_code
+    return payload
 
 
 def fix_geometries(params: Mapping[str, Any]) -> dict[str, Any]:
@@ -178,7 +237,19 @@ def buffer_layer(params: Mapping[str, Any]) -> dict[str, Any]:
             easting_convention=str(params.get("easting_convention", "zone")),
         )
         if fast is not None:
-            return fast
+            return {**fast, "acceleration": _accel_meta(processing, used_turbo=True)}
+
+    return _native_buffer(
+        params, input_ref, distance, segments, dissolve,
+        auto_reproject, end_cap, join_style, output,
+    )
+
+
+def _native_buffer(
+    params, input_ref, distance, segments, dissolve,
+    auto_reproject, end_cap, join_style, output,
+):
+    from . import processing
 
     with processing._temporary_workdir() as workdir:
         disk_in = processing.turbo.materialize_to_disk(
@@ -229,6 +300,13 @@ def buffer_layer(params: Mapping[str, Any]) -> dict[str, Any]:
         "total_area": area,
         "crs_guard": guard,
         "algorithm": run.meta(),
+        "acceleration": _accel_meta(
+            processing,
+            used_turbo=False,
+            fallback_reason=_vector_fallback_reason(
+                processing, input_ref, end_cap=end_cap, join_style=join_style
+            ),
+        ),
     }
 
 
@@ -281,9 +359,20 @@ def clip_layer(params: Mapping[str, Any]) -> dict[str, Any]:
             input_ref, mask_ref, output, auto_fix=auto_fix
         )
         if fast is not None:
-            return fast
+            return {**fast, "acceleration": _accel_meta(processing, used_turbo=True)}
 
-    return _native_clip(input_ref, input_kind, mask_ref, output, suffix, auto_fix)
+    native = _native_clip(input_ref, input_kind, mask_ref, output, suffix, auto_fix)
+    native["acceleration"] = _accel_meta(
+        processing,
+        used_turbo=False,
+        fallback_reason=_vector_fallback_reason(
+            processing, input_ref, mask_ref=mask_ref
+        )
+        if input_kind == "vector"
+        else None,
+        turbo_applicable=(input_kind == "vector"),
+    )
+    return native
 
 
 def overlay_layers(params: Mapping[str, Any]) -> dict[str, Any]:

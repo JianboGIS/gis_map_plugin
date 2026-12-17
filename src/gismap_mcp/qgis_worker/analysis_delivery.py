@@ -36,6 +36,14 @@ from typing import Any
 
 from gismap_mcp.qgis_worker import analysis_publication as _analysis_publication
 from gismap_mcp.qgis_worker import analysis_report as _analysis_report
+from gismap_mcp.qgis_worker.analysis_decisions import (
+    finalize_decision_records,
+    summarize_decision_bundle,
+)
+from gismap_mcp.qgis_worker.analysis_methods import (
+    generate_methods_bundle,
+    write_methods_bundle,
+)
 from gismap_mcp.qgis_worker.analysis_publication import _make_publication_map
 from gismap_mcp.qgis_worker.analysis_report import (
     _VERDICT_LABELS,
@@ -72,6 +80,9 @@ map_unit_symbol = _analysis_report.map_unit_symbol
 DELIVERY_SCHEMA_VERSION = "11.0"
 REPORT_FILENAME = "analysis_report.md"
 AUDIT_FILENAME = "analysis_audit.json"
+WORKFLOW_MMD_FILENAME = "workflow.mmd"
+METHODS_ZH_FILENAME = "methods_zh.md"
+METHODS_EN_FILENAME = "methods_en.md"
 
 
 _URI_MARKERS = ("://", "|", "memory:", "MEM::", "PG:")
@@ -107,6 +118,7 @@ def deliver_analysis(
     plan: dict,
     results: list[dict],
     make_map: bool = False,
+    execution_events: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict:
     """QA the executed results, then write a Chinese report, JSON audit and map.
 
@@ -124,7 +136,13 @@ def deliver_analysis(
     normalized_results = _normalize_results(results)
     report_path = out_dir / REPORT_FILENAME
     audit_path = out_dir / AUDIT_FILENAME
-    for target in (report_path, audit_path):
+    for target in (
+        report_path,
+        audit_path,
+        out_dir / WORKFLOW_MMD_FILENAME,
+        out_dir / METHODS_ZH_FILENAME,
+        out_dir / METHODS_EN_FILENAME,
+    ):
         if target.exists():
             raise DeliveryError(
                 f"Refusing to overwrite an existing delivery artifact: {target}",
@@ -133,74 +151,36 @@ def deliver_analysis(
             )
 
     started = datetime.now(timezone.utc)
-
     from gismap_mcp.qgis_worker.analysis_qa import qa_results  # local import
 
     qa = qa_results(normalized_plan, normalized_results)
-
-    map_report = None
-    if make_map:
-        map_report = _make_publication_map(
-            out_dir, normalized_plan, normalized_results, qa
-        )
-
-    checks = list(qa["checks"])
-    if make_map:
-        checks.extend(map_report["checks"])
-
+    map_report = (
+        _make_publication_map(out_dir, normalized_plan, normalized_results, qa)
+        if make_map
+        else None
+    )
+    checks = list(qa["checks"]) + (list(map_report["checks"]) if map_report else [])
     quality = _build_quality(checks, audit_path, report_path, qa["results"])
     summary = _build_summary(
         normalized_plan, normalized_results, qa, quality, map_report
     )
-    elapsed_seconds = round((datetime.now(timezone.utc) - started).total_seconds(), 3)
-    provenance = _build_provenance(
-        out_dir,
-        normalized_plan,
-        normalized_results,
-        started,
-        map_report,
-        elapsed_seconds,
+    _write_delivery_artifacts(
+        out_dir=out_dir,
+        report_path=report_path,
+        audit_path=audit_path,
+        started=started,
+        normalized_plan=normalized_plan,
+        normalized_results=normalized_results,
+        qa=qa,
+        quality=quality,
+        summary=summary,
+        map_report=map_report,
+        execution_events=execution_events,
     )
 
-    audit = {
-        "schema_version": DELIVERY_SCHEMA_VERSION,
-        "kind": "gismap_analysis_audit",
-        "generated_at_utc": started.isoformat(),
-        "output_dir": str(out_dir),
-        "plan": normalized_plan,
-        "results": normalized_results,
-        "quality": quality,
-        "summary": summary,
-        "map": map_report,
-        "provenance": provenance,
-        "report_path": str(report_path),
-        "audit_path": str(audit_path),
-    }
-    audit = _json_safe(audit)
-
-    try:
-        markdown = _render_report(
-            normalized_plan,
-            normalized_results,
-            qa,
-            quality,
-            summary,
-            map_report,
-            provenance,
-        )
-    except Exception as exc:  # report formatting must not discard the QA work
-        raise DeliveryError(
-            f"Could not render the delivery report: {exc}",
-            code="REPORT_RENDER_ERROR",
-            details={"exception": exc.__class__.__name__},
-        ) from exc
-
-    _write_new_text(report_path, markdown)
-    _write_new_text(audit_path, json.dumps(audit, ensure_ascii=False, indent=2) + "\n")
-
-    review_required = bool(quality["review_required"])
-    if map_report is not None and map_report.get("review_required"):
-        review_required = True
+    review_required = bool(quality["review_required"]) or bool(
+        map_report is not None and map_report.get("review_required")
+    )
     payload = _json_safe(
         {
             "quality": quality,
@@ -213,6 +193,144 @@ def deliver_analysis(
     assert isinstance(payload, dict)
     payload["review_required"] = review_required
     return payload
+
+
+def _build_methods_audit_meta(
+    methods_bundle: Mapping[str, Any],
+) -> dict[str, Any]:
+    val = methods_bundle.get("mermaid_validation") or {}
+    return {
+        "workflow_mmd": WORKFLOW_MMD_FILENAME,
+        "methods_zh": METHODS_ZH_FILENAME,
+        "methods_en": METHODS_EN_FILENAME,
+        "patterns": methods_bundle.get("patterns"),
+        "mermaid_validation": {
+            "valid": bool(val.get("valid")),
+            "direction": val.get("direction"),
+            "node_count": val.get("node_count"),
+            "edge_count": val.get("edge_count"),
+        },
+    }
+
+
+def _write_delivery_artifacts(
+    *,
+    out_dir: Path,
+    report_path: Path,
+    audit_path: Path,
+    started: datetime,
+    normalized_plan: Mapping[str, Any],
+    normalized_results: Sequence[Mapping[str, Any]],
+    qa: Mapping[str, Any],
+    quality: Mapping[str, Any],
+    summary: dict[str, Any],
+    map_report: Mapping[str, Any] | None,
+    execution_events: Sequence[Mapping[str, Any]] | None,
+) -> None:
+    elapsed_seconds = round((datetime.now(timezone.utc) - started).total_seconds(), 3)
+    provenance = _build_provenance(
+        out_dir,
+        normalized_plan,
+        normalized_results,
+        started,
+        map_report,
+        elapsed_seconds,
+    )
+    decision_records = finalize_decision_records(
+        normalized_plan,
+        execution_events=execution_events,
+        results=normalized_results,
+        qa=qa,
+        map_report=map_report,
+        mode="execute",
+    )
+    summary["decision_summary"] = summarize_decision_bundle(
+        decision_records, audit_path=str(audit_path)
+    )
+    audit_plan = {
+        k: v for k, v in normalized_plan.items() if k != "decision_records"
+    }
+    try:
+        methods_bundle = generate_methods_bundle(
+            plan=normalized_plan,
+            decision_records=decision_records,
+            execution_events=decision_records.get("execution_events"),
+            results=normalized_results,
+            qa=qa,
+            map_report=map_report,
+            provenance=provenance,
+            output_dir=str(out_dir),
+        )
+        markdown = _render_report(
+            normalized_plan,
+            normalized_results,
+            qa,
+            quality,
+            summary,
+            map_report,
+            provenance,
+            decision_records=decision_records,
+            methods_bundle=methods_bundle,
+        )
+    except Exception as exc:  # report formatting must not discard the QA work
+        raise DeliveryError(
+            f"Could not render the delivery report: {exc}",
+            code="REPORT_RENDER_ERROR",
+            details={"exception": exc.__class__.__name__},
+        ) from exc
+    audit = _json_safe(
+        {
+            "schema_version": DELIVERY_SCHEMA_VERSION,
+            "kind": "gismap_analysis_audit",
+            "generated_at_utc": started.isoformat(),
+            "output_dir": str(out_dir),
+            "plan": audit_plan,
+            "results": normalized_results,
+            "quality": quality,
+            "summary": summary,
+            "map": map_report,
+            "provenance": provenance,
+            "decision_records": decision_records,
+            "methods_artifacts": _build_methods_audit_meta(methods_bundle),
+            "report_path": str(report_path),
+            "audit_path": str(audit_path),
+        }
+    )
+    _write_new_text(report_path, markdown)
+    _write_new_text(audit_path, json.dumps(audit, ensure_ascii=False, indent=2) + "\n")
+    _write_new_text(out_dir / WORKFLOW_MMD_FILENAME, str(methods_bundle["mermaid"]))
+    _write_new_text(out_dir / METHODS_ZH_FILENAME, str(methods_bundle["methods_zh"]))
+    _write_new_text(out_dir / METHODS_EN_FILENAME, str(methods_bundle["methods_en"]))
+
+
+def deliver_failure_methods(
+    *,
+    output_dir: str,
+    failure_payload: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Generate standalone bilingual Methods, Mermaid, and failure report."""
+    out_dir = _validate_output_dir(output_dir)
+    if not isinstance(failure_payload, Mapping):
+        raise DeliveryError(
+            "failure_payload must be an object", code="INVALID_PARAMETER"
+        )
+    bundle = generate_methods_bundle(failure_payload, output_dir=str(out_dir))
+    try:
+        written = write_methods_bundle(
+            out_dir, bundle, include_failure_report=True
+        )
+    except FileExistsError as exc:
+        raise DeliveryError(
+            str(exc), code="OUTPUT_EXISTS"
+        ) from exc
+    return _json_safe(
+        {
+            "ok": True,
+            "written": written,
+            "patterns": bundle["patterns"],
+            "mermaid_validation": bundle["mermaid_validation"],
+        }
+    )
 
 
 def _validate_output_dir(output_dir: str) -> Path:

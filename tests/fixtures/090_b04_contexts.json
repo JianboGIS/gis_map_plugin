@@ -1,0 +1,455 @@
+{
+  "schema_version": "0.9.0",
+  "description": "Frozen 15 annotated contexts for B04 offline suggested_next_steps (5 terrain_hydrology, 5 raster_zonal, 5 thematic_cartography).",
+  "contexts": [
+    {
+      "id": "th_01_dem_projected_slope",
+      "domain": "terrain_hydrology",
+      "kind": "positive",
+      "description": "Projected metric DEM after inspect_layer requesting slope/aspect/hillshade.",
+      "keyword": "坡度",
+      "context": {
+        "goal": "地形分析 坡度 坡向 山体阴影",
+        "goal_kind": "terrain",
+        "previous_step": "inspect_layer",
+        "inputs": [
+          {
+            "name": "dem_4526",
+            "layer_type": "raster",
+            "band_count": 1,
+            "crs": {"authid": "EPSG:4526", "valid": true, "is_geographic": false, "is_meters": true},
+            "bbox_lonlat": [112.8, 28.0, 113.2, 28.3]
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["native:slope", "gdal:slope", "native:aspect", "native:hillshade"],
+      "expected_rank1_any": ["native:slope", "gdal:slope"],
+      "must_not_recommend_direct": ["grass:r.watershed", "saga:twi"],
+      "expected_block_codes": []
+    },
+    {
+      "id": "th_02_dem_projected_hydro_prep",
+      "domain": "terrain_hydrology",
+      "kind": "positive",
+      "description": "Projected DEM after reproject_layer requesting hydrological sink filling, contours, ruggedness.",
+      "keyword": "水文",
+      "context": {
+        "goal": "水文预处理 填洼 等高线 地形起伏",
+        "goal_kind": "hydrology_prep",
+        "previous_step": "reproject_layer",
+        "inputs": [
+          {
+            "name": "dem_32649",
+            "layer_type": "raster",
+            "band_count": 1,
+            "crs": {"authid": "EPSG:32649", "valid": true, "is_geographic": false, "is_meters": true},
+            "bbox_lonlat": [112.8, 28.0, 113.2, 28.3]
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["native:fillsinkswangliu", "gdal:contour", "native:ruggednessindex"],
+      "expected_rank1_any": ["native:fillsinkswangliu", "gdal:contour"],
+      "must_not_recommend_direct": ["grass:r.watershed", "saga:twi"],
+      "expected_block_codes": ["MISSING_PROVIDER"]
+    },
+    {
+      "id": "th_03_slope_after_fillsinks",
+      "domain": "terrain_hydrology",
+      "kind": "positive",
+      "description": "Projected filled DEM after native:fillsinkswangliu moving to slope, reclassify, and relief.",
+      "keyword": "坡度",
+      "context": {
+        "goal": "计算坡度 坡度分级 地形渲染",
+        "goal_kind": "terrain",
+        "previous_step": "native:fillsinkswangliu",
+        "inputs": [
+          {
+            "name": "dem_filled",
+            "layer_type": "raster",
+            "band_count": 1,
+            "crs": {"authid": "EPSG:4526", "valid": true, "is_geographic": false, "is_meters": true},
+            "bbox_lonlat": [112.8, 28.0, 113.2, 28.3]
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["native:slope", "native:reclassifybytable", "qgis:relief", "native:hillshade"],
+      "expected_rank1_any": ["native:slope"],
+      "must_not_recommend_direct": ["grass:r.watershed", "saga:twi"],
+      "expected_block_codes": []
+    },
+    {
+      "id": "th_04_dem_geographic_crs_neg",
+      "domain": "terrain_hydrology",
+      "kind": "negative",
+      "negative_reason": "non_metric_geographic_crs",
+      "description": "Geographic EPSG:4326 DEM requesting slope/hillshade; must block direct terrain execution and recommend reprojection first.",
+      "keyword": "坡度",
+      "context": {
+        "goal": "计算坡度 山体阴影 填洼",
+        "goal_kind": "terrain",
+        "previous_step": "inspect_layer",
+        "inputs": [
+          {
+            "name": "dem_4326",
+            "layer_type": "raster",
+            "band_count": 1,
+            "crs": {"authid": "EPSG:4326", "valid": true, "is_geographic": true, "is_meters": false},
+            "bbox_lonlat": [112.8, 28.0, 113.2, 28.3]
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["reproject_layer", "gdal:warpreproject"],
+      "expected_rank1_any": ["reproject_layer"],
+      "must_not_recommend_direct": [
+        "native:slope",
+        "gdal:slope",
+        "native:aspect",
+        "native:hillshade",
+        "native:fillsinkswangliu",
+        "gdal:contour"
+      ],
+      "expected_block_codes": ["GEOGRAPHIC_CRS_REQUIRES_METRIC"]
+    },
+    {
+      "id": "th_05_watershed_missing_provider_neg",
+      "domain": "terrain_hydrology",
+      "kind": "negative",
+      "negative_reason": "missing_provider",
+      "description": "Projected DEM requesting watershed/flow accumulation/TWI when grass and saga providers are absent.",
+      "keyword": "流域",
+      "context": {
+        "goal": "流域划分 汇流累积 地形湿度 TWI",
+        "goal_kind": "hydrology",
+        "previous_step": "reproject_layer",
+        "inputs": [
+          {
+            "name": "dem_4526",
+            "layer_type": "raster",
+            "band_count": 1,
+            "crs": {"authid": "EPSG:4526", "valid": true, "is_geographic": false, "is_meters": true},
+            "bbox_lonlat": [112.8, 28.0, 113.2, 28.3]
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["native:fillsinkswangliu", "gdal:contour", "native:ruggednessindex", "native:slope"],
+      "expected_rank1_any": ["native:fillsinkswangliu"],
+      "must_not_recommend_direct": ["grass:r.watershed", "grass7:r.watershed", "saga:twi", "sagang:topographicwetnessindex"],
+      "expected_block_codes": ["MISSING_PROVIDER"]
+    },
+    {
+      "id": "rz_01_projected_reproject_to_zonal",
+      "domain": "raster_zonal",
+      "kind": "positive",
+      "description": "Aligned projected polygon and raster after reproject_layer for zonal statistics.",
+      "keyword": "分区统计",
+      "context": {
+        "goal": "分区统计 栅格统计 均值",
+        "goal_kind": "zonal_statistics",
+        "previous_step": "reproject_layer",
+        "inputs": [
+          {
+            "name": "zones_4526",
+            "layer_type": "vector",
+            "geometry_type": "Polygon",
+            "crs": {"authid": "EPSG:4526", "valid": true, "is_geographic": false, "is_meters": true},
+            "invalid_geometry_count": 0,
+            "fields": [{"name": "zone_id", "role": "identifier"}]
+          },
+          {
+            "name": "dem_4526",
+            "layer_type": "raster",
+            "band_count": 1,
+            "crs": {"authid": "EPSG:4526", "valid": true, "is_geographic": false, "is_meters": true}
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["zonal_statistics", "native:zonalstatisticsfb", "native:rasterlayerstatistics", "native:zonalminmaxpoint"],
+      "expected_rank1_any": ["zonal_statistics"],
+      "must_not_recommend_direct": ["export_map"],
+      "expected_block_codes": []
+    },
+    {
+      "id": "rz_02_categorical_raster_zonal_histogram",
+      "domain": "raster_zonal",
+      "kind": "positive",
+      "description": "Aligned projected polygon and landcover categorical raster after clip_layer.",
+      "keyword": "分区直方图",
+      "context": {
+        "goal": "统计各区域地类像元数量 分区直方图 唯一值面积",
+        "goal_kind": "zonal_statistics",
+        "previous_step": "clip_layer",
+        "inputs": [
+          {
+            "name": "districts_4526",
+            "layer_type": "vector",
+            "geometry_type": "Polygon",
+            "crs": {"authid": "EPSG:4526", "valid": true, "is_geographic": false, "is_meters": true},
+            "invalid_geometry_count": 0,
+            "fields": [{"name": "adcode", "role": "identifier"}]
+          },
+          {
+            "name": "lulc_4526",
+            "layer_type": "raster",
+            "band_count": 1,
+            "data_semantics": "categorical",
+            "crs": {"authid": "EPSG:4526", "valid": true, "is_geographic": false, "is_meters": true}
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["native:zonalhistogram", "native:rasterlayeruniquevaluesreport", "zonal_statistics", "gdal:polygonize"],
+      "expected_rank1_any": ["native:zonalhistogram"],
+      "must_not_recommend_direct": ["export_map"],
+      "expected_block_codes": []
+    },
+    {
+      "id": "rz_03_crs_mismatch_zonal_align_neg",
+      "domain": "raster_zonal",
+      "kind": "negative",
+      "negative_reason": "crs_mismatch_and_geographic",
+      "description": "EPSG:4526 polygon + EPSG:4326 geographic raster; must block direct zonal statistics and recommend reprojection first.",
+      "keyword": "分区统计",
+      "context": {
+        "goal": "分区统计 栅格重采样 对齐",
+        "goal_kind": "zonal_statistics",
+        "previous_step": "inspect_layer",
+        "inputs": [
+          {
+            "name": "zones_4526",
+            "layer_type": "vector",
+            "geometry_type": "Polygon",
+            "crs": {"authid": "EPSG:4526", "valid": true, "is_geographic": false, "is_meters": true}
+          },
+          {
+            "name": "ras_4326",
+            "layer_type": "raster",
+            "band_count": 1,
+            "crs": {"authid": "EPSG:4326", "valid": true, "is_geographic": true, "is_meters": false}
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["reproject_layer", "gdal:warpreproject"],
+      "expected_rank1_any": ["reproject_layer"],
+      "must_not_recommend_direct": [
+        "zonal_statistics",
+        "native:zonalstatisticsfb",
+        "native:zonalhistogram",
+        "native:zonalminmaxpoint"
+      ],
+      "expected_block_codes": ["GEOGRAPHIC_CRS_REQUIRES_METRIC", "CRS_MISMATCH"]
+    },
+    {
+      "id": "rz_04_raster_calc_and_reclassify",
+      "domain": "raster_zonal",
+      "kind": "positive",
+      "description": "Projected multiband raster and study polygon after clip_layer for band algebra and reclassification.",
+      "keyword": "波段代数",
+      "context": {
+        "goal": "波段代数 重分类 掩膜提取",
+        "goal_kind": "raster_zonal",
+        "previous_step": "clip_layer",
+        "inputs": [
+          {
+            "name": "sentinel_32649",
+            "layer_type": "raster",
+            "band_count": 4,
+            "crs": {"authid": "EPSG:32649", "valid": true, "is_geographic": false, "is_meters": true}
+          },
+          {
+            "name": "aoi_32649",
+            "layer_type": "vector",
+            "geometry_type": "Polygon",
+            "crs": {"authid": "EPSG:32649", "valid": true, "is_geographic": false, "is_meters": true}
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["raster_calculator", "native:reclassifybytable", "clip_layer", "zonal_statistics"],
+      "expected_rank1_any": ["raster_calculator", "zonal_statistics"],
+      "must_not_recommend_direct": ["export_map"],
+      "expected_block_codes": []
+    },
+    {
+      "id": "rz_05_zonal_vector_only_mismatch_neg",
+      "domain": "raster_zonal",
+      "kind": "negative",
+      "negative_reason": "input_type_mismatch",
+      "description": "Vector-only input requesting raster zonal statistics / slope / reclassify; must block raster-requiring tools.",
+      "keyword": "分区统计",
+      "context": {
+        "goal": "分区统计 坡度 栅格重分类",
+        "goal_kind": "zonal_statistics",
+        "previous_step": "inspect_layer",
+        "inputs": [
+          {
+            "name": "counties_4526",
+            "layer_type": "vector",
+            "geometry_type": "Polygon",
+            "crs": {"authid": "EPSG:4526", "valid": true, "is_geographic": false, "is_meters": true},
+            "fields": [{"name": "pop", "type": "double", "role": "total", "auto_numeric": true}]
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["gdal:rasterize", "qgis:statisticsbycategories", "style_layer"],
+      "expected_rank1_any": ["gdal:rasterize", "qgis:statisticsbycategories", "style_layer"],
+      "must_not_recommend_direct": [
+        "zonal_statistics",
+        "native:zonalstatisticsfb",
+        "native:zonalhistogram",
+        "native:slope",
+        "native:reclassifybytable",
+        "raster_calculator"
+      ],
+      "expected_block_codes": ["INPUT_TYPE_MISMATCH"]
+    },
+    {
+      "id": "tc_01_after_zonal_choropleth_map",
+      "domain": "thematic_cartography",
+      "kind": "positive",
+      "description": "Projected polygon output from zonal_statistics with numeric z_mean field ready for thematic mapping.",
+      "keyword": "专题制图",
+      "context": {
+        "goal": "专题制图 分级设色 期刊出图",
+        "goal_kind": "thematic_cartography",
+        "previous_step": "zonal_statistics",
+        "inputs": [
+          {
+            "name": "zonal_4526",
+            "layer_type": "vector",
+            "geometry_type": "Polygon",
+            "crs": {"authid": "EPSG:4526", "valid": true, "is_geographic": false, "is_meters": true},
+            "bbox_lonlat": [112.8, 28.0, 113.2, 28.3],
+            "fields": [
+              {"name": "adcode", "role": "identifier", "auto_numeric": false},
+              {"name": "z_mean", "type": "double", "role": "density", "auto_numeric": true}
+            ]
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["style_layer", "create_map_layout", "list_cartography_presets"],
+      "expected_rank1_any": ["style_layer"],
+      "must_not_recommend_direct": ["export_map"],
+      "expected_block_codes": ["MISSING_LAYOUT_PROJECT"]
+    },
+    {
+      "id": "tc_02_after_terrain_raster_map",
+      "domain": "thematic_cartography",
+      "kind": "positive",
+      "description": "Projected slope raster output from native:slope ready for pseudocolor styling and layout composition.",
+      "keyword": "栅格专题图",
+      "context": {
+        "goal": "栅格专题图 设色 排版出图",
+        "goal_kind": "thematic_cartography",
+        "previous_step": "native:slope",
+        "inputs": [
+          {
+            "name": "slope_4526",
+            "layer_type": "raster",
+            "band_count": 1,
+            "crs": {"authid": "EPSG:4526", "valid": true, "is_geographic": false, "is_meters": true},
+            "bbox_lonlat": [112.8, 28.0, 113.2, 28.3]
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["style_layer", "create_map_layout", "list_cartography_presets"],
+      "expected_rank1_any": ["style_layer"],
+      "must_not_recommend_direct": ["export_map"],
+      "expected_block_codes": ["MISSING_LAYOUT_PROJECT"]
+    },
+    {
+      "id": "tc_03_after_layout_export_publication",
+      "domain": "thematic_cartography",
+      "kind": "positive",
+      "description": "Saved QGZ project after create_map_layout ready for 600 DPI PNG/TIFF and editable PDF/SVG export.",
+      "keyword": "导出",
+      "context": {
+        "goal": "导出出版图 600 DPI PDF PNG 审查",
+        "goal_kind": "thematic_cartography",
+        "previous_step": "create_map_layout",
+        "has_layout_project": true,
+        "inputs": [
+          {
+            "name": "zonal_4526",
+            "layer_type": "vector",
+            "geometry_type": "Polygon",
+            "crs": {"authid": "EPSG:4526", "valid": true, "is_geographic": false, "is_meters": true},
+            "bbox_lonlat": [112.8, 28.0, 113.2, 28.3],
+            "fields": [{"name": "z_mean", "type": "double", "role": "density", "auto_numeric": true}]
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["export_map", "create_map_layout", "list_cartography_presets", "style_layer"],
+      "expected_rank1_any": ["export_map"],
+      "must_not_recommend_direct": [],
+      "expected_block_codes": []
+    },
+    {
+      "id": "tc_04_uninspected_or_id_only_vector_neg",
+      "domain": "thematic_cartography",
+      "kind": "negative",
+      "negative_reason": "missing_usable_numeric_field",
+      "description": "Polygon layer with only identifier columns (OBJECTID/adcode) requesting graduated choropleth; must inspect fields first.",
+      "keyword": "分级设色",
+      "context": {
+        "goal": "专题制图 自动分级设色",
+        "goal_kind": "thematic_cartography",
+        "previous_step": "reproject_layer",
+        "inputs": [
+          {
+            "name": "admin_4526",
+            "layer_type": "vector",
+            "geometry_type": "Polygon",
+            "crs": {"authid": "EPSG:4526", "valid": true, "is_geographic": false, "is_meters": true},
+            "fields": [
+              {"name": "OBJECTID", "role": "identifier", "auto_numeric": false},
+              {"name": "adcode", "role": "identifier", "auto_numeric": false}
+            ]
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["inspect_layer", "list_cartography_presets", "create_map_layout"],
+      "expected_rank1_any": ["inspect_layer"],
+      "must_not_recommend_direct": ["style_layer", "export_map"],
+      "expected_block_codes": ["FIELD_INSPECTION_REQUIRED", "MISSING_LAYOUT_PROJECT"]
+    },
+    {
+      "id": "tc_05_raster_graduated_and_export_without_layout_neg",
+      "domain": "thematic_cartography",
+      "kind": "negative",
+      "negative_reason": "missing_layout_project_and_input_type_mismatch",
+      "description": "Raw geographic raster with no .qgz project requesting export_map and vector graduated styling.",
+      "keyword": "导出地图",
+      "context": {
+        "goal": "导出地图 PDF 分级设色",
+        "goal_kind": "thematic_cartography",
+        "previous_step": "inspect_layer",
+        "has_layout_project": false,
+        "inputs": [
+          {
+            "name": "raw_dem_4326",
+            "layer_type": "raster",
+            "band_count": 1,
+            "crs": {"authid": "EPSG:4326", "valid": true, "is_geographic": true, "is_meters": false}
+          }
+        ],
+        "limit": 3
+      },
+      "expected_top3_any": ["reproject_layer", "style_layer", "create_map_layout"],
+      "expected_rank1_any": ["reproject_layer"],
+      "must_not_recommend_direct": ["export_map", "style_vector_choropleth"],
+      "expected_block_codes": ["MISSING_LAYOUT_PROJECT", "INPUT_TYPE_MISMATCH"]
+    }
+  ]
+}

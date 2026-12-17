@@ -80,7 +80,7 @@ def test_candidate_build_and_extras(tmp_path):
     fallback = release.base._parse_pyproject_regex(
         (root / "pyproject.toml").read_text(encoding="utf8"), root / "pyproject.toml"
     )
-    assert project["version"] == "0.8.2"
+    assert project["version"] == "0.9.0"
     assert (
         project["extras"]
         == fallback["extras"]
@@ -112,7 +112,7 @@ def test_candidate_build_and_extras(tmp_path):
         assert info.partition("\n\n")[2].strip() == expected
     hashes = install.checksums(output, 3)
     manifest = json.loads((output / "manifest.json").read_bytes())
-    assert manifest["versions"] == {"gismap_mcp": "0.8.2", "client_plugin": "0.8.2"}
+    assert manifest["versions"] == {"gismap_mcp": "0.9.0", "client_plugin": "0.9.0"}
     assert set(manifest["artifacts"]) == {"wheel", "sdist", "client_plugin"}
     assert {a["file"]: a["sha256"] for a in manifest["artifacts"].values()} == hashes
     with pytest.raises(FileExistsError):

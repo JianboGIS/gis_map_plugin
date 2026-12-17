@@ -225,11 +225,52 @@ def zonal_statistics(params: Mapping[str, Any]) -> dict[str, Any]:
             polygon_ref, raster_ref, output, statistics=labels, prefix=prefix
         )
         if fast is not None:
-            return fast
+            return {
+                **fast,
+                "acceleration": {
+                    "turbo_enabled": bool(processing.turbo.turbo_enabled()),
+                    "turbo_applicable": True,
+                    "used_turbo": True,
+                    "fallback_occurred": False,
+                    "fallback_reason": None,
+                },
+            }
 
-    return _native_zonal_statistics(
+    fallback_reason = _zonal_fallback_reason(
+        processing, polygon_ref, band=band, labels=labels
+    )
+    native = _native_zonal_statistics(
         polygon_ref, raster_ref, output, band, prefix, stats, labels
     )
+    native["acceleration"] = {
+        "turbo_enabled": bool(processing.turbo.turbo_enabled()),
+        "turbo_applicable": True,
+        "used_turbo": False,
+        "fallback_occurred": True,
+        "fallback_reason": fallback_reason,
+    }
+    return native
+
+
+def _zonal_fallback_reason(processing, polygon_ref, *, band: int, labels) -> str:
+    if not processing.turbo.turbo_enabled():
+        return "turbo_disabled_env"
+    if band != 1:
+        return "band_not_1"
+    if (
+        not processing.turbo.is_mem_uri(polygon_ref)
+        and Path(polygon_ref).suffix.lower() == ".shp"
+    ):
+        return "shapefile_input"
+    if not (
+        processing.turbo.has_vector_turbo() and processing.turbo.has_numpy_gdal()
+    ):
+        return "missing_turbo_deps"
+    if not set(labels).issubset(
+        {"count", "sum", "mean", "median", "stdev", "min", "max"}
+    ):
+        return "unsupported_statistics_for_turbo"
+    return "crs_mismatch_or_unrasterizable_zones"
 
 
 def _resolve_raster_layers(raw_layers: Any) -> list[tuple[str, str | Path]]:

@@ -57,7 +57,7 @@ def test_plugin_manifest_matches_antigravity_contract():
     manifest = json.loads((PLUGIN_DIR / "plugin.json").read_text(encoding="utf-8"))
     assert manifest["name"] == "gismap"
     assert manifest["displayName"] == "GISMap"
-    assert manifest["version"] == "0.8.2"
+    assert manifest["version"] == "0.9.0"
     assert manifest["description"].strip()
     assert manifest["logo"] == "assets/logo.svg"
     assert isinstance(manifest.get("suggestedPrompts"), list)

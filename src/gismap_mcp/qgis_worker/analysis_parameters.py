@@ -42,6 +42,8 @@ _PUBLIC_KEYS = {
     "goal",
     "inputs",
     "output_dir",
+    "recipe_dir",
+    "recipe_input_root",
     "execute",
     "plan_only",
     "make_map",
@@ -83,6 +85,8 @@ _SETTING_KEYS = {
     "join_style",
     "resampling",
     "dissolve_fields",
+    "style",
+    "upstream",
 }
 
 _STAT_ALIASES = {
@@ -374,6 +378,74 @@ def validate_analysis_paths(
     inputs = validate_input_paths(raw_inputs)
     output_dir = validate_output_dir(raw_output_dir, input_paths=inputs)
     return inputs, output_dir
+
+
+def validate_public_paths(
+    public: Mapping[str, Any],
+) -> tuple[list[str], str, str | None, str | None]:
+    """Apply the same read-only path checks before dispatch and inside the worker."""
+    inputs, output = validate_analysis_paths(
+        public["inputs_raw"], public["output_dir_raw"]
+    )
+    raw_recipe = public.get("recipe_dir")
+    raw_root = public.get("recipe_input_root")
+    if raw_recipe is None:
+        if raw_root is not None:
+            raise AnalysisPlanError(
+                "recipe_input_root requires recipe_dir",
+                code="MISSING_PARAMETER", details={"field": "recipe_dir"},
+            )
+        return inputs, output, None, None
+
+    from gismap_mcp.reproducibility_recipe import RecipeError, validate_empty_dir
+
+    try:
+        recipe = validate_empty_dir(raw_recipe, field="recipe_dir")
+    except RecipeError as exc:
+        raise AnalysisPlanError(str(exc), code=exc.code, details=exc.details) from exc
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise AnalysisPlanError(
+            f"Cannot resolve recipe_dir: {exc}",
+            code="INVALID_OUTPUT_DIR", details={"field": "recipe_dir"},
+        ) from exc
+    if recipe == Path(output):
+        raise AnalysisPlanError(
+            "recipe_dir must be separate from output_dir",
+            code="OUTPUT_DIR_OVERLAPS_RECIPE", details={"field": "recipe_dir"},
+        )
+    if raw_root is None:
+        return inputs, output, str(recipe), None
+
+    root = _recipe_input_root(raw_root)
+    for index, source in enumerate(inputs):
+        if not Path(source).is_relative_to(root):
+            raise AnalysisPlanError(
+                f"inputs[{index}] is outside recipe_input_root",
+                code="PATH_OUTSIDE_ROOT",
+                details={"field": "recipe_input_root", "index": index},
+            )
+    for field, directory in (("output_dir", Path(output)), ("recipe_dir", recipe)):
+        if directory.is_relative_to(root):
+            raise AnalysisPlanError(
+                f"{field} must be outside recipe_input_root",
+                code="OUTPUT_DIR_OVERLAPS_INPUT", details={"field": field},
+            )
+    return inputs, output, str(recipe), str(root)
+
+
+def _recipe_input_root(raw: Any) -> Path:
+    text = raw.strip() if isinstance(raw, str) else ""
+    try:
+        if text and "\x00" not in text and not _is_uri(text):
+            root = Path(text).expanduser()
+            if root.is_absolute() and root.is_dir():
+                return root.resolve(strict=True)
+    except (OSError, RuntimeError, ValueError):
+        pass
+    raise AnalysisPlanError(
+        "recipe_input_root must be an existing absolute local directory",
+        code="INVALID_INPUT_PATH", details={"field": "recipe_input_root"},
+    )
 
 
 # ---------------------------------------------------------------------------

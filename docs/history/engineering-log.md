@@ -622,3 +622,52 @@
 - **根因分析** QGIS 绑定中统计量可能是属性。直接按方法调用会触发异常，进入空统计分支。
 - **解决方案** 统一读取属性和可调用对象，随后进行有限值检查。
 - **防复发规则** 用带 NoData 的连续栅格核对最大值，同时验证源目录未新增旁文件。
+
+### [ISSUE-080] Python 3.14 下 `runner.py` 提前导入 `traceback` 导致 `inspect.py` 遮蔽标准库（2026-12-16）
+- **发生阶段**：0.8.2 跨平台 CI（Ubuntu 26.04 `linux-qgis-integration`，Run `49787849306`）
+- **问题现象**：`ubuntu-latest`（Ubuntu 26.04）系统 `/usr/bin/python3` 为 Python 3.14，QGIS 3.40.15 Worker 启动即以退出码 `1` 崩溃（`WorkerCrashed`），集成测试 20 failed、126 error、12 passed（975 deselected），并导致后续 G02 断网步跳过。报错链为 `runner.py -> import traceback -> _colorize -> dataclasses -> import inspect -> qgis_worker/inspect.py -> turbo -> raster_ops -> turbo_runtime -> from dataclasses import dataclass`，抛出 `ImportError: cannot import name 'dataclass' from partially initialized module 'dataclasses'`。
+- **根因分析**：ISSUE-001 虽已在 `runner.py` 顶部清理 `sys.path` 中的 `_SCRIPT_DIR`（`qgis_worker/`），但 `import json`、`import traceback`、`from pathlib import Path`、`from typing import Any` 仍位于清理之前。Python 3.12 下 `traceback` 未触发 `inspect` 导入；Python 3.14 的 `traceback` 依赖 `_colorize -> dataclasses -> inspect`，在清理 `sys.path[0]` 前即命中同名业务模块 `qgis_worker/inspect.py`（注：在环境变量层面强制 `PYTHONSAFEPATH=1` 的参考补丁未合入本次冻结提交）。
+- **解决方案**：冻结提交 `303f05d` 仅修改 [runner.py](../../src/gismap_mcp/qgis_worker/runner.py)，将 `import json`、`import traceback`、`from pathlib import Path`、`from typing import Any` 与 `encode_frame` 一并移至移除 `_SCRIPT_DIR` 并插入 `_PACKAGE_PARENT` 之后。经本机 Python `3.14.10` 引导探针（`returncode=0`，解析标准库 `inspect.py`）、`ruff`、`check_hygiene.py` 及 GitHub Actions `49789615062`（`linux-qgis-integration` 158/158 + G02 10/10）验证通过。
+- **防复发规则**：Worker 入口在完成 `sys.path` 清理与包父路径注入前，仅允许导入 `os`、`sys`（及 `__future__`），严禁提前导入任何其他标准库或第三方模块；跨版本发布前需在目标运行时的最新 Python 次版本（含 3.14）执行实际引导冒烟检查。
+
+### [ISSUE-081] 复算时决策记录接口参数不匹配（2026-12-16）
+- **发生阶段** B03 迁移输入后的真实 QGIS 复算。
+- **问题现象** 缓冲裁剪和栅格分区均通过预检，执行时 `build_planned_decisions` 拒绝 `goal_kind` 关键字。
+- **根因分析** 复算入口将各字段分别传入，B01 接口接收完整计划和参数来源。
+- **解决方案** [复算入口](../../src/gismap_mcp/qgis_worker/analysis_reproducibility.py) 先组装冻结计划，再按 B01 签名构建决策记录。复用原配方复测，两例共 7 个输出比对无差异。
+- **防复发规则** [B03 集成测试](../../tests/test_b03_integration.py) 同时覆盖计划预检和真实执行，逐项核对输出与审计记录。
+
+### [ISSUE-082] MCP 拒绝分析配方目录参数（2026-12-16）
+- **发生阶段** B03 的 `run_qgis_algorithm` 接入。
+- **问题现象** 直接调用 Worker 可以生成配方，MCP 入口却对 `recipe_dir` 和 `recipe_input_root` 返回 `UNKNOWN_PARAMETER`。
+- **根因分析** Worker 在校验前移除了两个参数。MCP 入口先校验原请求，公共参数表和算法检索均缺少这两个字段。
+- **解决方案** 在公共参数表和检索结果登记两个可选字段。MCP 与 Worker 共用 [validate_public_paths](../../src/gismap_mcp/qgis_worker/analysis_parameters.py)，解析真实路径后检查目录独立性、空目录和输入归属。
+- **防复发规则** 在 [派发前测试](../../tests/test_phase11_engine.py) 断言无效请求不调用 Worker。在 [stdio 集成测试](../../tests/test_b03_integration.py) 先确认预检零写入，再生成配方、迁移输入并在干净虚拟环境复算。
+
+### [ISSUE-083] 公开案例关联缺失记录时 Worker 退出（2026-12-17）
+- **发生阶段** B05 R01 县域人口与面积表的缺失值测试。
+- **问题现象** Windows QGIS 3.44.15 使用 `native:joinattributestable` 处理未匹配项时，Worker 退出码为 3221226505。
+- **根因分析** 故障可定位到此输入的原生关联路径，底层崩溃原因仍未确认。
+- **解决方案** [矢量案例](../../examples/090/vector/cases.py) 使用 `qgis:executesql` 左连接。该调整只覆盖样例，未修改底层原生算法。
+- **防复发规则** 保留三种缺失反例，核对所有 GEOID 和空值，禁止将缺失人口、面积解释为零。
+
+### [ISSUE-084] 地形案例的版式与数值校验（2026-12-17）
+- **发生阶段** B05 R02、R03、R06 本机开发。
+- **问题现象** OGR 字段枚举不兼容、坡度误差超出通用容差，另一次运行提示版式缺少 page。
+- **根因分析** 绑定版本的字段读取方式、Float32 加权求差的舍入和版式结构均需单独检查。
+- **解决方案** [参照脚本](../../examples/090/terrain/reference.py) 按当前绑定读取字段，以已知梯度平面及真实坡度验证角度容差。[版式](../../examples/090/terrain/layout_presets.json) 定义明确的页面尺寸。
+- **防复发规则** 保留 40 个有效平面像元、缺测区域、每种分类、图面尺寸和布局复核断言。
+
+### [ISSUE-085] 两版 GDAL 的 DEM 重采样结果不同（2026-12-17）
+- **发生阶段** B05 Linux 容器断网双轮复验。
+- **问题现象** 两轮均为 3/6。西区、东区的分类计数一致，但 R06 最低等级从预期 6,406 个像元变为 6,144 个。地形组在正式制图前停止。
+- **根因分析** 相同源文件、投影、网格和双线性方法下，GDAL 3.10.3 与 3.13.3 自动选择的采样尺度出现差异。固定尺度后两端预检值均恢复。
+- **解决方案** 在 [geo.py](../../examples/090/terrain/geo.py) 对标称 30 m 到 30 m 的高程变换显式指定 `XSCALE=1`、`YSCALE=1`，保留原冻结值、分级和容差。
+- **防复发规则** 两端均须逐项比对 `expected.json`，先过独立参照检查再执行并核验全部类别。此设置仅适用于本例，其他分辨率需另行确定。
+
+### [ISSUE-086] 安装版的 MCP 依赖覆盖 QGIS 自带的 NumPy（2026-12-17）
+- **发生阶段** B06 Linux 断网容器从全新 uvx 缓存运行本地 wheel。
+- **问题现象** 工具可列出，首次环境检查返回 `WORKER_CRASHED`。Python 3.13 尝试加载为 3.12 编译的 NumPy 扩展。旧探针异常退出时 uvx 子进程仍持有标准流，已停止该测试容器。
+- **根因分析** 后端把服务器包的上级目录插到 Worker 的 PYTHONPATH 最前。安装后该目录包含整个服务器环境的第三方依赖。
+- **解决方案** [后端](../../src/gismap_mcp/backends/headless.py) 保留 QGIS 构造的搜索路径。[入口](../../src/gismap_mcp/qgis_worker/runner.py) 仅在导入 GISMap 顶层包时短暂加入父目录。探针出错时先关闭输入，给子进程退出时间。
+- **防复发规则** 保留[独立解释器测试](../../tests/test_b06_offline.py)和跨 Python 小版本的断网安装实测。重建后五阶段重跑，跨平台单面缓冲须同时核对外包框、半径、去除单部件封装后的 WKB 摘要，并保留原始几何摘要。

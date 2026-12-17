@@ -100,7 +100,7 @@ def test_run_directory_and_case_selection_are_deterministic(tmp_path):
 # ---------------------------------------------------------------------------
 def test_readme_links_the_phase12_guide_and_case_library():
     text = read("README.md")
-    assert "0.8.2" in text
+    assert "0.9.0" in text
     assert "17 MCP tools" in text
     assert "docs/phase12-guide.md" in text
     assert "scripts/phase12_examples.py" in text

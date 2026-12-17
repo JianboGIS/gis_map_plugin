@@ -18,16 +18,23 @@ import sys
 # Running a file directly puts its own directory (qgis_worker/) on sys.path.
 # That directory contains inspect.py, which would shadow the standard-library
 # ``inspect`` module and break dataclasses/typing imports.  Remove it before
-# importing anything else, then expose the package parent directory instead.
+# importing anything else.
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-_PACKAGE_PARENT = os.path.dirname(_SCRIPT_DIR)
 for _entry in list(sys.path):
     if _entry and os.path.normcase(os.path.abspath(_entry)) == os.path.normcase(
         _SCRIPT_DIR
     ):
         sys.path.remove(_entry)
-if _PACKAGE_PARENT not in sys.path:
-    sys.path.insert(0, _PACKAGE_PARENT)
+
+# Only the pure-Python package needs to cross the interpreter boundary.
+# Its __path__ suffices for later submodule imports. Do not leave the MCP
+# environment's site-packages on the QGIS interpreter's search path.
+if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.dirname(_SCRIPT_DIR)))
+    try:
+        import gismap_mcp  # noqa: F401
+    finally:
+        sys.path.pop(0)
 
 import json  # noqa: E402
 import traceback  # noqa: E402

@@ -38,55 +38,40 @@ def _make_publication_map(
     checks: list[dict[str, Any]] = report["checks"]
 
     if not primary_qa.get("readable"):
-        message = f"主结果「{primary['id']}」不可读取，已跳过制图。"
-        report["problems"].append(message)
-        report["error"] = {
-            "stage": "preflight",
-            "type": "PRIMARY_UNREADABLE",
-            "message": message,
-        }
-        checks.append(
-            _check(
-                "map_primary_readable",
-                "warning",
-                message,
-                requires_review=True,
-                result_id=primary["id"],
-            )
+        return _preflight_map_error(
+            report,
+            checks,
+            "map_primary_readable",
+            "PRIMARY_UNREADABLE",
+            f"主结果「{primary['id']}」不可读取，已跳过制图。",
+            result_id=primary["id"],
         )
-        return report
 
     for target in (project_path, qpt_path, png_path, pdf_path):
         if target.exists():
-            message = f"拒绝覆盖已有的制图产物：{target}"
-            report["problems"].append(message)
-            report["error"] = {
-                "stage": "preflight",
-                "type": "OUTPUT_EXISTS",
-                "message": message,
-            }
-            checks.append(
-                _check("map_output_exists", "warning", message, requires_review=True)
+            return _preflight_map_error(
+                report,
+                checks,
+                "map_output_exists",
+                "OUTPUT_EXISTS",
+                f"拒绝覆盖已有的制图产物：{target}",
             )
-            return report
 
     try:
         map_dir.mkdir(parents=True, exist_ok=False)
     except FileExistsError:
         if not map_dir.is_dir():
-            message = f"制图输出目录不是文件夹：{map_dir}"
-            report["problems"].append(message)
-            report["error"] = {
-                "stage": "preflight",
-                "type": "OUTPUT_DIR_INVALID",
-                "message": message,
-            }
-            checks.append(
-                _check("map_output_dir", "warning", message, requires_review=True)
+            return _preflight_map_error(
+                report,
+                checks,
+                "map_output_dir",
+                "OUTPUT_DIR_INVALID",
+                f"制图输出目录不是文件夹：{map_dir}",
             )
-            return report
 
-    params = _layout_params(primary_qa, primary, plan, project_path, map_dir)
+    params, report["style_plan"] = _layout_params(
+        primary_qa, primary, plan, project_path, map_dir
+    )
     try:
         from gismap_mcp.qgis_worker import layout
 
@@ -117,6 +102,29 @@ def _make_publication_map(
 
     _check_artifacts(report, project_path, qpt_path, png_path, pdf_path, export, checks)
     _cleanup_project()
+    return report
+
+
+def _preflight_map_error(
+    report: dict[str, Any],
+    checks: list[dict[str, Any]],
+    check_id: str,
+    err_type: str,
+    message: str,
+    *,
+    result_id: str | None = None,
+) -> dict[str, Any]:
+    report["problems"].append(message)
+    report["error"] = {"stage": "preflight", "type": err_type, "message": message}
+    checks.append(
+        _check(
+            check_id,
+            "warning",
+            message,
+            requires_review=True,
+            result_id=result_id,
+        )
+    )
     return report
 
 
@@ -204,7 +212,25 @@ def _check(
 
 
 def _layout_params(primary_qa, primary, plan, project_path, map_dir):
-    style = _infer_style(primary_qa)
+    explicit_style = (plan.get("settings") or {}).get("style")
+    if isinstance(explicit_style, Mapping) and explicit_style:
+        style = dict(explicit_style)
+        style_plan = {
+            "source": "user_declared",
+            "reason": "Explicit style specification declared by caller in options.",
+            "style": style,
+        }
+    else:
+        style = _infer_style(primary_qa)
+        style_plan = {
+            "source": "rule_recommended" if style else "unknown",
+            "reason": (
+                "Conservative style inferred from measured QA field/band statistics."
+                if style
+                else "No suitable numeric/categorical/raster statistics for styling."
+            ),
+            "style": style,
+        }
     layer_spec: dict[str, Any] = {
         "path": primary["path"],
         "name": primary["id"],
@@ -228,7 +254,7 @@ def _layout_params(primary_qa, primary, plan, project_path, map_dir):
             "filename": MAP_STEM,
         },
     }
-    return params
+    return params, style_plan
 
 
 def _record_exports(report, created, project_path, qpt_path, png_path, pdf_path):
@@ -237,6 +263,18 @@ def _record_exports(report, created, project_path, qpt_path, png_path, pdf_path)
     report["layout_name"] = created.get("layout_name")
     report["preset"] = created.get("preset")
     report["compliance_notice"] = created.get("compliance_notice")
+    layer_styles: list[dict[str, Any]] = []
+    for entry in created.get("layers") or []:
+        if not isinstance(entry, Mapping):
+            continue
+        layer_styles.append(
+            {
+                "name": entry.get("name"),
+                "layer_type": entry.get("layer_type"),
+                "style": dict(entry.get("style") or {}),
+            }
+        )
+    report["layer_styles"] = layer_styles
     export = created.get("export") if isinstance(created.get("export"), Mapping) else {}
     if export:
         report["page_mm"] = export.get("page_mm")

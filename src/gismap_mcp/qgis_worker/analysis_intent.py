@@ -286,7 +286,7 @@ def _normalise_string_list(raw: Any, field: str) -> list[str]:
     return items
 
 
-_COMMON_SETTINGS = {"crs", "zone_width", "easting_convention"}
+_COMMON_SETTINGS = {"crs", "zone_width", "easting_convention", "style", "upstream"}
 _ALLOWED_SETTINGS_BY_GOAL = {
     "buffer": _COMMON_SETTINGS
     | {
@@ -340,7 +340,14 @@ _ALLOWED_SETTINGS_BY_GOAL = {
         "dissolve_fields",
     },
     "zonal_statistics": _COMMON_SETTINGS
-    | {"statistics", "band", "column_prefix", "polygon_index", "raster_index"},
+    | {
+        "statistics",
+        "band",
+        "column_prefix",
+        "polygon_index",
+        "raster_index",
+        "resampling",
+    },
     "spatial_join": _COMMON_SETTINGS
     | {
         "predicate",
@@ -442,7 +449,85 @@ def _normalise_settings(
             )
 
     resolved["crs"] = settings.get("crs")
+    resolved["_setting_sources"] = _setting_sources(settings, resolved, text, kind)
+    _resolve_style_and_upstream(settings, resolved)
     return resolved, warnings, assumptions
+
+
+def _setting_sources(
+    settings: Mapping[str, Any],
+    resolved: Mapping[str, Any],
+    text: str,
+    kind: str,
+) -> dict[str, str]:
+    sources: dict[str, str] = {
+        "crs": (
+            "user_declared"
+            if settings.get("crs") is not None
+            else "rule_recommended"
+        )
+    }
+    if "distance_m" in resolved:
+        sources["distance_m"] = "user_declared"
+    if "resampling" in resolved:
+        sources["resampling"] = (
+            "user_declared"
+            if settings.get("resampling") is not None
+            else "rule_recommended"
+        )
+    if "fix_geometries" in resolved:
+        has_explicit_fix = (
+            settings.get("fix_geometries") is not None
+            or settings.get("auto_fix_geometries") is not None
+        )
+        sources["fix_geometries"] = (
+            "user_declared" if has_explicit_fix else "rule_recommended"
+        )
+    if "statistics" in resolved:
+        has_stats = settings.get("statistics") is not None or bool(
+            text and _parse_statistics(text)
+        )
+        sources["statistics"] = "user_declared" if has_stats else "rule_recommended"
+    if "band" in resolved:
+        has_band = settings.get("band") is not None or (
+            text and _parse_band(text) is not None
+        )
+        sources["band"] = "user_declared" if has_band else "rule_recommended"
+    if settings.get("style") is not None:
+        sources["style"] = "user_declared"
+    if settings.get("upstream") is not None:
+        sources["upstream"] = "user_declared"
+    return sources
+
+
+def _resolve_style_and_upstream(
+    settings: Mapping[str, Any], resolved: dict[str, Any]
+) -> None:
+    if settings.get("style") is not None:
+        style = settings["style"]
+        if not isinstance(style, Mapping):
+            raise AnalysisPlanError(
+                "style must be a JSON object",
+                code="INVALID_PARAMETER",
+                details={"field": "style"},
+            )
+        resolved["style"] = dict(style)
+    if settings.get("upstream") is not None:
+        upstream = settings["upstream"]
+        if isinstance(upstream, Mapping):
+            resolved["upstream"] = dict(upstream)
+        elif (
+            isinstance(upstream, Sequence)
+            and not isinstance(upstream, (str, bytes))
+            and all(isinstance(item, Mapping) for item in upstream)
+        ):
+            resolved["upstream"] = [dict(item) for item in upstream]
+        else:
+            raise AnalysisPlanError(
+                "upstream must be a JSON object or list of objects",
+                code="INVALID_PARAMETER",
+                details={"field": "upstream"},
+            )
 
 
 def _normalise_intent(

@@ -1,0 +1,114 @@
+{
+  "R02": {
+    "West": {
+      "valid_pixels": 27094,
+      "nodata_pixels": 14756,
+      "counts": {
+        "1": 3260,
+        "2": 87,
+        "3": 1056,
+        "4": 2837,
+        "5": 19315,
+        "6": 539,
+        "7": 0
+      },
+      "area_m2": {
+        "1": 2934000,
+        "2": 78300,
+        "3": 950400,
+        "4": 2553300,
+        "5": 17383500,
+        "6": 485100,
+        "7": 0
+      }
+    },
+    "East": {
+      "valid_pixels": 41850,
+      "nodata_pixels": 0,
+      "counts": {
+        "1": 4578,
+        "2": 288,
+        "3": 4637,
+        "4": 4930,
+        "5": 26416,
+        "6": 1001,
+        "7": 0
+      },
+      "area_m2": {
+        "1": 4120200,
+        "2": 259200,
+        "3": 4173300,
+        "4": 4437000,
+        "5": 23774400,
+        "6": 900900,
+        "7": 0
+      }
+    }
+  },
+  "R03": {
+    "dem_valid": 68761,
+    "slope_valid": 67667,
+    "plane_valid": 40,
+    "plane_degrees": 26.56505117707799
+  },
+  "R06": {
+    "valid_pixels": 66165,
+    "water_pixels": 1540,
+    "class_counts": {
+      "1": 6406,
+      "2": 41771,
+      "3": 8618,
+      "4": 9370
+    },
+    "samples": {
+      "near": {
+        "row": 130,
+        "col": 56,
+        "land_code": 5,
+        "slope_degrees": 2.660867,
+        "road_distance_m": 295.465734,
+        "slope_index": 1.0,
+        "road_index": 1.0,
+        "land_index": 0.3,
+        "score": 0.86,
+        "classes": 4.0
+      },
+      "middle": {
+        "row": 118,
+        "col": 54,
+        "land_code": 5,
+        "slope_degrees": 3.331003,
+        "road_distance_m": 582.494635,
+        "slope_index": 1.0,
+        "road_index": 0.6,
+        "land_index": 0.3,
+        "score": 0.72,
+        "classes": 3.0
+      },
+      "far": {
+        "row": 1,
+        "col": 32,
+        "land_code": 5,
+        "slope_degrees": 1.317844,
+        "road_distance_m": 706.116138,
+        "slope_index": 1.0,
+        "road_index": 0.25,
+        "land_index": 0.3,
+        "score": 0.5975,
+        "classes": 2.0
+      },
+      "beyond": {
+        "row": 18,
+        "col": 35,
+        "land_code": 5,
+        "slope_degrees": 1.533043,
+        "road_distance_m": 1223.764683,
+        "slope_index": 1.0,
+        "road_index": 0.0,
+        "land_index": 0.3,
+        "score": 0.51,
+        "classes": 2.0
+      }
+    }
+  }
+}
