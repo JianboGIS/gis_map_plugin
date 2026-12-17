@@ -377,3 +377,56 @@ def test_search_tool_legacy_compat_validation_and_max_response_bytes():
         assert response_budget.size(oversized) <= 2048
     finally:
         server._gismap_manager.close()
+
+
+def _eval_fixture_case(case_id: str, installed_algorithms: list[str]) -> dict:
+    fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+    case = next(c for c in fixture["contexts"] if c["id"] == case_id)
+    ctx = case["context"]
+    return next_steps.suggest_next_steps(
+        goal=ctx.get("goal"),
+        goal_kind=ctx.get("goal_kind"),
+        keyword=case["keyword"],
+        inputs=ctx.get("inputs") or [],
+        previous_step=ctx.get("previous_step"),
+        has_layout_project=bool(ctx.get("has_layout_project")),
+        installed_providers=REALISTIC_PROVIDERS,
+        installed_algorithms=installed_algorithms,
+        limit=int(ctx.get("limit") or 3),
+        registry_verified=True,
+    )
+
+
+def test_hydrology_prefers_fillsinks_when_installed():
+    for case_id in (
+        "th_02_dem_projected_hydro_prep",
+        "th_05_watershed_missing_provider_neg",
+    ):
+        res = _eval_fixture_case(case_id, REALISTIC_ALGORITHMS)
+        top3 = res["suggested_next_steps"]
+        assert top3[0]["algorithm_id"] == "native:fillsinkswangliu"
+        assert all(
+            s.get("algorithm_id") not in {"grass:r.watershed", "saga:twi"}
+            for s in top3
+        )
+
+
+def test_hydrology_falls_back_to_contour_when_fillsinks_uninstalled():
+    algos_340 = [a for a in REALISTIC_ALGORITHMS if a != "native:fillsinkswangliu"]
+    for case_id in (
+        "th_02_dem_projected_hydro_prep",
+        "th_05_watershed_missing_provider_neg",
+    ):
+        res = _eval_fixture_case(case_id, algos_340)
+        top3 = res["suggested_next_steps"]
+        assert top3[0]["algorithm_id"] == "gdal:contour"
+        assert "does not replace depression filling" in top3[0]["reason"].lower()
+        top_ids = {s.get("algorithm_id") for s in top3}
+        assert "native:fillsinkswangliu" not in top_ids
+        assert not (top_ids & {"grass:r.watershed", "saga:twi"})
+        blocked_codes = {
+            b["algorithm_id"]: {r["code"] for r in b.get("reasons") or []}
+            for b in res["blocked_suggestions"]
+        }
+        assert "ALGORITHM_NOT_INSTALLED" in blocked_codes["native:fillsinkswangliu"]
+        assert "MISSING_PROVIDER" in blocked_codes["grass:r.watershed"]

@@ -671,3 +671,10 @@
 - **根因分析** 后端把服务器包的上级目录插到 Worker 的 PYTHONPATH 最前。安装后该目录包含整个服务器环境的第三方依赖。
 - **解决方案** [后端](../../src/gismap_mcp/backends/headless.py) 保留 QGIS 构造的搜索路径。[入口](../../src/gismap_mcp/qgis_worker/runner.py) 仅在导入 GISMap 顶层包时短暂加入父目录。探针出错时先关闭输入，给子进程退出时间。
 - **防复发规则** 保留[独立解释器测试](../../tests/test_b06_offline.py)和跨 Python 小版本的断网安装实测。重建后五阶段重跑，跨平台单面缓冲须同时核对外包框、半径、去除单部件封装后的 WKB 摘要，并保留原始几何摘要。
+
+### [ISSUE-087] QGIS 3.40 缺失填洼时 B04 水文建议被 `native:slope` 抢占首位（2026-12-17）
+- **发生阶段** 0.9.0 提交 `9f2a93c` 跨平台 CI（Run `49982071838` `linux-qgis-integration`）及本机 `gismap-b05:local`（QGIS `3.40.6-Bratislava`）B04 15 场景回归。
+- **问题现象** `test_real_registry_evaluates_15_frozen_contexts` 在 `th_02_dem_projected_hydro_prep` 失败：`native:slope`（165 分）以 1 分之差排在 `gdal:contour`（164 分）之前；进一步核验后续用例发现，`th_05_watershed_missing_provider_neg` 在 QGIS 3.40.6 虽已将 `gdal:contour` 排在首位（154 分），但因 QGIS 3.40 无 `native:fillsinkswangliu`（379 个算法中仅 `gdal:fillnodata` / `native:fillnodata` 为缺测插值，无水文填洼），冻结语料 `th_05.expected_rank1_any` 仅列 `native:fillsinkswangliu` 导致硬断言受阻。
+- **根因分析** 一是[规则目录](../../src/gismap_mcp/templates/next_steps_rules.json)中 `terrain_slope_native` 误含 `"水文"`/`"hydrology"` 关键词且 `base_score=88` 高于 `terrain_contour_gdal`（77），同时[排序引擎](../../src/gismap_mcp/qgis_worker/analysis_next_steps.py) `_score_rule` 对 `terrain` 与 `hydrology`/`hydrology_prep` 给出相同域加分（+15），使坡度在水文目标下以 165 > 164 压过等高线；二是 `native:fillsinkswangliu` 在 QGIS 3.40 中尚未内置（`ALGORITHM_NOT_INSTALLED`），而 `th_05` 集成断言未区分精确查验缺失后的 Top-3 备选。
+- **解决方案** 从 `terrain_slope_native` 移除 `"水文"`/`"hydrology"` 关键词，明确 `terrain_contour_gdal` 仅用于地形等高线检查（不替代填洼或流域分析），并在 `_score_rule` 中对 `hydrology`/`hydrology_prep` 目标仅向水文能力组给全额 +15 加分（非水文地形规则 +5）。保留冻结语料与原阈值不变，在[B04 集成测试](../../tests/test_b04_integration.py)先经精确 `algorithm_id` 查询确认 `native:fillsinkswangliu` 返回 `ALGORITHM_NOT_FOUND`（非查询异常）且 `gdal:contour` 真实可用、缺失 GRASS/SAGA 与填洼未直接推荐后，单列原始 Rank-1 与 `th_05` 能力回退命中，并在[B04 单元测试](../../tests/test_b04_next_steps.py)补充有无填洼两条回归。
+- **防复发规则** 禁止在地形通用规则中混入不匹配的领域关键词或绕过精确注册表核验；集成回归须同时在无填洼（QGIS 3.40 `gismap-b05:local`）与有填洼（Windows QGIS 3.44.15）实测通过，并分别核对 `raw_rank1_hits` 与能力回退边界。

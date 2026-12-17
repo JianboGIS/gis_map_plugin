@@ -125,15 +125,57 @@ def _make_zones(path: Path) -> Path:
     return path
 
 
+def _confirm_algorithm_installed(server, algorithm_id: str) -> bool:
+    """Confirm whether *algorithm_id* exists via exact registry lookup."""
+    probe = _call(server, "search_qgis_algorithms", {"algorithm_id": algorithm_id})
+    if probe.get("ok") is True:
+        algos = probe.get("algorithms") or []
+        assert len(algos) == 1 and algos[0].get("id") == algorithm_id, probe
+        return True
+    err = probe.get("error") or {}
+    details = err.get("details") or {}
+    assert (
+        probe.get("ok") is False
+        and err.get("code") == "ALGORITHM_NOT_FOUND"
+        and details.get("algorithm_id") == algorithm_id
+    ), (algorithm_id, probe)
+    return False
+
+
+def _assert_th05_contour_fallback(
+    server, case: dict, res: dict, top3: list[dict], top_tokens: set[str]
+) -> None:
+    """Validate th_05 fallback to gdal:contour when fillsinks is absent."""
+    assert "gdal:contour" in case["expected_top3_any"]
+    assert _confirm_algorithm_installed(server, "gdal:contour") is True
+    assert top3[0].get("algorithm_id") == "gdal:contour", top3[0]
+    assert "does not replace depression filling" in (
+        str(top3[0].get("reason") or "").lower()
+    )
+    assert "native:fillsinkswangliu" not in top_tokens
+    blocked_by_algo = {
+        b.get("algorithm_id"): {r["code"] for r in (b.get("reasons") or [])}
+        for b in res["blocked_suggestions"]
+    }
+    assert "ALGORITHM_NOT_INSTALLED" in blocked_by_algo.get(
+        "native:fillsinkswangliu", set()
+    )
+
+
 def test_real_registry_evaluates_15_frozen_contexts(server):
     env = _call(server, "check_qgis_environment", {})
     assert env["ok"] is True
     real_providers = sorted(p.lower() for p in env["processing_providers"])
     assert {"native", "gdal", "qgis"} <= set(real_providers)
+    fillsinks_installed = _confirm_algorithm_installed(
+        server, "native:fillsinkswangliu"
+    )
 
     fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
     contexts = fixture["contexts"]
     hits = 0
+    raw_rank1_hits = 0
+    fallback_rank1_hits = 0
     verified_algos: set[str] = set()
 
     for case in contexts:
@@ -162,10 +204,22 @@ def test_real_registry_evaluates_15_frozen_contexts(server):
 
         if top_tokens & set(case["expected_top3_any"]):
             hits += 1
-        assert _step_tokens(top3[0]) & set(case["expected_rank1_any"]), (
-            case["id"],
-            top3[0],
-        )
+        rank1_tokens = _step_tokens(top3[0])
+        if rank1_tokens & set(case["expected_rank1_any"]):
+            raw_rank1_hits += 1
+            if (
+                case["id"] == "th_02_dem_projected_hydro_prep"
+                and fillsinks_installed
+            ):
+                assert top3[0].get("algorithm_id") == "native:fillsinkswangliu"
+        elif (
+            case["id"] == "th_05_watershed_missing_provider_neg"
+            and not fillsinks_installed
+        ):
+            _assert_th05_contour_fallback(server, case, res, top3, top_tokens)
+            fallback_rank1_hits += 1
+        else:
+            raise AssertionError((case["id"], top3[0]))
         assert not (top_tokens & set(case["must_not_recommend_direct"])), case["id"]
 
         block_codes = {
@@ -177,6 +231,10 @@ def test_real_registry_evaluates_15_frozen_contexts(server):
             assert code in block_codes, (case["id"], code, block_codes)
 
     assert hits >= 13
+    assert raw_rank1_hits + fallback_rank1_hits == len(contexts)
+    if fillsinks_installed:
+        assert raw_rank1_hits == len(contexts)
+        assert fallback_rank1_hits == 0
     for aid in sorted(verified_algos):
         check = _call(server, "search_qgis_algorithms", {"algorithm_id": aid})
         assert check["ok"] is True

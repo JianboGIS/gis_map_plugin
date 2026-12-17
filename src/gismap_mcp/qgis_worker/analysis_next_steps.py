@@ -231,6 +231,17 @@ def _check_rule_safety(
     return True, blocks
 
 
+_HYDROLOGY_CAPABILITY_GROUPS = frozenset(
+    {
+        "terrain_fillsinks",
+        "terrain_contour",
+        "terrain_ruggedness",
+        "hydro_watershed",
+        "hydro_twi",
+    }
+)
+
+
 def _score_rule(
     rule: Mapping[str, Any],
     *,
@@ -269,9 +280,13 @@ def _score_rule(
     if goal_kind:
         gk = goal_kind.lower()
         dom = rule["domain"]
-        if gk in {"terrain", "hydrology", "hydrology_prep"}:
+        if gk == "terrain":
             if dom == "terrain_hydrology":
                 score += 15
+        elif gk in {"hydrology", "hydrology_prep"}:
+            if dom == "terrain_hydrology":
+                grp = str(rule.get("capability_group") or "")
+                score += 15 if grp in _HYDROLOGY_CAPABILITY_GROUPS else 5
         elif gk in {"zonal_statistics", "raster_zonal"} and dom == "raster_zonal":
             score += 15
         elif gk in {"thematic_cartography", "cartography", "map"}:

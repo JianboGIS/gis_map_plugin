@@ -91,8 +91,8 @@
       "requires_valid_geometry": false,
       "base_score": 88,
       "keywords": [
-        "地形", "坡度", "坡角", "坡耕地", "水文", "地形渲染", "分级",
-        "terrain", "dem", "slope", "hydrology", "topography"
+        "地形", "坡度", "坡角", "坡耕地", "地形渲染", "分级",
+        "terrain", "dem", "slope", "topography"
       ],
       "previous_steps": ["native:fillsinkswangliu", "reproject_layer", "gdal:warpreproject", "inspect_layer", "clip_layer", "gdal:cliprasterbymasklayer"],
       "reason": "Projected metric DEM is ready and native provider is installed; native:slope computes slope in degrees safely.",
@@ -230,7 +230,7 @@
         "contour", "elevation", "terrain", "hydrology", "dem"
       ],
       "previous_steps": ["reproject_layer", "gdal:warpreproject", "native:fillsinkswangliu", "inspect_layer"],
-      "reason": "Projected metric DEM is ready and gdal:contour is installed to extract vector contour lines.",
+      "reason": "Projected metric DEM is ready and gdal:contour is installed to extract vector contour lines for terrain inspection (does not replace depression filling or watershed delineation).",
       "suggested_parameters": {
         "algorithm_id": "gdal:contour",
         "parameters": {
